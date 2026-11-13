@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { GroupInfo } from '../../hooks/useGroups';
 import { searchMusic, useSpotifyDevices } from '../../hooks/useRoutines';
-import type { Action, MusicResult, SetPayload } from './types';
+import type { Action, AttributeMap, MusicResult, RoomOption, SetPayload } from './types';
 import { AGENT_RUNS_PER_HOUR } from './types';
 import { type MiredRange, miredToWarmth, unionRange, warmthToMired } from '../../lib/colorTemp';
 import { NumberField } from './NumberField';
-import { chip, input } from './styles';
+import { chip, input, label } from './styles';
+import { isReading } from './fieldLogic';
 
 export interface ActionFieldsProps {
   action: Action;
@@ -14,6 +15,9 @@ export interface ActionFieldsProps {
   groups: GroupInfo[];
   /** Routines a 'run routine' action can start (the one being edited is left out). */
   routineOptions: RoutineOption[];
+  /** For the notify action's "Insert value" picker. */
+  attributes?: AttributeMap;
+  rooms?: RoomOption[];
 }
 
 export interface RoutineOption { id: string; name: string; enabled: boolean }
@@ -24,13 +28,13 @@ function groupRange(group: GroupInfo | undefined, deviceOptions: ActionFieldsPro
   return unionRange(deviceOptions.filter(d => d.hasColorTemp && members.has(d.ieee)).map(d => d.range));
 }
 
-export function ActionFields({ action, onChange, deviceOptions, groups, routineOptions }: ActionFieldsProps) {
+export function ActionFields({ action, onChange, deviceOptions, groups, routineOptions, attributes = {}, rooms = [] }: ActionFieldsProps) {
   if (action.type === 'delay') return <DelayFields action={action} onChange={onChange} />;
   if (action.type === 'routine') return <RoutineCallFields action={action} onChange={onChange} options={routineOptions} />;
   if (action.type === 'spotify_play') return <MusicFields action={action} onChange={onChange} />;
   if (action.type === 'spotify_ctrl') return <MusicCtrlFields action={action} onChange={onChange} />;
   if (action.type === 'agent') return <AgentFields action={action} onChange={onChange} />;
-  if (action.type === 'notify') return <NotifyFields action={action} onChange={onChange} />;
+  if (action.type === 'notify') return <NotifyFields action={action} onChange={onChange} attributes={attributes} rooms={rooms} />;
   if (action.type === 'fade') {
     const targets = [
       ...deviceOptions.filter(d => d.hasBrightness).map(d => ({ value: `d:${d.ieee}`, label: d.name, range: d.range })),
@@ -459,14 +463,39 @@ export function RoutineCallFields({ action, onChange, options }: { action: Routi
 
 type NotifyAction = Extract<Action, { type: 'notify' }>;
 
-export function NotifyFields({ action, onChange }: { action: NotifyAction; onChange: (a: Action) => void }) {
+export function NotifyFields({ action, onChange, attributes, rooms }: {
+  action: NotifyAction; onChange: (a: Action) => void; attributes: AttributeMap; rooms: RoomOption[];
+}) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  const [picking, setPicking] = useState(false);
+
+  // Insert at the cursor (or the end), then put the cursor after the placeholder.
+  // A textarea keeps its selection after losing focus, so the picker can insert where the cursor was.
+  const typedIn = useRef(false);
+  const insert = (token: string) => {
+    const el = box.current;
+    const at = el && typedIn.current ? el.selectionStart : action.message.length;
+    const end = el && typedIn.current ? el.selectionEnd : at;
+    const message = (action.message.slice(0, at) + token + action.message.slice(end)).slice(0, 300);
+    onChange({ ...action, message });
+    setPicking(false);
+    requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at + token.length, at + token.length); });
+  };
+
   return (
     <div className="space-y-2">
       <input className={input} maxLength={100} value={action.title ?? ''} placeholder="Title (blank = the routine's name)"
         onChange={e => onChange({ ...action, title: e.target.value || null })} />
-      <textarea className={`${input} min-h-20`} maxLength={300} value={action.message}
+      <textarea ref={box} className={`${input} min-h-20`} maxLength={300} value={action.message} onFocus={() => { typedIn.current = true; }}
         placeholder="e.g. The front door has been open for 10 minutes."
         onChange={e => onChange({ ...action, message: e.target.value })} />
+      {picking
+        ? <ValuePicker attributes={attributes} rooms={rooms} onPick={insert} onClose={() => setPicking(false)} />
+        : (
+          <button type="button" className="text-xs text-blue-400 hover:text-blue-300 min-h-10" onClick={() => setPicking(true)}>
+            + Insert a live value
+          </button>
+        )}
       <div className="flex gap-2">
         {(['owner', 'everyone'] as const).map(to => (
           <button key={to} type="button" className={chip(action.to === to)} onClick={() => onChange({ ...action, to })}>
@@ -477,11 +506,62 @@ export function NotifyFields({ action, onChange }: { action: NotifyAction; onCha
       <p className="text-xs text-neutral-500">
         Sent to the phones that turned notifications on in Settings → Notifications.
         {action.to === 'owner' ? ' The owner is whoever created the routine.' : ''}
+        {' '}Values in {'{braces}'} are filled in when it's sent; temperatures use each person's °F/°C setting.
       </p>
       <label className="flex items-center gap-2 min-h-10 text-xs text-neutral-500">
         <input type="checkbox" className="size-5 shrink-0 accent-blue-500" checked={action.stop_on_error} onChange={e => onChange({ ...action, stop_on_error: e.target.checked })} />
         Stop the routine if this fails
       </label>
+    </div>
+  );
+}
+
+/** Picks a placeholder for a notification: a device reading, a room, what triggered the run, or the time. */
+function ValuePicker({ attributes, rooms, onPick, onClose }: {
+  attributes: AttributeMap; rooms: RoomOption[]; onPick: (token: string) => void; onClose: () => void;
+}) {
+  const devices = Object.entries(attributes)
+    .map(([ieee, a]) => ({ ieee, name: a.friendly_name, readings: a.properties.filter(isReading) }))
+    .filter(d => d.readings.length > 0)
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const [device, setDevice] = useState('');
+  const chosen = devices.find(d => d.ieee === device);
+  const sensorRooms = rooms.filter(r => r.hasSensor);
+
+  return (
+    <div className="border border-neutral-800 rounded-lg p-3 space-y-3">
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={chip(false)} onClick={() => onPick('{trigger}')}>What triggered it</button>
+        <button type="button" className={chip(false)} onClick={() => onPick('{time}')}>The time</button>
+      </div>
+      <div>
+        <span className={label}>A device reading</span>
+        <select className={input} value={device} onChange={e => setDevice(e.target.value)} aria-label="Device">
+          <option value="">Choose a device…</option>
+          {devices.map(d => <option key={d.ieee} value={d.ieee}>{d.name}</option>)}
+        </select>
+        {chosen && (
+          <div className="flex flex-wrap gap-2 mt-2">
+            {chosen.readings.map(p => (
+              <button key={p.property} type="button" className={chip(false)}
+                onClick={() => onPick(`{${chosen.name}.${p.property}}`)}>
+                {p.property.replace(/_/g, ' ')}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {sensorRooms.length > 0 && (
+        <div>
+          <span className={label}>Whether a room is occupied</span>
+          <div className="flex flex-wrap gap-2">
+            {sensorRooms.map(r => (
+              <button key={r.id} type="button" className={chip(false)} onClick={() => onPick(`{room:${r.name}}`)}>{r.name}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      <button type="button" className="text-xs text-neutral-500 hover:text-neutral-300 min-h-10" onClick={onClose}>Cancel</button>
     </div>
   );
 }

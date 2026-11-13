@@ -45,7 +45,7 @@ export function CurrentReading({ attributes, device, attribute, tempUnit }: { at
   return <p className="text-xs text-neutral-500">Now: {formatValue(value as Scalar, info, tempUnit, attribute)}</p>;
 }
 
-/** Value entry matching the attribute's type; numbers are shown in display units (°F) and stored native (°C). */
+/** Value entry matching the attribute's type; numbers are shown in the user's unit (°F or °C) and stored native (°C). */
 export function ValueInput({ info, value, onChange, tempUnit, attribute = '' }: {
   info: AttributeInfo | undefined;
   attribute?: string;  // for plain labels: presence true → "Occupied"

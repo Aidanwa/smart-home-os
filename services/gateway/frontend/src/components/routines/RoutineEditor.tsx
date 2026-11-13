@@ -207,7 +207,7 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
                 <button type="button" className={`${iconBtn} hover:text-red-400`} onClick={() => patch({ actions: without(spec.actions, i) })} aria-label="Remove"><Trash2 size={16} /></button>
               </div>
             </div>
-            <ActionFields action={a} onChange={na => patch({ actions: setAt<Action>(spec.actions, i, na) })} deviceOptions={deviceOptions} groups={groups} routineOptions={routineOptions} />
+            <ActionFields action={a} onChange={na => patch({ actions: setAt<Action>(spec.actions, i, na) })} deviceOptions={deviceOptions} groups={groups} routineOptions={routineOptions} attributes={attributes} rooms={rooms} />
           </div>
         ))}
         <div className="flex flex-wrap gap-2">

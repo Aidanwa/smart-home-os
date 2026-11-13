@@ -1,0 +1,236 @@
+"""Live values in notification text: "Freezer is {Freezer sensor.temperature}".
+
+Placeholders, in a notify action's title or message:
+  {<device>.<property>}  the device's latest reading, formatted for the reader (temperature in their unit)
+  {trigger}              what fired the run: a device reading, "occupied"/"empty", or "Aidan came home"
+  {room:<room>}          "occupied" / "empty"
+  {time}                 the time it's sent, in the home's timezone
+
+Stored with IDs ({0x00158d….temperature}, {room:<uuid>}) so renaming a device or room doesn't break
+the message; the routine API shows and accepts names (to_ids / to_names). A value that can't be read
+renders as "?" and is reported, so the notification still goes out.
+"""
+import json
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+
+from shared.database.core import AsyncSessionLocal
+from shared.database.models import UserPreference
+from core.rooms import all_rooms
+
+TOKEN = re.compile(r"\{([^{}]+)\}")
+ROOM = "room:"
+MISSING = "?"
+
+TempUnit = str  # "F" | "C"
+
+# Readable words for common binary readings (Z2M: contact true = closed).
+_BOOL_WORDS = {
+    "contact": ("closed", "open"), "occupancy": ("occupied", "clear"), "presence": ("present", "clear"),
+    "water_leak": ("leak", "dry"), "smoke": ("smoke", "clear"), "tamper": ("tampered", "ok"),
+    "battery_low": ("low", "ok"), "vibration": ("vibrating", "still"),
+}
+
+
+def has_tokens(text: str | None) -> bool:
+    return bool(text and TOKEN.search(text))
+
+
+def _split(body: str) -> tuple[str, str] | None:
+    """'Freezer sensor.temperature' -> ('Freezer sensor', 'temperature'); the last dot splits."""
+    dev, dot, prop = body.strip().rpartition(".")
+    return (dev.strip(), prop.strip()) if dot and dev.strip() and prop.strip() else None
+
+
+async def name_maps(redis) -> tuple[dict, dict]:
+    """({ieee: friendly_name}, {room_id: name}) for translating placeholders."""
+    devices = {}
+    for ieee, raw in (await redis.hgetall("gateway:digital_twin")).items():
+        try:
+            devices[ieee] = json.loads(raw).get("friendly_name") or ieee
+        except (ValueError, AttributeError):
+            continue
+    rooms = {rid: r.get("name") or rid for rid, r in (await all_rooms(redis)).items()}
+    return devices, rooms
+
+
+def to_ids(text: str | None, devices: dict, rooms: dict) -> tuple[str | None, list[str]]:
+    """Names -> IDs. Returns the text and the placeholders that don't match anything (left as typed)."""
+    if not text:
+        return text, []
+    dev_by_name = {n.lower(): i for i, n in devices.items()}
+    room_by_name = {n.lower(): i for i, n in rooms.items()}
+    problems: list[str] = []
+
+    def sub(m: re.Match) -> str:
+        body = m.group(1).strip()
+        low = body.lower()
+        if low in ("trigger", "time"):
+            return "{" + low + "}"
+        if low.startswith(ROOM):
+            room = body[len(ROOM):].strip()
+            if room in rooms:
+                return m.group(0)
+            if room.lower() in room_by_name:
+                return "{" + ROOM + room_by_name[room.lower()] + "}"
+            problems.append(f"{{{body}}}: no room called '{room}'")
+            return m.group(0)
+        parts = _split(body)
+        if parts is None:
+            problems.append(f"{{{body}}}: use {{device name.reading}}, {{room:name}}, {{trigger}} or {{time}}")
+            return m.group(0)
+        dev, prop = parts
+        if dev in devices:
+            return "{" + f"{dev}.{prop}" + "}"
+        if dev.lower() in dev_by_name:
+            return "{" + f"{dev_by_name[dev.lower()]}.{prop}" + "}"
+        problems.append(f"{{{body}}}: no device called '{dev}'")
+        return m.group(0)
+
+    return TOKEN.sub(sub, text), problems
+
+
+def to_names(text: str | None, devices: dict, rooms: dict) -> str | None:
+    """IDs -> names, for showing a stored message. Unknown IDs are left alone."""
+    if not text:
+        return text
+
+    def sub(m: re.Match) -> str:
+        body = m.group(1)
+        if body.startswith(ROOM) and body[len(ROOM):] in rooms:
+            return "{" + ROOM + rooms[body[len(ROOM):]] + "}"
+        parts = _split(body)
+        if parts and parts[0] in devices:
+            return "{" + f"{devices[parts[0]]}.{parts[1]}" + "}"
+        return m.group(0)
+
+    return TOKEN.sub(sub, text)
+
+
+def check_readings(text: str | None, twin: dict) -> list[str]:
+    """Stored-form placeholders whose device hasn't reported that reading (for save warnings)."""
+    out = []
+    for m in TOKEN.finditer(text or ""):
+        parts = _split(m.group(1))
+        if parts and parts[0] in twin and parts[1] not in twin[parts[0]]:
+            name = twin[parts[0]].get("friendly_name", parts[0])
+            out.append(f"{{{name}.{parts[1]}}}: {name} hasn't reported '{parts[1]}'")
+    return out
+
+
+# ------------------------------------------------------------------ formatting
+
+def _num(v: float, places: int = 1) -> str:
+    r = round(float(v), places)
+    return str(int(r)) if r == int(r) else str(r)
+
+
+def format_value(value, prop: str, unit: str | None, temp_unit: TempUnit) -> str:
+    if value is None:
+        return MISSING
+    if isinstance(value, bool):
+        on, off = _BOOL_WORDS.get(prop, ("yes", "no"))
+        return on if value else off
+    if isinstance(value, (int, float)):
+        if unit == "°C" or (unit is None and prop in ("temperature", "local_temperature", "device_temperature")):
+            if temp_unit == "F":
+                return f"{_num(value * 9 / 5 + 32)}°F"
+            return f"{_num(value)}°C"
+        if unit == "%":
+            return f"{_num(value)}%"
+        return f"{_num(value)} {unit}" if unit else _num(value, 2)
+    if isinstance(value, str):
+        return value.lower() if value in ("ON", "OFF") else value
+    return MISSING
+
+
+async def temp_units(user_ids) -> dict[str, TempUnit]:
+    """Each user's temperature unit (Settings → Account), default °F."""
+    ids = [u for u in user_ids]
+    if not ids:
+        return {}
+    async with AsyncSessionLocal() as s:
+        rows = (await s.execute(select(UserPreference.user_id, UserPreference.ui_settings)
+                                .where(UserPreference.user_id.in_(ids)))).all()
+    found = {str(uid): ("C" if (ui or {}).get("temperature_unit") == "C" else "F") for uid, ui in rows}
+    return {str(u): found.get(str(u), "F") for u in ids}
+
+
+class Renderer:
+    """Renders placeholders against live state. Readings are fetched once per run step and reused
+    for each recipient's unit."""
+
+    def __init__(self, redis, tz: ZoneInfo, trigger: dict | None):
+        self.redis = redis
+        self.tz = tz
+        self.trigger = trigger or {}
+        self._twin: dict | None = None
+        self._exposes: dict | None = None
+        self._rooms: dict | None = None
+        self.missing: list[str] = []
+
+    async def _load(self):
+        if self._twin is None:
+            self._twin = {k: json.loads(v) for k, v in (await self.redis.hgetall("gateway:digital_twin")).items()}
+            raw = await self.redis.get("gateway:device_exposes")
+            self._exposes = json.loads(raw) if raw else {}
+            self._rooms = await all_rooms(self.redis)
+
+    def _unit(self, ieee: str | None, prop: str) -> str | None:
+        for p in (self._exposes or {}).get(ieee or "", []):
+            if p.get("property") == prop:
+                return p.get("unit")
+        return None
+
+    def _trigger_text(self, temp_unit: TempUnit) -> str | None:
+        t = self.trigger
+        if "presence" in t:
+            return str(t["presence"])
+        if "room" in t:
+            return "occupied" if t.get("occupied") else "empty"
+        if "attribute" in t:
+            ieee = next((i for i, s in (self._twin or {}).items() if s.get("friendly_name") == t.get("device")), None)
+            return format_value(t.get("value"), t["attribute"], self._unit(ieee, t["attribute"]), temp_unit)
+        return None
+
+    async def render(self, text: str | None, temp_unit: TempUnit) -> str | None:
+        if not has_tokens(text):
+            return text
+        await self._load()
+
+        def sub(m: re.Match) -> str:
+            body = m.group(1).strip()
+            if body == "time":
+                return datetime.now(self.tz).strftime("%I:%M %p").lstrip("0")
+            if body == "trigger":
+                out = self._trigger_text(temp_unit)
+                return self._miss("{trigger}: this run wasn't started by a device, room or presence change") if out is None else out
+            if body.startswith(ROOM):
+                room = self._rooms.get(body[len(ROOM):])
+                if room is None:
+                    return self._miss(f"{{{body}}}: that room no longer exists")
+                if room.get("occupied") is None:
+                    return self._miss(f"{{{body}}}: {room.get('name')} has no presence or motion sensor")
+                return "occupied" if room["occupied"] else "empty"
+            parts = _split(body)
+            if parts is None:
+                return self._miss(f"{{{body}}}: not a placeholder this hub understands")
+            dev, prop = parts
+            state = self._twin.get(dev)
+            if state is None:  # a name typed straight into the stored JSON still works
+                state = next((s for s in self._twin.values() if str(s.get("friendly_name", "")).lower() == dev.lower()), None)
+            if state is None:
+                return self._miss(f"{{{body}}}: device not found")
+            if state.get(prop) is None:
+                return self._miss(f"{{{state.get('friendly_name', dev)}.{prop}}}: no reading yet")
+            return format_value(state[prop], prop, self._unit(state.get("ieee_address", dev), prop), temp_unit)
+
+        return TOKEN.sub(sub, text)
+
+    def _miss(self, why: str) -> str:
+        if why not in self.missing:
+            self.missing.append(why)
+        return MISSING

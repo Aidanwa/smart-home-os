@@ -15,6 +15,7 @@ import type { PersonOption, RoomOption, Routine, RoutineSpec, TempUnit } from '.
 import { usePresence } from '../../hooks/usePresence';
 import { useRoomIndex } from '../../hooks/useRoomIndex';
 import { isPresenceSensor } from '../../lib/deviceUtils';
+import { useTempUnit } from '../../lib/tempUnit';
 import { emptyRoutine } from './types';
 import { ConfirmDialog } from '../ui/dialog';
 
@@ -42,7 +43,7 @@ export function RoutinesView({ devices }: { devices: Record<string, DeviceState>
   const [editingCurve, setEditingCurve] = useState<Curve | 'new' | null>(null);
   const { groups } = useGroups();
   const attributes = useDeviceAttributes();
-  const tempUnit: TempUnit = 'F';  // temperatures are always shown/entered in °F (stored as °C, Z2M native)
+  const tempUnit: TempUnit = useTempUnit();  // shown/entered in the user's unit, stored as °C (Z2M native)
   // Rooms for room triggers/conditions and their summaries; hasSensor from what's placed in each.
   const roomIndex = useRoomIndex(true);
   const rooms = useMemo((): RoomOption[] => (roomIndex?.rooms ?? []).map(r => ({
@@ -52,7 +53,7 @@ export function RoutinesView({ devices }: { devices: Record<string, DeviceState>
   // People for presence triggers/conditions; reports: their phone sends home/away.
   const { data: presence } = usePresence();
   const people = useMemo((): PersonOption[] => (presence?.people ?? []).map(p => ({ id: p.user_id, name: p.username, reports: p.home !== null })), [presence]);
-  const ctx = useMemo(() => ({ attributes, tempUnit, rooms, people }), [attributes, rooms, people]);
+  const ctx = useMemo(() => ({ attributes, tempUnit, rooms, people }), [attributes, tempUnit, rooms, people]);
   const [panel, setPanel] = useState<Panel>(null);
   // Delete from a card's menu. The routine stays set while the dialog animates closed.
   const [deleting, setDeleting] = useState<Routine | null>(null);

@@ -90,7 +90,8 @@ There are no tests.
 - **Delete when done** (`delete_when_done`, one-time routines only): the engine deletes the routine, runs and all, once a scheduled run succeeds (or its conditions skip it) and no times are left. Failed, partial and missed runs keep it. The agent sets it for simple reminders.
 - **Late fires:** a time/sun fire later than `max(grace, 30 s)` is logged `missed`; missed ones are caught up once at startup.
 - **Actions:** device, group, delay, fade (native or stepped), Spotify (via the agent's internal endpoint), run routine (loops refused, max depth 5), ask the agent (max 2 per routine per hour), notify (web push).
-- **Units:** values are device-native: °C, and mired for colour temperature. The UI shows °F, and warmth % of each bulb's own range (`lib/colorTemp.ts`).
+- **Notify placeholders** ([scheduler/templates.py](services/gateway/scheduler/templates.py)): `{Device.property}`, `{trigger}`, `{room:Name}`, `{time}` in the title/message, filled in when sent, per recipient's temperature unit. Stored with IEEE/room IDs; `routine_routes.py` shows names and turns typed names back into IDs on save. A value that can't be read sends as "?" and makes the step partial.
+- **Units:** values are device-native: °C, and mired for colour temperature. Temperatures are shown in each user's unit (`ui_settings.temperature_unit`, "F" default, Settings → Account; `lib/tempUnit.ts`), and warmth as % of each bulb's own range (`lib/colorTemp.ts`).
 
 ## Day curves (`services/gateway/curves/`)
 

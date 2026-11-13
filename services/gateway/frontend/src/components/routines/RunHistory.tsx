@@ -122,7 +122,8 @@ function StepRow({ step }: { step: RunStep }) {
         <p className="text-neutral-300 break-words">{step.id}: {what}</p>
         {step.error && <p className="text-red-400 break-words">{step.error}</p>}
         {typeof d.reason === 'string' && <p className="text-neutral-500">{d.reason}</p>}
-        {Array.isArray(d.did_not_follow) && <p className="text-amber-400 break-words">Didn't follow: {d.did_not_follow.join(', ')}</p>}
+        {Array.isArray(d.missing) && <p className="text-amber-400 break-words">Sent with “?” for: {d.missing.join('; ')}</p>}
+        {Array.isArray(d.did_not_follow) &&<p className="text-amber-400 break-words">Didn't follow: {d.did_not_follow.join(', ')}</p>}
         {notes.map(n => <p key={n} className="text-neutral-500 break-words">{n}</p>)}
         {typeof d.reply === 'string' && d.reply && <p className="text-neutral-300 break-words whitespace-pre-line">“{d.reply}”</p>}
         {typeof d.notify_error === 'string' && <p className="text-amber-400 break-words">Notification: {d.notify_error}</p>}

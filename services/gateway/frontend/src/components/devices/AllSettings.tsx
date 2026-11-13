@@ -3,6 +3,7 @@ import { ChevronDown, RefreshCw } from 'lucide-react';
 import { toast } from 'sonner';
 import type { DeviceState } from '../../hooks/useDevices';
 import { request } from '../../lib/api';
+import { type TempUnit, useTempUnit } from '../../lib/tempUnit';
 import { NumberField } from '../routines/NumberField';
 
 /** One entry of GET /api/devices/{id}/settings (gateway core/device_settings.py, from Z2M's exposes). */
@@ -34,20 +35,21 @@ const humanize = (s: string) => {
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
 
-// The app shows °F everywhere (CLAUDE.md "Units"). A °C setting is either a temperature or a
-// difference (a reporting threshold, a calibration offset), which converts without the +32.
+// Temperatures show in the user's unit (Settings → Account). A °C setting is either a temperature or
+// a difference (a reporting threshold, a calibration offset), which converts without the +32.
 const isDelta = (p: string) => /threshold|calibration|offset|hysteresis|delta/.test(p);
-const toShown = (item: SettingItem, v: number) =>
-  item.unit === '°C' ? Math.round((isDelta(item.property) ? v * 1.8 : v * 1.8 + 32) * 10) / 10 : v;
-const fromShown = (item: SettingItem, v: number) =>
-  item.unit === '°C' ? Math.round((isDelta(item.property) ? v / 1.8 : (v - 32) / 1.8) * 100) / 100 : v;
-const shownUnit = (item: SettingItem) =>
-  item.unit === '°C' ? '°F' : item.unit === 'sec' ? 's' : item.unit;
+const inF = (item: SettingItem, u: TempUnit) => item.unit === '°C' && u === 'F';
+const toShown = (item: SettingItem, v: number, u: TempUnit) =>
+  inF(item, u) ? Math.round((isDelta(item.property) ? v * 1.8 : v * 1.8 + 32) * 10) / 10 : v;
+const fromShown = (item: SettingItem, v: number, u: TempUnit) =>
+  inF(item, u) ? Math.round((isDelta(item.property) ? v / 1.8 : (v - 32) / 1.8) * 100) / 100 : v;
+const shownUnit = (item: SettingItem, u: TempUnit) =>
+  inF(item, u) ? '°F' : item.unit === 'sec' ? 's' : item.unit;
 
-function shownValue(item: SettingItem, v: unknown): string {
+function shownValue(item: SettingItem, v: unknown, u: TempUnit): string {
   if (v === undefined || v === null || v === '') return 'Unknown';
   if (typeof v === 'boolean') return v ? 'On' : 'Off';
-  if (typeof v === 'number') return `${toShown(item, v)}${shownUnit(item) ? ` ${shownUnit(item)}` : ''}`;
+  if (typeof v === 'number') return `${toShown(item, v, u)}${shownUnit(item, u) ? ` ${shownUnit(item, u)}` : ''}`;
   return typeof v === 'string' ? humanize(v) : JSON.stringify(v);
 }
 
@@ -56,6 +58,7 @@ const inputClass = 'bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-
 function SettingControl({ item, value, busy, save }: {
   item: SettingItem; value: unknown; busy: boolean; save: (v: unknown) => void;
 }) {
+  const u = useTempUnit();
   const [draft, setDraft] = useState<number | null>(null);
   const [text, setText] = useState<string | null>(null);
   const label = item.label || humanize(item.property);
@@ -79,11 +82,11 @@ function SettingControl({ item, value, busy, save }: {
     );
   }
   if (item.type === 'numeric') {
-    const current = typeof value === 'number' ? toShown(item, value) : null;
-    const lo = item.value_min !== undefined ? toShown(item, item.value_min) : undefined;
-    const hi = item.value_max !== undefined ? toShown(item, item.value_max) : undefined;
+    const current = typeof value === 'number' ? toShown(item, value, u) : null;
+    const lo = item.value_min !== undefined ? toShown(item, item.value_min, u) : undefined;
+    const hi = item.value_max !== undefined ? toShown(item, item.value_max, u) : undefined;
     const commit = () => {
-      if (draft !== null && draft !== current) save(fromShown(item, draft));
+      if (draft !== null && draft !== current) save(fromShown(item, draft, u));
       setDraft(null);
     };
     return (
@@ -95,7 +98,7 @@ function SettingControl({ item, value, busy, save }: {
           integer={item.value_step === undefined || Number.isInteger(item.value_step)}
           allowNegative={(lo ?? 0) < 0} ariaLabel={label}
           className={`${inputClass} w-20 text-right tabular-nums ${busy ? 'opacity-60' : ''}`} />
-        {shownUnit(item) && <span className="text-xs text-neutral-500">{shownUnit(item)}</span>}
+        {shownUnit(item, u) && <span className="text-xs text-neutral-500">{shownUnit(item, u)}</span>}
       </span>
     );
   }
@@ -111,7 +114,7 @@ function SettingControl({ item, value, busy, save }: {
         onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLElement).blur(); }} />
     );
   }
-  return <span className="text-sm text-neutral-400">{shownValue(item, value)}</span>;
+  return <span className="text-sm text-neutral-400">{shownValue(item, value, u)}</span>;
 }
 
 /**
@@ -127,6 +130,7 @@ export function AllSettings({ deviceId, name, state, isOpen, handled = [] }: {
   isOpen: boolean;
   handled?: string[];
 }) {
+  const unit = useTempUnit();
   const [data, setData] = useState<SettingsResponse | null>(null);
   const [open, setOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -220,7 +224,7 @@ export function AllSettings({ deviceId, name, state, isOpen, handled = [] }: {
                   {data.details.map(item => (
                     <div key={item.property} className="flex items-start justify-between gap-3 px-3 py-2">
                       <span className="text-xs text-neutral-500 min-w-0 [overflow-wrap:anywhere]">{item.label || humanize(item.property)}</span>
-                      <span className="text-sm text-neutral-300 text-right shrink-0">{shownValue(item, valueOf(item))}</span>
+                      <span className="text-sm text-neutral-300 text-right shrink-0">{shownValue(item, valueOf(item), unit)}</span>
                     </div>
                   ))}
                 </div>

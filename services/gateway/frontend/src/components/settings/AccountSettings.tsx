@@ -3,6 +3,30 @@ import { useAuth } from '../../context/AuthContext';
 import { ConfirmDialog } from '../ui/dialog';
 import { toast } from 'sonner';
 import { request } from '../../lib/api';
+import { setTempUnit, useTempUnit } from '../../lib/tempUnit';
+
+/** Per-user display unit: device cards, the routine editor, device settings, the assistant and
+ *  notifications with live values all follow it. Devices themselves always report °C. */
+function UnitsCard() {
+  const unit = useTempUnit();
+  return (
+    <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <h2 className="text-base font-medium text-neutral-200">Temperature</h2>
+        <p className="text-xs text-neutral-500 mt-0.5">How temperatures are shown to you: in the app, by the assistant and in notifications.</p>
+      </div>
+      <div className="flex gap-2 self-start sm:self-center" role="radiogroup" aria-label="Temperature unit">
+        {(['F', 'C'] as const).map(u => (
+          <button key={u} type="button" role="radio" aria-checked={unit === u} onClick={() => unit !== u && setTempUnit(u)}
+            className={`min-w-14 min-h-10 px-4 py-2 text-xs font-medium rounded-lg transition-colors ${unit === u
+              ? 'bg-blue-600 text-white' : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'}`}>
+            °{u}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export function AccountSettings() {
   const { user, logout, authenticatedFetch, refreshUser } = useAuth();
@@ -117,6 +141,8 @@ export function AccountSettings() {
           </div>
         </form>
       )}
+
+      <UnitsCard />
 
       {/* Disconnect Session */}
       <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">

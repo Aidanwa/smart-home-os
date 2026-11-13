@@ -3,6 +3,7 @@ import { Activity, Lightbulb, PersonStanding, ScanSearch } from 'lucide-react';
 import { toast } from 'sonner';
 import type { DeviceState } from '../../hooks/useDevices';
 import { formatTemperature } from '../../lib/deviceUtils';
+import { useTempUnit } from '../../lib/tempUnit';
 import { sinceText, useNow } from '../../hooks/useNow';
 import { BaseDeviceCard } from './BaseDeviceCard';
 import { PresenceLightsDialog } from './PresenceLightsDialog';
@@ -28,7 +29,7 @@ export function PresenceCard({ name, state, sendCommand, renameDevice, deleteDev
   const now = useNow();
   const radar = state.presence !== undefined;
   const here = radar ? state.presence === true : state.occupancy === true;
-  const temp = formatTemperature(state);
+  const temp = formatTemperature(state, useTempUnit());
   const since = sinceText(state.presence_changed_at, now);
 
   const details: string[] = [];

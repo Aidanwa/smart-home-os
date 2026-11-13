@@ -372,7 +372,8 @@ class Scheduler:
             return CallResult(r.name, reason="this occurrence was already recorded")
 
         task = asyncio.create_task(runner.execute(self.bus, r.id, r.name, run_id, r.spec, r.owner_id,
-                                                  lambda: self._stopping, chain=chain, call_routine=self.call_routine))
+                                                  lambda: self._stopping, chain=chain, call_routine=self.call_routine,
+                                                  tz=self.tz, trigger=detail))
         self._runs[r.id] = task
         task.add_done_callback(lambda t, rid=r.id: self._run_done(rid, t))
         return CallResult(r.name, run_id=run_id, task=task)

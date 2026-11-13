@@ -92,6 +92,17 @@ class GatewayClient:
             parts.append(f"{p['username']} {'home' if p['home'] else 'away'}" + (f" (for {since})" if since else ""))
         return f"Presence (from phones): {', '.join(parts)}\n" if parts else ""
 
+    async def _units_line(self, user_id: str) -> str:
+        """Device temperatures are °C (Z2M native); say which unit this user reads (Settings → Account)."""
+        try:
+            res = await self.client.get("/api/platform/preferences", cookies=self._mint_user_context_cookie(user_id))
+            res.raise_for_status()
+            unit = "C" if (res.json().get("ui_settings") or {}).get("temperature_unit") == "C" else "F"
+        except Exception as e:
+            logger.warning(f"Couldn't load the temperature unit for the prompt: {e}")
+            unit = "F"
+        return f"Temperatures below are °C; the user reads °{unit}" + (", so convert when you mention one.\n" if unit == "F" else ".\n")
+
     async def _rooms_section(self, user_id: str, devices: dict) -> str:
         """The prompt's Rooms section, from the Rooms floor plan: each room's devices and, where it has a presence
         or motion sensor, whether it's occupied and for how long. Empty if rooms can't be read."""
@@ -176,9 +187,9 @@ class GatewayClient:
                 attributes_string = ", ".join(attr_list)
                 formatted_lines.append(f"{friendly_name}: {attributes_string}")
 
-            rooms = await self._rooms_section(user_id, devices)
-            people = await self._presence_section(user_id)
-            return people + (rooms + "\nDevices:\n" if rooms else "") + "\n".join(formatted_lines)
+            rooms, people, units = await asyncio.gather(
+                self._rooms_section(user_id, devices), self._presence_section(user_id), self._units_line(user_id))
+            return people + units + (rooms + "\nDevices:\n" if rooms else "") + "\n".join(formatted_lines)
 
         except httpx.HTTPStatusError as e:
             logger.error(f"Gateway returned HTTP error {e.response.status_code}: {e.response.text}")

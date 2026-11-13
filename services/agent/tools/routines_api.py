@@ -57,6 +57,9 @@ ACTIONS (in order):
  {"type":"notify","title":str or null (null = routine name),"message":str,"to":"owner"|"everyone"}
   Push notification to the phone app. "owner" = the user you're talking to. E.g. "remind me at 6 to take
   the bins out" = one-time time trigger + notify; "tell me when the washer is done" = power trigger + notify.
+  Title and message can include live values, filled in when sent: {DEVICE NAME.attribute} (e.g. "Freezer is
+  {Freezer sensor.temperature}"; formatted with units, temperature in each reader's °F/°C setting), {trigger}
+  (the reading/room state/arrival that fired it), {room:ROOM NAME} (occupied/empty), {time}.
  {"type":"routine","routine":ROUTINE_NAME,"wait":false,"check_conditions":false}
   Starts another routine (its own run). wait: finish it before the next action. check_conditions: obey its
   conditions (default: ignored, like Run now). Off routines don't run; loops are refused.

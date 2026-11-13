@@ -9,10 +9,11 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from core import device_control, push
 from core.mqtt_bus import AsyncMqttBus
-from scheduler import agent_client, store
+from scheduler import agent_client, store, templates
 from scheduler.schema import (AGENT_RUNS_PER_HOUR, MAX_CALL_DEPTH, AgentAction, DelayAction, DeviceAction, FadeAction,
                               GroupAction, NotifyAction, RoutineAction, SpotifyCtrlAction, SpotifyPlayAction)
 
@@ -56,6 +57,8 @@ class RunContext:
     chain: tuple[uuid.UUID, ...] = ()
     # Scheduler.call_routine(target, chain, caller_name, check_conditions) -> CallResult
     call_routine: Callable[..., Awaitable[CallResult]] | None = None
+    tz: ZoneInfo = ZoneInfo("UTC")  # the home's, for {time} in notifications
+    trigger: dict | None = None  # the run's trigger_detail, for {trigger}
 
 
 # ------------------------------------------------------------------ helpers
@@ -380,14 +383,36 @@ async def _notify(ctx: RunContext, a: NotifyAction):
         raise StepFailed("Notifications aren't set up on the hub (no VAPID key)")
     users = [ctx.owner_id] if a.to == "owner" else await push.users_with_devices()
     title = a.title or ctx.routine_name or "Home"
-    result = await push.send(users, title, a.message, url="/", urgency="high")
-    detail = {"to": a.to, "title": title, "message": a.message, **result}
+    if not (templates.has_tokens(title) or templates.has_tokens(a.message)):
+        result = await push.send(users, title, a.message, url="/", urgency="high")
+        detail = {"to": a.to, "title": title, "message": a.message, **result}
+    else:
+        # Live values: render once per temperature unit, so each person reads their own.
+        renderer = templates.Renderer(ctx.bus.redis, ctx.tz, ctx.trigger)
+        units = await templates.temp_units(users)
+        by_unit: dict[str, list] = {}
+        for u in users:
+            by_unit.setdefault(units.get(str(u), "F"), []).append(u)
+        result = {"devices": 0, "sent": 0, "failed": 0}
+        shown = None  # what the owner (or else the first recipient) got, for the run history
+        for unit, group in by_unit.items():
+            t, m = await renderer.render(title, unit), await renderer.render(a.message, unit)
+            res = await push.send(group, t, m, url="/", urgency="high")
+            for k in result:
+                result[k] += res.get(k, 0)
+            if shown is None or str(ctx.owner_id) in {str(u) for u in group}:
+                shown = (t, m)
+        if shown is None:  # nobody to send to; still show what it would have said
+            shown = (await renderer.render(title, "F"), await renderer.render(a.message, "F"))
+        detail = {"to": a.to, "title": shown[0], "message": shown[1], **result}
+        if renderer.missing:
+            detail["missing"] = renderer.missing
     if result["devices"] == 0:
         who = "the routine's owner" if a.to == "owner" else "anyone"
         raise StepFailed(f"No device has notifications turned on for {who}", detail)
     if result["sent"] == 0:
         raise StepFailed("The push service didn't accept the notification", detail)
-    return ("ok" if result["failed"] == 0 else "partial"), detail
+    return ("ok" if result["failed"] == 0 and not detail.get("missing") else "partial"), detail
 
 
 # ------------------------------------------------------------------ run another routine

@@ -22,11 +22,14 @@ def _now() -> datetime:
 
 
 async def execute(bus: AsyncMqttBus, routine_id: uuid.UUID, name: str, run_id: uuid.UUID,
-                  spec: RoutineSpec, owner_id, is_stopping, chain: tuple = (), call_routine=None) -> str:
+                  spec: RoutineSpec, owner_id, is_stopping, chain: tuple = (), call_routine=None,
+                  tz=None, trigger: dict | None = None) -> str:
     """Runs every action, persisting progress after each step. Returns the final status.
     `chain` is the routines that called this one (oldest first), for routine actions."""
     ctx = RunContext(bus=bus, owner_id=str(owner_id), routine_id=routine_id, routine_name=name,
-                     chain=(*chain, routine_id), call_routine=call_routine)
+                     chain=(*chain, routine_id), call_routine=call_routine, trigger=trigger)
+    if tz is not None:
+        ctx.tz = tz
     steps: list[dict] = []
     background: list[tuple[dict, asyncio.Task, float]] = []
     status = "running"

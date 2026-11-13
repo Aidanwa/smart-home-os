@@ -1,6 +1,7 @@
 import { DoorClosed, DoorOpen, Droplets, Flame, Activity, Thermometer, ShieldAlert } from 'lucide-react';
 import type { DeviceState } from '../../hooks/useDevices';
 import { formatTemperature } from '../../lib/deviceUtils';
+import { useTempUnit } from '../../lib/tempUnit';
 import { BaseDeviceCard } from './BaseDeviceCard';
 
 interface Props {
@@ -29,7 +30,7 @@ function primaryReading(s: DeviceState): Reading | null {
 
 export function SensorCard({ name, state, renameDevice, deleteDevice }: Props) {
   const reading = primaryReading(state);
-  const temp = formatTemperature(state);
+  const temp = formatTemperature(state, useTempUnit());
 
   const details: string[] = [];
   if (reading && temp) details.push(`${temp.value}°${temp.unit}`);

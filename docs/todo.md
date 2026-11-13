@@ -42,7 +42,6 @@ Presence history belongs here too: today only each person's current home/away is
 
 ### Notifications
 
-- Message templates with live values ("Freezer is {temperature}°").
 - The app icon badge (`setAppBadge`) for unseen routine problems.
 - **Tell me when the system goes down.** The hub can't send a push while it's offline (Pi off, power out, network down), so this has three parts:
   - *Fully down:* an outside "dead man's switch". The Pi pings a service such as healthchecks.io (free tier) every few minutes from cron; if the pings stop, that service alerts by email, ntfy or Pushover. The PC isn't always on, so it can't be the watcher. The ping URL is a secret and stays out of the repo. Worth doing before the first trip away; at home you notice an outage yourself within minutes. About 15 minutes, all outside the repo:
