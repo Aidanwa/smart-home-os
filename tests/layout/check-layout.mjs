@@ -136,6 +136,18 @@ try {
       const shot = await send('Page.captureScreenshot', { format: 'png' });
       writeFileSync(join(out, `${vp.name}-${tab.toLowerCase()}.png`), Buffer.from(shot.result.data, 'base64'));
     }
+
+    // Settings → Admin (the test user is an admin), with the first account expanded so the
+    // device-access editor is measured too. Only opens things; never presses Save.
+    const where = `${vp.name}/Settings-Admin`;
+    const opened = await evaluate(`(() => { const b = [...document.querySelectorAll('main button')].find((b) => b.innerText.trim().toLowerCase() === 'admin'); if (!b) return false; b.click(); return true; })()`);
+    if (!opened) { fail(where, 'no Admin sub-tab in Settings (is the test user an admin?)'); continue; }
+    await sleep(1500);
+    await evaluate(`(() => { const b = document.querySelector('main button[aria-expanded="false"]'); if (b) b.click(); })()`);
+    await sleep(800);
+    check(where, await evaluate(MEASURE), vp, 'Settings');
+    const shot = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+    writeFileSync(join(out, `${vp.name}-settings-admin.png`), Buffer.from(shot.result.data, 'base64'));
   }
 } finally {
   ws.close();
@@ -150,4 +162,4 @@ if (failures.length) {
   for (const f of failures) console.log('  ' + f);
   process.exit(1);
 }
-console.log(`PASS: ${VIEWPORTS.length} viewports x ${TABS.length} tabs`);
+console.log(`PASS: ${VIEWPORTS.length} viewports x ${TABS.length} tabs + Settings → Admin`);

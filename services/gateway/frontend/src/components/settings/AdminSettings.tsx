@@ -284,7 +284,7 @@ function AccountEditor({ account, isSelf, rooms, devices, onSaved, onDeleted }: 
             </button>
           ))}
         </div>
-        {role === 'admin' && <p className="text-xs text-neutral-500">Admins can use every device and do everything below, including managing accounts.</p>}
+        {role === 'admin' && <p className="text-xs text-neutral-500">Admins can use every device and do everything, including managing accounts.</p>}
       </div>
 
       {role === 'member' && (
