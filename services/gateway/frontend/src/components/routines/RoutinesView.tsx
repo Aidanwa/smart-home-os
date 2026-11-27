@@ -53,7 +53,8 @@ export function RoutinesView({ devices }: { devices: Record<string, DeviceState>
   // People for presence triggers/conditions; reports: their phone sends home/away.
   const { data: presence } = usePresence();
   const people = useMemo((): PersonOption[] => (presence?.people ?? []).map(p => ({ id: p.user_id, name: p.username, reports: p.home !== null })), [presence]);
-  const ctx = useMemo(() => ({ attributes, tempUnit, rooms, people }), [attributes, tempUnit, rooms, people]);
+  const householdVisible = presence?.household_visible !== false;
+  const ctx = useMemo(() => ({ attributes, tempUnit, rooms, people, householdVisible }), [attributes, tempUnit, rooms, people, householdVisible]);
   const [panel, setPanel] = useState<Panel>(null);
   // Delete from a card's menu. The routine stays set while the dialog animates closed.
   const [deleting, setDeleting] = useState<Routine | null>(null);
@@ -208,6 +209,7 @@ export function RoutinesView({ devices }: { devices: Record<string, DeviceState>
                 tempUnit={tempUnit}
                 rooms={rooms}
                 people={people}
+                householdVisible={householdVisible}
                 timezone={timezone}
                 preview={preview}
                 routineId={editing?.id}

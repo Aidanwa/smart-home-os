@@ -9,7 +9,7 @@ const TITLES: Record<LeafCondition['type'], string> = {
   time_window: 'Between times', days: 'On days', device: 'Device reading', sun: 'Sun', room: 'Room occupancy', presence: 'Home / away',
 };
 
-export function ConditionRow({ condition, onChange, onRemove, attributes, tempUnit, rooms = [], people = [] }: {
+export function ConditionRow({ condition, onChange, onRemove, attributes, tempUnit, rooms = [], people = [], householdVisible = true }: {
   condition: LeafCondition;
   onChange: (c: LeafCondition) => void;
   onRemove: () => void;
@@ -17,6 +17,7 @@ export function ConditionRow({ condition, onChange, onRemove, attributes, tempUn
   tempUnit: TempUnit;
   rooms?: RoomOption[];
   people?: PersonOption[];
+  householdVisible?: boolean;
 }) {
   return (
     <div className={card}>
@@ -24,12 +25,12 @@ export function ConditionRow({ condition, onChange, onRemove, attributes, tempUn
         <span className="text-xs uppercase tracking-wider text-neutral-500">{TITLES[condition.type]}</span>
         <button type="button" className={`${iconBtn} hover:text-red-400`} onClick={onRemove} aria-label="Remove"><Trash2 size={16} /></button>
       </div>
-      <Fields condition={condition} onChange={onChange} attributes={attributes} tempUnit={tempUnit} rooms={rooms} people={people} />
+      <Fields condition={condition} onChange={onChange} attributes={attributes} tempUnit={tempUnit} rooms={rooms} people={people} householdVisible={householdVisible} />
     </div>
   );
 }
 
-function Fields({ condition: c, onChange, attributes, tempUnit, rooms, people }: { condition: LeafCondition; onChange: (c: LeafCondition) => void; attributes: AttributeMap; tempUnit: TempUnit; rooms: RoomOption[]; people: PersonOption[] }) {
+function Fields({ condition: c, onChange, attributes, tempUnit, rooms, people, householdVisible }: { condition: LeafCondition; onChange: (c: LeafCondition) => void; attributes: AttributeMap; tempUnit: TempUnit; rooms: RoomOption[]; people: PersonOption[]; householdVisible: boolean }) {
   if (c.type === 'room') {
     return (
       <>
@@ -42,7 +43,7 @@ function Fields({ condition: c, onChange, attributes, tempUnit, rooms, people }:
   if (c.type === 'presence') {
     return (
       <>
-        <WhoPicker people={people} who={c.who} onPick={who => onChange({ ...c, who })} />
+        <WhoPicker people={people} who={c.who} householdVisible={householdVisible} onPick={who => onChange({ ...c, who })} />
         <PresenceChoice who={c.who} state={c.state} people={people} asCondition onChange={state => onChange({ ...c, state })} />
         <MinutesField text="And has been for at least" seconds={c.for_s} onChange={for_s => onChange({ ...c, for_s })} />
       </>

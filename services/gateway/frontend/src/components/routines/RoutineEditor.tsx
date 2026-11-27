@@ -27,6 +27,7 @@ interface Props {
   rooms: RoomOption[];
   /** People, for presence (home/away) triggers and conditions. */
   people: PersonOption[];
+  householdVisible?: boolean;
   timezone: string;
   preview: (spec: RoutineSpec, routineId?: string) => Promise<{ result: PreviewResult | null; error: string | null }>;
   /** Other routines, for 'Run routine' actions (the one being edited is left out). */
@@ -42,7 +43,7 @@ interface Props {
 
 const addBtn = 'flex items-center gap-1.5 px-3 min-h-11 rounded-lg text-sm bg-neutral-900 border border-neutral-800 text-neutral-300 hover:border-neutral-600';
 
-export function RoutineEditor({ initial, isNew, devices, groups, attributes, tempUnit, rooms, people, timezone, preview, routineOptions, routineId, onSave, onDelete, onCancel, onDirtyChange }: Props) {
+export function RoutineEditor({ initial, isNew, devices, groups, attributes, tempUnit, rooms, people, householdVisible = true, timezone, preview, routineOptions, routineId, onSave, onDelete, onCancel, onDirtyChange }: Props) {
   const [spec, setSpec] = useState<RoutineSpec>(initial);
   // Snapshot once: the parent builds `initial` afresh on every render (and a new routine gets new ids).
   const [initialJson] = useState(() => JSON.stringify(initial));
@@ -108,7 +109,7 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
   const setConditions = (mode: ConditionMode, leaves: LeafCondition[]) => patch({ conditions: joinConditions(mode, leaves) });
 
   const canSave = previewable && !saving;
-  const ctx = { attributes, tempUnit, rooms, people };
+  const ctx = { attributes, tempUnit, rooms, people, householdVisible };
 
   return (
     <div className="flex flex-col gap-6 pb-6">
@@ -177,7 +178,7 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
         {cond.leaves.map((c, i) => (
           <div key={i} className="space-y-3">
             {i > 0 && <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 text-center">{cond.mode === 'any' ? 'or' : 'and'}</p>}
-            <ConditionRow condition={c} attributes={attributes} tempUnit={tempUnit} rooms={rooms} people={people}
+            <ConditionRow condition={c} attributes={attributes} tempUnit={tempUnit} rooms={rooms} people={people} householdVisible={householdVisible}
               onChange={nc => setConditions(cond.mode, setAt<LeafCondition>(cond.leaves, i, nc))}
               onRemove={() => setConditions(cond.mode, without(cond.leaves, i))} />
           </div>

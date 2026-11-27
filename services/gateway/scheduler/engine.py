@@ -16,13 +16,15 @@ from pydantic import ValidationError
 from sqlalchemy import text
 
 from core.mqtt_bus import AsyncMqttBus
-from shared.database.core import engine as db_engine
+from shared.database.core import AsyncSessionLocal, engine as db_engine
+from core.access import load_access_for
 from shared.database.models import Routine
 from scheduler import alerts, runner, store
 from scheduler.actions import CallResult
 from scheduler.matching import compare, device_reading, failing_condition, released
 from core.rooms import ROOM_PREFIX
-from scheduler.schema import EVENT_ATTRIBUTES, DeviceTrigger, PresenceTrigger, RoomTrigger, RoutineSpec, SunTrigger, TimeTrigger
+from scheduler.schema import (EVENT_ATTRIBUTES, DeviceTrigger, PresenceCondition, PresenceTrigger, RoomTrigger,
+                              RoutineSpec, SunTrigger, TimeTrigger, leaf_conditions)
 from core import presence
 from core.presence import PRESENCE_PREFIX
 from scheduler.timing import Location, is_scheduled, next_fire, prev_fire, upcoming
@@ -348,6 +350,12 @@ class Scheduler:
                 started_at=now, finished_at=now, status="skipped", trigger_detail={**detail, "reason": reason},
             )
 
+        if (check_conditions or trigger_type == "presence") and await self._presence_hidden(r):
+            reason = "its owner's account can't see the home/away of someone it uses"
+            logger.info(f"Routine '{r.name}' skipped: {reason}")
+            await skipped(reason)
+            return CallResult(r.name, reason=reason)
+
         if check_conditions and r.spec.conditions:
             reason = await failing_condition(r.spec.conditions, self.bus, now, self.tz, self.loc)
             if reason:
@@ -377,6 +385,22 @@ class Scheduler:
         self._runs[r.id] = task
         task.add_done_callback(lambda t, rid=r.id: self._run_done(rid, t))
         return CallResult(r.name, run_id=run_id, task=task)
+
+    async def _presence_hidden(self, r: LoadedRoutine) -> bool:
+        """Whether the routine uses a person (or anyone/everyone) its owner may no longer see
+        (an admin changed what they can see; core/access.py). Admin-owned routines never are."""
+        keys = {presence.target(t.who, "home")[0] for t in r.spec.triggers if isinstance(t, PresenceTrigger)}
+        keys |= {presence.target(c.who, "home")[0] for c in leaf_conditions(r.spec.conditions)
+                 if isinstance(c, PresenceCondition)}
+        if not keys or r.owner_id is None:
+            return False
+        try:
+            async with AsyncSessionLocal() as db:
+                access = await load_access_for(db, r.owner_id)
+        except Exception:
+            logger.exception(f"Routine '{r.name}': couldn't check the owner's access")
+            return False
+        return access is None or any(access.target_level(k) < 1 for k in keys)
 
     def _run_done(self, routine_id: uuid.UUID, task: asyncio.Task):
         if self._runs.get(routine_id) is task:

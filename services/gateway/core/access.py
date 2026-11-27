@@ -5,10 +5,12 @@
 - device access (`user_device_access`): scope "all", "room:<zone id>" or "device:<ieee>", each
   "view" (state and readings) or "control" (also commands and the device's settings). A device's
   level is the highest grant covering it; none = hidden.
+- who's home (same table, level "view"): scope "presence:all" (everyone) or "presence:<user id>".
+  A member always sees their own. The household summary (anyone/everyone home) is visible only to
+  someone who can see every other active account, since it gives the others away.
 
 Derived levels: a group needs that level on every member (an empty group is admin-only); a room's
-occupancy (`room:<id>`) needs the room or "all"; household and per-person presence are visible to
-everyone. Enforced in the gateway only: the agent calls the gateway as the chatting user, so it
+occupancy (`room:<id>`) needs the room or "all". Enforced in the gateway only: the agent calls the gateway as the chatting user, so it
 inherits the same view, and the scheduler checks a routine owner's access before each device step.
 """
 from __future__ import annotations
@@ -44,6 +46,7 @@ class Access:
     perms: dict = field(default_factory=dict)
     grants: dict[str, int] = field(default_factory=dict)      # scope -> level
     placements: dict[str, str] = field(default_factory=dict)  # ieee -> zone id
+    others: set[str] = field(default_factory=set)              # other active users' ids (members only)
 
     def can(self, perm: str) -> bool:
         return self.is_admin or bool(self.perms.get(perm))
@@ -67,8 +70,29 @@ class Access:
         if key.startswith("room:"):
             return VIEW if self.room_level(key[5:]) else NONE
         if key.startswith("presence:"):
-            return VIEW
+            who = key[len("presence:"):]
+            ok = self.can_see_household() if who == "household" else self.can_see_person(who)
+            return VIEW if ok else NONE
         return self.device_level(key)
+
+    def can_see_person(self, user_id: str) -> bool:
+        return (self.is_admin or str(user_id) == str(self.user_id)
+                or "presence:all" in self.grants or f"presence:{user_id}" in self.grants)
+
+    def can_see_household(self) -> bool:
+        return self.is_admin or "presence:all" in self.grants or all(self.can_see_person(u) for u in self.others)
+
+    def filter_presence(self, snap: dict) -> dict:
+        """GET /api/presence for this user: the people they may see, and the household summary
+        only if they may see everyone."""
+        visible = self.can_see_household()
+        if self.is_admin:
+            return {**snap, "household_visible": True}
+        return {
+            "people": [p for p in snap.get("people") or [] if self.can_see_person(p.get("user_id"))],
+            "household": snap.get("household") if visible else None,
+            "household_visible": visible,
+        }
 
     def group_level(self, group: dict) -> int:
         if self.is_admin:
@@ -135,8 +159,10 @@ async def load_access(db: AsyncSession, user: User) -> Access:
     rows = await db.execute(select(DevicePlacement.ieee_address, DevicePlacement.zone_id)
                             .where(DevicePlacement.zone_id.is_not(None)))
     placements = {ieee: str(zone) for ieee, zone in rows.all()}
+    others = {str(i) for i in (await db.execute(
+        select(User.id).where(User.is_active == True, User.id != user.id))).scalars()}  # noqa: E712
     return Access(user_id=user.id, is_admin=False, perms=dict(user.permissions or {}),
-                  grants=grants, placements=placements)
+                  grants=grants, placements=placements, others=others)
 
 
 async def load_access_for(db: AsyncSession, user_id: uuid.UUID) -> Access | None:

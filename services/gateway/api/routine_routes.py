@@ -77,6 +77,13 @@ async def _check_refs(request: Request, spec: RoutineSpec, access: Access) -> No
             problems.append(f"Condition {i}: {await name(c.device)}")
         if isinstance(c, RoomCondition) and not access.room_level(str(c.room)):
             problems.append(f"Condition {i}: a room you don't have access to")
+    presence_refs = [(f"Trigger {t.id}", t.who) for t in spec.triggers if isinstance(t, PresenceTrigger)]
+    presence_refs += [(f"Condition {i}", c.who) for i, c in enumerate(leaf_conditions(spec.conditions), 1)
+                      if isinstance(c, PresenceCondition)]
+    for label, who in presence_refs:
+        if access.target_level(presence.target(who, "home")[0]) < VIEW:
+            problems.append(f"{label}: " + ("the whole household's home/away" if who in ("anyone", "everyone")
+                                            else "someone whose home/away you can't see"))
     groups = None
     for a in spec.actions:
         device = getattr(a, "device", None) if isinstance(a, (DeviceAction, FadeAction)) else None

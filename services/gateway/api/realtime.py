@@ -55,11 +55,13 @@ async def _visible(access: Access, msg: dict, owners: _RoutineOwners) -> dict | 
         return {**msg, "groups": access.filter_groups(msg.get("groups") or [])}
     if kind == "room_update":
         return msg if access.room_level(str(msg.get("room"))) else None
+    if kind == "presence_update":
+        return msg if access.target_level(str(msg.get("device"))) >= VIEW else None
     if kind == "routine_run":
         if msg.get("status") == "deleted":
             return msg  # just an id; the routine is gone either way
         return msg if await owners.owner(str(msg.get("routine_id"))) == str(access.user_id) else None
-    return msg  # presence_update and anything new that isn't about a device
+    return msg  # anything new that isn't about a device or a person
 
 
 async def filtered_stream(websocket: WebSocket, user: User, keepalive_s: float, keepalive_msg: str) -> None:

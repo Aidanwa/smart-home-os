@@ -45,13 +45,14 @@ interface Ctx {
   tempUnit: TempUnit;
   rooms?: RoomOption[];
   people?: PersonOption[];
+  householdVisible?: boolean;
 }
 
 export function TriggerRow({ trigger, onChange, onRemove, ctx }: { trigger: Trigger; onChange: (t: Trigger) => void; onRemove: () => void; ctx: Ctx }) {
   if (trigger.type === 'time') return <TimeRow trigger={trigger} onChange={onChange} onRemove={onRemove} />;
   if (trigger.type === 'sun') return <SunRow trigger={trigger} onChange={onChange} onRemove={onRemove} />;
   if (trigger.type === 'room') return <RoomRow trigger={trigger} onChange={onChange} onRemove={onRemove} rooms={ctx.rooms ?? []} />;
-  if (trigger.type === 'presence') return <PresenceRow trigger={trigger} onChange={onChange} onRemove={onRemove} people={ctx.people ?? []} />;
+  if (trigger.type === 'presence') return <PresenceRow trigger={trigger} onChange={onChange} onRemove={onRemove} people={ctx.people ?? []} householdVisible={ctx.householdVisible !== false} />;
   return <DeviceRow trigger={trigger} onChange={onChange} onRemove={onRemove} ctx={ctx} />;
 }
 
@@ -164,22 +165,29 @@ function RoomRow({ trigger, onChange, onRemove, rooms }: { trigger: RoomTrigger;
 }
 
 /** Who a presence trigger/condition is about: the household (anyone / everyone) or one person.
- *  People without an Arrive/Leave Shortcut are listed but marked, with a hint underneath. */
-export function WhoPicker({ people, who, onPick }: { people: PersonOption[]; who: PresenceWho; onPick: (w: PresenceWho) => void }) {
+ *  People without an Arrive/Leave Shortcut are listed but marked, with a hint underneath.
+ *  `householdVisible` false: an admin hasn't let this account see everyone, so only people it may
+ *  see are listed (the hub refuses anyone/everyone for it). */
+export function WhoPicker({ people, who, onPick, householdVisible = true }: { people: PersonOption[]; who: PresenceWho; onPick: (w: PresenceWho) => void; householdVisible?: boolean }) {
   const household = who === 'anyone' || who === 'everyone';
   const person = people.find(p => p.id === who);
   return (
     <div className="space-y-1">
       <select className={input} value={who} onChange={e => onPick(e.target.value)} aria-label="Who">
-        <option value="anyone">Anyone</option>
-        <option value="everyone">Everyone</option>
-        {!household && !person && <option value={who}>Someone deleted</option>}
+        {householdVisible ? <>
+          <option value="anyone">Anyone</option>
+          <option value="everyone">Everyone</option>
+        </> : household && <option value={who} disabled>Choose a person</option>}
+        {!household && !person && <option value={who}>{householdVisible ? 'Someone deleted' : 'Someone you can’t see'}</option>}
         {people.map(p => <option key={p.id} value={p.id}>{p.name}{p.reports ? '' : ' (not set up)'}</option>)}
       </select>
       {person && !person.reports && (
         <p className="text-xs text-amber-400/90">{person.name}’s phone doesn’t report home/away yet. Set it up in Settings → Presence.</p>
       )}
-      {household && people.length > 0 && !people.some(p => p.reports) && (
+      {household && !householdVisible && (
+        <p className="text-xs text-amber-400/90">Your account can only use the people listed here.</p>
+      )}
+      {household && householdVisible && people.length > 0 && !people.some(p => p.reports) && (
         <p className="text-xs text-amber-400/90">Nobody’s phone reports home/away yet. Set it up in Settings → Presence.</p>
       )}
     </div>
@@ -201,14 +209,14 @@ export function PresenceChoice({ who, state, people, asCondition, onChange }: {
   );
 }
 
-function PresenceRow({ trigger, onChange, onRemove, people }: { trigger: PresenceTrigger; onChange: (t: PresenceTrigger) => void; onRemove: () => void; people: PersonOption[] }) {
+function PresenceRow({ trigger, onChange, onRemove, people, householdVisible }: { trigger: PresenceTrigger; onChange: (t: PresenceTrigger) => void; onRemove: () => void; people: PersonOption[]; householdVisible: boolean }) {
   // Leaving waits 5 minutes by default: a phone near the edge of home can report away and back within a minute.
   const setState = (state: 'home' | 'away') =>
     onChange({ ...trigger, state, for_s: state === 'away' && trigger.for_s === null ? 300 : state === 'home' ? null : trigger.for_s });
   return (
     <div className={card}>
       <RowHeader title="Arrive / leave home" onRemove={onRemove} />
-      <WhoPicker people={people} who={trigger.who} onPick={who => onChange({ ...trigger, who })} />
+      <WhoPicker people={people} who={trigger.who} householdVisible={householdVisible} onPick={who => onChange({ ...trigger, who })} />
       <PresenceChoice who={trigger.who} state={trigger.state} people={people} onChange={setState} />
       <MinutesField text={trigger.state === 'away' ? 'Only once they’ve been away for' : 'Only once they’ve been home for'}
         seconds={trigger.for_s} onChange={for_s => onChange({ ...trigger, for_s })}

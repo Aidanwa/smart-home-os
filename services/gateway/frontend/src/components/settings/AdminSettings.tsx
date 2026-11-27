@@ -183,8 +183,10 @@ function PasswordDialog({ account, onClose }: { account: Account | null; onClose
 
 // ------------------------------------------------------------------ one account
 
-function AccountEditor({ account, isSelf, rooms, devices, onSaved, onDeleted }: {
+function AccountEditor({ account, isSelf, rooms, devices, people, onSaved, onDeleted }: {
   account: Account; isSelf: boolean; rooms: Room[]; devices: Device[];
+  /** The other accounts, for "who's home" visibility. */
+  people: { id: string; username: string }[];
   onSaved: (a: Account) => void; onDeleted: () => void;
 }) {
   const { authenticatedFetch, refreshUser } = useAuth();
@@ -297,6 +299,49 @@ function AccountEditor({ account, isSelf, rooms, devices, onSaved, onDeleted }: 
                 onChange={v => setPerms(prev => ({ ...prev, [p.key]: v }))} />
             ))}
           </div>
+
+          {/* Who's home: presence:all or presence:<user id> grants (core/access.py) */}
+          {people.length > 0 && (() => {
+            const mode = level('presence:all') !== 'none' ? 'all'
+              : people.some(o => level(`presence:${o.id}`) !== 'none') ? 'some' : 'none';
+            const setMode = (m: 'all' | 'some' | 'none') => setGrants(prev => {
+              const next = Object.fromEntries(Object.entries(prev).filter(([k]) => !k.startsWith('presence:')));
+              if (m === 'all') next['presence:all'] = 'view';
+              if (m === 'some') for (const o of people) next[`presence:${o.id}`] = 'view';
+              return next;
+            });
+            return (
+              <div className="space-y-2">
+                <div>
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-500">Who’s home</h4>
+                  <p className="text-xs text-neutral-500 mt-1 leading-relaxed">
+                    Whose home/away status they can see, including in routines and the assistant. They always see their own.
+                    “Someone is home” and “Everyone is home” need everyone.
+                  </p>
+                </div>
+                <div className="flex gap-2">
+                  {(['all', 'some', 'none'] as const).map(m => (
+                    <button key={m} type="button" onClick={() => setMode(m)} aria-pressed={mode === m}
+                      className={`${btn} flex-1 px-2 border ${mode === m ? 'border-blue-500 bg-blue-600/15 text-blue-200' : 'border-neutral-800 bg-neutral-950 text-neutral-400'}`}>
+                      {m === 'all' ? 'Everyone' : m === 'some' ? 'Some people' : 'Nobody'}
+                    </button>
+                  ))}
+                </div>
+                {mode === 'some' && (
+                  <div className="p-3 bg-neutral-950 border border-neutral-800/80 rounded-xl">
+                    {people.map(o => (
+                      <label key={o.id} className="flex items-center gap-3 min-h-11 cursor-pointer">
+                        <input type="checkbox" className="size-5 shrink-0 accent-blue-500"
+                          checked={level(`presence:${o.id}`) !== 'none'}
+                          onChange={e => setLevel(`presence:${o.id}`, e.target.checked ? 'view' : 'none')} />
+                        <span className="text-sm text-neutral-200 truncate">{o.username}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Device access */}
           <div className="space-y-4">
@@ -476,8 +521,9 @@ export function AdminSettings() {
           {accounts.map(a => {
             const expanded = open === a.id;
             const isSelf = a.id === user?.id;
+            const deviceRules = a.grants.filter(g => !g.scope.startsWith('presence:')).length;
             const summary = a.role === 'admin' ? 'Admin'
-              : `Member · ${a.grants.length ? `${a.grants.length} access rule${a.grants.length === 1 ? '' : 's'}` : 'no devices'}`;
+              : `Member · ${deviceRules ? `${deviceRules} device rule${deviceRules === 1 ? '' : 's'}` : 'no devices'}`;
             return (
               <li key={a.id} className={`p-3 bg-neutral-950 border rounded-xl ${expanded ? 'border-neutral-700' : 'border-neutral-800/80'}`}>
                 <button type="button" onClick={() => setOpen(expanded ? null : a.id)} aria-expanded={expanded}
@@ -498,6 +544,7 @@ export function AdminSettings() {
                 {expanded && (
                   // Keyed by the server copy, so a save (or someone else's change) re-seeds the form.
                   <AccountEditor key={JSON.stringify(a)} account={a} isSelf={isSelf} rooms={rooms} devices={devices}
+                    people={accounts.filter(o => o.id !== a.id && o.is_active).map(o => ({ id: o.id, username: o.username }))}
                     onSaved={replace}
                     onDeleted={() => { setAccounts(prev => (prev ?? []).filter(x => x.id !== a.id)); setOpen(null); }} />
                 )}

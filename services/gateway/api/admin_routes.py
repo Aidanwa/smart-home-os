@@ -163,6 +163,7 @@ async def set_access(user_id: uuid.UUID, body: SetAccess, request: Request,
                      db: AsyncSession = Depends(get_db), admin: User = Depends(admin_session)):
     user = await _get(db, user_id)
     zone_ids = {str(z) for z in (await db.execute(select(LogicalZone.id))).scalars()}
+    user_ids = {str(u) for u in (await db.execute(select(User.id))).scalars()}
     rows: dict[str, str] = {}
     for g in body.grants:
         scope = g.scope.strip()
@@ -171,6 +172,13 @@ async def set_access(user_id: uuid.UUID, body: SetAccess, request: Request,
         elif scope.startswith("room:"):
             if scope[5:] not in zone_ids:
                 raise HTTPException(status_code=422, detail="One of those rooms doesn't exist any more.")
+        elif scope.startswith("presence:"):
+            who = scope[len("presence:"):]
+            if who != "all" and who not in user_ids:
+                raise HTTPException(status_code=422, detail="One of those people doesn't have an account any more.")
+            if who == str(user.id):
+                continue  # everyone sees themselves
+            g = Grant(scope=scope, level="view")
         elif scope.startswith("device:"):
             if not IEEE_RE.match(scope[7:]):
                 raise HTTPException(status_code=422, detail=f"'{scope[7:]}' isn't a device address.")

@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from shared.database.models import User
 from api.auth import get_current_user
 from core import presence
+from core.access import Access, get_access
 
 router = APIRouter(prefix="/api/presence", tags=["Presence"])
 
@@ -35,8 +36,9 @@ async def _set(request: Request, user_id, req: PresenceRequest) -> dict:
 
 
 @router.get("")
-async def get_presence(request: Request, current_user: User = Depends(get_current_user)):
-    return await presence.snapshot(request.app.state.bus.redis)
+async def get_presence(request: Request, access: Access = Depends(get_access)):
+    """Everyone this user may see (an admin decides per member, core/access.py)."""
+    return access.filter_presence(await presence.snapshot(request.app.state.bus.redis))
 
 
 # Fixed path before /{user_id}.

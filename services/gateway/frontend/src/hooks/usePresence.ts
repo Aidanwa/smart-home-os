@@ -19,7 +19,9 @@ export interface HouseholdPresence {
   tracked: number;
 }
 
-export interface PresenceSnapshot { people: PersonPresence[]; household: HouseholdPresence | null }
+/** `household_visible`: false for a member an admin hasn't let see everyone (then `household` is null,
+ *  and routines can't use anyone/everyone). */
+export interface PresenceSnapshot { people: PersonPresence[]; household: HouseholdPresence | null; household_visible?: boolean }
 
 /** Everyone's presence, kept live by the hub's presence_update events (re-dispatched by useDevices
  *  as `onPresenceUpdate`) and refetched after a realtime reconnect. */

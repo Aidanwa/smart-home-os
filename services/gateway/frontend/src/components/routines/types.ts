@@ -299,6 +299,8 @@ export interface DescribeCtx {
   tempUnit: TempUnit;
   rooms?: RoomOption[];
   people?: PersonOption[];
+  /** False when this account can't see the whole household (no anyone/everyone in pickers). */
+  householdVisible?: boolean;
 }
 
 /** "Someone comes home", "Everyone has left", "Aidan comes home". */
