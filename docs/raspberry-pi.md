@@ -107,6 +107,16 @@ To avoid slow builds on the Pi you can cross-build on the PC with `docker buildx
 - **PC, at logon + 09:00:** the Task Scheduler task "SmartHome Backup Pull" runs `<pc-backup-dir>\pull-backups.ps1`, which copies new bundles and keeps 30 days. It logs to `pull.log` in the same folder.
 - **Docker cleanup, Sundays 03:30:** `/usr/local/bin/docker-prune.sh` removes dangling images and build cache unused for 7+ days. Its log is `/var/log/docker-prune.log`.
 - **Cert, 04:00 on the 1st:** `/usr/local/bin/renew-tailscale-cert.sh` restarts the gateway only if the cert changed. Its log is `/var/log/tailscale-cert-renew.log`.
+- **Wi-Fi watchdog, every minute:** `/usr/local/bin/wifi-watchdog.sh` pings the router. After 5 failed minutes it restarts NetworkManager; after 20 it reboots (at most once per 6 h). It logs only changes, to `/var/log/wifi-watchdog.log`.
+
+## Wi-Fi
+
+The Pi is on Wi-Fi only (Ethernet unplugged) with a weak signal (about -69 dBm). In November 2026 the router dropped it and NetworkManager didn't reconnect, so it was off the LAN and Tailscale for about 20 hours while routines kept running locally. Wi-Fi power saving (which brcmfmac turns on at every boot) also made pings take 1–2.5 s. Fixes:
+- [deploy/pi/networkmanager-wifi.conf](../deploy/pi/networkmanager-wifi.conf) → `/etc/NetworkManager/conf.d/99-smarthome-wifi.conf`: power saving off, unlimited reconnect retries. The `preconfigured` connection also has both set directly (`nmcli con modify preconfigured 802-11-wireless.powersave 2 connection.autoconnect-retries 0`). Check with `journalctl -k -b | grep "power save"`, which should end with "disabled".
+- [deploy/pi/journald-persistent.conf](../deploy/pi/journald-persistent.conf) → `/etc/systemd/journald.conf.d/persistent.conf`: logs survive reboots (capped at 50 MB), so `journalctl -b -1` shows what happened before a restart.
+- The watchdog above.
+
+An Ethernet cable would remove the problem at the root.
 
 ## 10. Restore after a dead SD card
 
@@ -121,7 +131,9 @@ To avoid slow builds on the Pi you can cross-build on the PC with `docker buildx
    0 4 1 * * /usr/local/bin/renew-tailscale-cert.sh
    0 3 * * * /usr/local/bin/smarthome-backup.sh
    30 3 * * 0 /usr/local/bin/docker-prune.sh
+   * * * * * /usr/local/bin/wifi-watchdog.sh
    ```
+   If the Pi is still on Wi-Fi, install the two config files from the Wi-Fi section too, then `sudo systemctl restart systemd-journald` and reconnect (`sudo nmcli con up preconfigured`).
 8. Optional: add `cgroup_enable=memory` to `/boot/firmware/cmdline.txt` so the agent's 1G limit is enforced.
 9. Optional, the Spotify speaker (see section 11): it isn't in the backup bundle. Recreate `/etc/soloist/api_key` and `~/soloist`, then re-pair.
 
