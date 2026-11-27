@@ -13,10 +13,12 @@ interface SidebarProps {
   badges?: Partial<Record<'home' | 'agent' | 'rooms' | 'routines', number>>;
   /** A plain dot with its own label, e.g. a new reply from the assistant. */
   dots?: Partial<Record<'home' | 'agent' | 'rooms' | 'routines', string>>;
+  /** Tabs this account can't use (a member without the assistant or routines ability). */
+  hidden?: readonly string[];
   health: SystemHealth;
 }
 
-export function Sidebar({ activeTab, setActiveTab, badges = {}, dots = {}, health }: SidebarProps) {
+export function Sidebar({ activeTab, setActiveTab, badges = {}, dots = {}, health, hidden = [] }: SidebarProps) {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
 
   const navItems = [
@@ -56,7 +58,7 @@ export function Sidebar({ activeTab, setActiveTab, badges = {}, dots = {}, healt
 
       {/* Primary Navigation Tabs */}
       <div className="flex md:flex-col gap-1 flex-[4] min-w-0 md:flex-none md:w-full md:justify-start">
-        {navItems.map(({ id, icon: Icon, label }) => {
+        {navItems.filter(({ id }) => !hidden.includes(id)).map(({ id, icon: Icon, label }) => {
           const isActive = activeTab === id;
           return (
             <button

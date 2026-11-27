@@ -8,6 +8,7 @@ import { AccountSettings } from './AccountSettings';
 import { NotificationSettings } from './NotificationSettings';
 import { ApiTokenSettings } from './ApiTokenSettings';
 import { PresenceSettings } from './PresenceSettings';
+import { AdminSettings } from './AdminSettings';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { request } from '../../lib/api';
@@ -20,8 +21,13 @@ const SpotifyLogo = () => (
 );
 
 export function SettingsView() {
-  const { authenticatedFetch } = useAuth();
-  const [settingsTab, setSettingsTab] = useState<'account' | 'home' | 'presence' | 'agent' | 'notifications' | 'connections'>('account'); 
+  const { authenticatedFetch, can, isAdmin } = useAuth();
+  type Tab = 'account' | 'home' | 'presence' | 'agent' | 'notifications' | 'connections' | 'admin';
+  const [chosenTab, setSettingsTab] = useState<Tab>('account');
+  // Members only see the tabs their account can use (core/access.py on the hub).
+  const tabs: Tab[] = (['account', 'home', 'presence', 'agent', 'notifications', 'connections', 'admin'] as Tab[]).filter(t =>
+    t === 'home' ? can('home') : t === 'agent' ? can('assistant') : t === 'admin' ? isAdmin : true);
+  const settingsTab: Tab = tabs.includes(chosenTab) ? chosenTab : 'account';
 
   // Integration states
   // What the Spotify row is busy with, if anything; shown on its button.
@@ -110,10 +116,10 @@ export function SettingsView() {
       {/* Sub-tab Navigation Switcher */}
       {/* Scrolls sideways on narrow screens instead of pushing the page wider */}
       <div className="flex border-b border-neutral-800 mb-6 gap-6 text-sm font-medium overflow-x-auto overflow-y-hidden">
-        {['account', 'home', 'presence', 'agent', 'notifications', 'connections'].map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab}
-            onClick={() => setSettingsTab(tab as any)}
+            onClick={() => setSettingsTab(tab)}
             className={`pb-3 transition-colors relative capitalize shrink-0 whitespace-nowrap ${settingsTab === tab ? 'text-blue-400 border-b-2 border-blue-400 font-semibold' : 'text-neutral-500 hover:text-neutral-300'}`}
           >
             {tab}
@@ -127,6 +133,7 @@ export function SettingsView() {
       {settingsTab === 'presence' && <PresenceSettings />}
       {settingsTab === 'agent' && <div className="space-y-6"><AgentSettings /><MemorySettings /></div>}
       {settingsTab === 'notifications' && <NotificationSettings />}
+      {settingsTab === 'admin' && isAdmin && <AdminSettings />}
 
       {/* Section: Premium External Vault Binding */}
       {settingsTab === 'connections' && (

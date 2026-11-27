@@ -21,6 +21,11 @@ class PresenceRequest(BaseModel):
     source: str = "shortcut"
 
 
+def _own_or_admin(user: User, target: uuid.UUID) -> None:
+    if user.id != target and user.role != "admin":
+        raise HTTPException(403, "Only admins can change someone else's presence.")
+
+
 async def _set(request: Request, user_id, req: PresenceRequest) -> dict:
     try:
         state = await presence.set_presence(request.app.state.bus, user_id, req.state == "home", req.source[:20] or "shortcut")
@@ -42,11 +47,13 @@ async def set_my_presence(req: PresenceRequest, request: Request, current_user: 
 
 @router.post("/{user_id}")
 async def set_presence_for(user_id: uuid.UUID, req: PresenceRequest, request: Request, current_user: User = Depends(get_current_user)):
-    """Manual override (a phone died, someone forgot it). No roles yet, so anyone signed in can."""
+    """Manual override (a phone died, someone forgot it): yourself, or anyone if you're an admin."""
+    _own_or_admin(current_user, user_id)
     return await _set(request, user_id, req)
 
 
 @router.delete("/{user_id}")
 async def stop_tracking(user_id: uuid.UUID, request: Request, current_user: User = Depends(get_current_user)):
+    _own_or_admin(current_user, user_id)
     await presence.forget(request.app.state.bus, user_id)
     return {"status": "success"}

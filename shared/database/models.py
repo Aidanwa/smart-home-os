@@ -15,7 +15,11 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    
+    # "admin" (everything) or "member" (only `permissions` and the devices in user_device_access).
+    role: Mapped[str] = mapped_column(String(16), default="member", server_default="member", nullable=False)
+    # Member abilities, each a bool: routines, assistant, devices, home (gateway core/access.py).
+    permissions: Mapped[dict] = mapped_column(JSONB, default=dict, server_default='{}', nullable=False)
+
     # User's integration secrets (e.g., Spotify, OpenAI)
     secrets: Mapped[list["UserSecret"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     # User preferences
@@ -226,3 +230,14 @@ class LightCurveMember(Base):
     ieee_address: Mapped[str] = mapped_column(String(64), primary_key=True)
     curve_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("light_curves.id", ondelete="CASCADE"), nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UserDeviceAccess(Base):
+    """Which devices a member can see or control. A member's level for a device is the highest of
+    their grants that cover it: scope "all", "room:<zone id>" (devices placed in that room, and the
+    room's occupancy), or "device:<ieee>". Not covered = hidden. Admins don't need rows."""
+    __tablename__ = "user_device_access"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(100), primary_key=True)
+    level: Mapped[str] = mapped_column(String(8), nullable=False)  # "view" | "control"

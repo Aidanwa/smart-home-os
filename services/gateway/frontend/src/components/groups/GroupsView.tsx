@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useAuth } from '../../context/AuthContext';
 import { Plus, Trash2, Settings2, X, Pencil, Check, Layers, Power, Sun, Loader2, ChevronRight } from 'lucide-react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription, ConfirmDialog } from '../ui/dialog';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '../ui/sheet';
@@ -27,6 +28,11 @@ function membersOf(group: GroupInfo, devices: Record<string, DeviceState>): Memb
 }
 
 /** On/off and brightness of a group, worked out from its members' last reported state. */
+/** Whether this account controls every member (a member account may have view-only devices). */
+function controllable(members: Member[]) {
+  return !members.some(([, s]) => s.access === 'view');
+}
+
 function groupState(members: Member[]) {
   const switchable = members.filter(([, s]) => s.state === 'ON' || s.state === 'OFF');
   const on = switchable.filter(([, s]) => s.state === 'ON');
@@ -83,6 +89,8 @@ function PowerButton({ name, on, busy, onClick, size = 'md' }: { name: string; o
 
 export function GroupsView({ devices, sendCommand, toggleDevice, renameDevice, deleteDevice }: Props) {
   const { groups, createGroup, deleteGroup, addDeviceToGroup, removeDeviceFromGroup, sendGroupCommand, renameGroup } = useGroups();
+  // Creating, renaming, deleting and changing members: the "manage devices" ability.
+  const canManage = useAuth().can('devices');
 
   const [newGroupName, setNewGroupName] = useState('');
   const [isCreating, setIsCreating] = useState(false);
@@ -135,7 +143,7 @@ export function GroupsView({ devices, sendCommand, toggleDevice, renameDevice, d
           <h2 className="text-lg font-medium text-white">Groups</h2>
           <p className="text-sm text-neutral-400">Control multiple devices together</p>
         </div>
-        {!isCreating ? (
+        {!canManage ? null : !isCreating ? (
           <button
             onClick={() => setIsCreating(true)}
             title="Create a group"
@@ -163,13 +171,14 @@ export function GroupsView({ devices, sendCommand, toggleDevice, renameDevice, d
       {/* Group cards: tap to see every device in the group */}
       {visibleGroups.length === 0 ? (
         <div className="p-8 text-center bg-neutral-900/20 border border-dashed border-neutral-800 rounded-2xl text-neutral-500 text-sm">
-          No groups yet. Tap <strong className="text-neutral-300">New group</strong> to make one.
+          {canManage ? <>No groups yet. Tap <strong className="text-neutral-300">New group</strong> to make one.</> : 'No groups to show.'}
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {visibleGroups.map(group => {
             const members = membersOf(group, devices);
             const g = groupState(members);
+            const ctl = controllable(members);
             const name = group.friendly_name;
             return (
               <div
@@ -191,11 +200,11 @@ export function GroupsView({ devices, sendCommand, toggleDevice, renameDevice, d
                     <p className="font-medium text-neutral-100 truncate">{name}</p>
                     <p className="text-xs text-neutral-400 truncate">{g.summary}</p>
                   </div>
-                  {g.canSwitch
+                  {g.canSwitch && ctl
                     ? <PowerButton name={name} on={g.anyOn} busy={busy.has(`set:${name}`)} onClick={() => setPower(name, !g.anyOn)} />
                     : <ChevronRight size={18} className="text-neutral-600" aria-hidden />}
                 </div>
-                {g.anyOn && g.canDim && g.brightness !== null && (
+                {g.anyOn && g.canDim && ctl && g.brightness !== null && (
                   <div className="mt-3">
                     <GroupBrightness name={name} value={g.brightness} onCommit={pct => setBrightness(name, pct)} />
                   </div>
@@ -216,6 +225,7 @@ export function GroupsView({ devices, sendCommand, toggleDevice, renameDevice, d
           {current && (() => {
             const members = membersOf(current, devices);
             const g = groupState(members);
+            const ctl = controllable(members);
             const name = current.friendly_name;
             return (<>
               <SheetHeader className="p-4 pr-14 border-b border-neutral-800 gap-3 text-left">
@@ -236,28 +246,28 @@ export function GroupsView({ devices, sendCommand, toggleDevice, renameDevice, d
                 ) : (
                   <div className="flex items-center gap-1 min-w-0">
                     <SheetTitle className="text-xl font-medium text-white truncate">{name}</SheetTitle>
-                    <button onClick={() => { setEditNameDraft(name); setEditingName(true); }} aria-label="Rename group" className="size-10 shrink-0 flex items-center justify-center rounded-lg text-neutral-500 hover:text-white hover:bg-neutral-800"><Pencil size={16} /></button>
+                    {canManage && <button onClick={() => { setEditNameDraft(name); setEditingName(true); }} aria-label="Rename group" className="size-10 shrink-0 flex items-center justify-center rounded-lg text-neutral-500 hover:text-white hover:bg-neutral-800"><Pencil size={16} /></button>}
                   </div>
                 )}
 
                 <div className="flex items-center gap-3">
-                  {g.canSwitch && <PowerButton size="lg" name={name} on={g.anyOn} busy={busy.has(`set:${name}`)} onClick={() => setPower(name, !g.anyOn)} />}
+                  {g.canSwitch && ctl && <PowerButton size="lg" name={name} on={g.anyOn} busy={busy.has(`set:${name}`)} onClick={() => setPower(name, !g.anyOn)} />}
                   <div className="min-w-0 flex-1">
                     <p className="text-sm text-neutral-200">{g.summary}</p>
-                    {g.canSwitch && <p className="text-xs text-neutral-500">{g.anyOn ? 'Tap to turn everything off' : 'Tap to turn everything on'}</p>}
+                    {g.canSwitch && ctl && <p className="text-xs text-neutral-500">{g.anyOn ? 'Tap to turn everything off' : 'Tap to turn everything on'}</p>}
                   </div>
                 </div>
-                {g.anyOn && g.canDim && g.brightness !== null && (
+                {g.anyOn && g.canDim && ctl && g.brightness !== null && (
                   <GroupBrightness name={name} value={g.brightness} onCommit={pct => setBrightness(name, pct)} />
                 )}
-                <div className="flex flex-wrap items-center gap-2">
+                {canManage && <div className="flex flex-wrap items-center gap-2">
                   <button onClick={() => setManaging(true)} className="flex items-center gap-1.5 px-3 min-h-10 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-sm font-medium text-neutral-200">
                     <Settings2 size={16} /> Add or remove devices
                   </button>
                   <button onClick={() => setGroupToDelete(name)} className="flex items-center gap-1.5 px-3 min-h-10 rounded-lg text-sm font-medium text-red-400 hover:text-red-300 hover:bg-red-500/10">
                     <Trash2 size={16} /> Delete group
                   </button>
-                </div>
+                </div>}
               </SheetHeader>
 
               <div className="p-4">
@@ -270,9 +280,9 @@ export function GroupsView({ devices, sendCommand, toggleDevice, renameDevice, d
                 ) : (
                   <div className="p-8 text-center bg-neutral-900/20 border border-dashed border-neutral-800 rounded-2xl text-neutral-500 text-sm space-y-3">
                     <p>No devices in this group yet.</p>
-                    <button onClick={() => setManaging(true)} className="inline-flex items-center gap-1.5 px-3 min-h-10 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-sm font-medium text-neutral-200">
+                    {canManage && <button onClick={() => setManaging(true)} className="inline-flex items-center gap-1.5 px-3 min-h-10 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-sm font-medium text-neutral-200">
                       <Plus size={16} /> Add devices
-                    </button>
+                    </button>}
                   </div>
                 )}
               </div>

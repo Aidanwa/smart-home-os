@@ -63,10 +63,13 @@ function Nav(props: ComponentProps<typeof Sidebar>) {
 // Heavy functional hooks are isolated into this sub-component to ensure they remain safely suspended from execution until authentication settles
 function AuthenticatedDashboard() {
   const { devices, loadState, reloadDevices, realtime, toggleDevice, sendCommand, permitJoin, renameDevice, deleteDevice } = useDevices();
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const health = useSystemHealth();  // one poll, shared by the sidebar and the phone header
   
-  const [activeTab, setTabState] = useState<Tab>(tabFromUrl);
+  const [urlTab, setTabState] = useState<Tab>(tabFromUrl);
+  // Tabs a member's account can't use are hidden, and a link to one lands on Home.
+  const hiddenTabs: Tab[] = [...(can('assistant') ? [] : ['agent' as const]), ...(can('routines') ? [] : ['routines' as const])];
+  const activeTab: Tab = hiddenTabs.includes(urlTab) ? 'home' : urlTab;
   useEffect(() => {
     const onHash = () => setTabState(tabFromUrl());
     window.addEventListener('hashchange', onHash);
@@ -172,7 +175,7 @@ function AuthenticatedDashboard() {
     <div className="flex flex-col-reverse md:flex-row h-[100dvh] bg-neutral-950 text-neutral-100 font-sans overflow-hidden">
       
       {/* Decoupled High-Speed Modular Navigation System */}
-      <Nav activeTab={activeTab} setActiveTab={setActiveTab} badges={{ routines: routineAlerts }} health={health} />
+      <Nav activeTab={activeTab} setActiveTab={setActiveTab} badges={{ routines: routineAlerts }} health={health} hidden={hiddenTabs} />
 
       <main className="flex-1 min-h-0 flex flex-col overflow-hidden w-full relative">
         <ConnectionBanner status={realtime} />
@@ -212,7 +215,7 @@ function AuthenticatedDashboard() {
                 </div>
                 {/* Devices only; hidden rather than unmounted so a pairing window keeps announcing joins on Groups */}
                 <div className={dashboardView === 'devices' ? 'contents' : 'hidden'}>
-                  <PairingButton devices={devices} permitJoin={permitJoin} />
+                  {can('devices') && <PairingButton devices={devices} permitJoin={permitJoin} />}
                 </div>
               </div>
             </header>

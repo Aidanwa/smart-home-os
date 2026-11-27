@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from api.auth import get_current_user
 from api.dependencies import get_mqtt_bus
+from core.access import Access, get_access, check_device, resolve_ieee, VIEW, CONTROL
 from core import device_control
 from core.device_settings import SETTING_TIMEOUT_S, check_value, same_value
 from core.mqtt_bus import AsyncMqttBus
@@ -51,7 +52,8 @@ def _asleep_hint(meta: dict) -> str:
 
 
 @router.get("/{device_id}/settings")
-async def list_settings(device_id: str, bus: AsyncMqttBus = Depends(get_mqtt_bus)):
+async def list_settings(device_id: str, bus: AsyncMqttBus = Depends(get_mqtt_bus), access: Access = Depends(get_access)):
+    check_device(access, resolve_ieee(bus, device_id), VIEW)
     _, items, state, meta = await _load(bus, device_id)
     with_values = [{**i, "value": state.get(i["property"])} for i in items]
     return {
@@ -62,7 +64,9 @@ async def list_settings(device_id: str, bus: AsyncMqttBus = Depends(get_mqtt_bus
 
 
 @router.post("/{device_id}/settings")
-async def write_setting(device_id: str, body: SettingWrite, bus: AsyncMqttBus = Depends(get_mqtt_bus)):
+async def write_setting(device_id: str, body: SettingWrite, bus: AsyncMqttBus = Depends(get_mqtt_bus),
+                        access: Access = Depends(get_access)):
+    check_device(access, resolve_ieee(bus, device_id), CONTROL)
     ieee, items, _, meta = await _load(bus, device_id)
     item = next((i for i in items if i["property"] == body.property and i["kind"] == "setting"), None)
     if item is None:
@@ -91,8 +95,9 @@ async def write_setting(device_id: str, body: SettingWrite, bus: AsyncMqttBus = 
 
 
 @router.post("/{device_id}/settings/read")
-async def read_settings(device_id: str, body: SettingRead, bus: AsyncMqttBus = Depends(get_mqtt_bus)):
+async def read_settings(device_id: str, body: SettingRead, bus: AsyncMqttBus = Depends(get_mqtt_bus), access: Access = Depends(get_access)):
     """Ask the device to report these values (Z2M /get). The answers arrive as normal state updates."""
+    check_device(access, resolve_ieee(bus, device_id), VIEW)
     ieee, items, _, _ = await _load(bus, device_id)
     readable = {i["property"] for i in items if i.get("access", 0) & 4}
     props = [p for p in body.properties if p in readable]

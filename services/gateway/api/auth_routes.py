@@ -4,6 +4,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from sqlalchemy import func
 from pydantic import BaseModel, Field
 import uuid
 from typing import Dict, Any
@@ -12,6 +13,7 @@ import logging
 from shared.database.core import get_db
 from shared.database.models import User, UserPreference, UserSecret, LogicalZone, DevicePlacement
 from api.auth import get_current_user, get_session_user
+from core.access import Access, get_access, require_perm
 from core.security import hash_password, verify_password, create_access_token
 from shared.security import encrypt_secret
 
@@ -54,11 +56,13 @@ class PlacementUpdateRequest(BaseModel):
 
 @auth_router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register_user(request: UserAuthRequest, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(User).where(User.username == request.username))
-    if result.scalar_one_or_none():
-        raise HTTPException(status_code=400, detail="The chosen identity is already registered.")
-        
-    new_user = User(username=request.username, hashed_password=hash_password(request.password))
+    """Only for setting up a new hub: works while there are no accounts, and that first account
+    is the admin. After that, admins create accounts (Settings → Admin, api/admin_routes.py)."""
+    if await db.scalar(select(func.count()).select_from(User)):
+        raise HTTPException(status_code=403, detail="Sign-up is closed. Ask an admin to create an account for you.")
+
+    new_user = User(username=request.username, hashed_password=hash_password(request.password),
+                    role="admin", permissions={})
     db.add(new_user)
     await db.flush()  # Extract the newly generated UUID safely before committing
     
@@ -98,6 +102,12 @@ def _check_login_rate(client_ip: str) -> None:
         )
     attempts.append(now)
 
+@auth_router.get("/setup")
+async def setup_status(db: AsyncSession = Depends(get_db)):
+    """Lets the login screen offer "Create the first account" on a hub with no accounts yet."""
+    return {"needs_first_account": not await db.scalar(select(func.count()).select_from(User))}
+
+
 @auth_router.post("/login")
 async def login_user(request: UserAuthRequest, response: Response, http_request: Request, db: AsyncSession = Depends(get_db)):
     _check_login_rate(http_request.client.host if http_request.client else "unknown")
@@ -131,16 +141,14 @@ async def logout_user(response: Response):
     return {"status": "success", "message": "Active session cleared successfully."}
 
 @auth_router.get("/me")
-async def get_current_identity(current_user: User = Depends(get_current_user)):
-    """
-    HTTP route dependency ensuring incoming cookie payloads resolve 
-    to an active relational User record.
-    """
+async def get_current_identity(current_user: User = Depends(get_current_user), access: Access = Depends(get_access)):
+    """The signed-in user, with their role and abilities (the frontend hides what they can't use)."""
     return {
         "status": "success",
         "user": {
             "id": str(current_user.id),
-            "username": current_user.username
+            "username": current_user.username,
+            **access.public(),
         }
     }
 
@@ -182,6 +190,8 @@ async def delete_account(
     Permanently deletes the user account.
     SQLAlchemy cascades will wipe their preferences and secrets automatically.
     """
+    if user.role == "admin" and await _admin_count(db) <= 1:
+        raise HTTPException(status_code=400, detail="You're the only admin. Make someone else an admin first.")
     try:
         await db.delete(user)
         await db.commit()
@@ -199,6 +209,9 @@ async def delete_account(
     except Exception as e:
         await db.rollback()
         raise HTTPException(status_code=500, detail=f"Failed to delete account: {str(e)}")
+
+async def _admin_count(db: AsyncSession) -> int:
+    return await db.scalar(select(func.count()).select_from(User).where(User.role == "admin", User.is_active == True))  # noqa: E712
 
 # ====================================================================================
 # User Preferences & Cryptographic Vault Management
@@ -248,7 +261,7 @@ async def save_integration_secret(request: SecretSaveRequest, current_user: User
 # ====================================================================================
 
 @platform_router.post("/zones")
-async def create_zone(request: ZoneCreateRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def create_zone(request: ZoneCreateRequest, current_user=Depends(require_perm("home")), db: AsyncSession = Depends(get_db)):
     new_zone = LogicalZone(name=request.name, zone_type=request.zone_type, display_order=request.display_order)
     db.add(new_zone)
     try:
@@ -259,7 +272,7 @@ async def create_zone(request: ZoneCreateRequest, current_user: User = Depends(g
     return new_zone
 
 @platform_router.put("/placements/{ieee_address}")
-async def update_device_placement(ieee_address: str, request: PlacementUpdateRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def update_device_placement(ieee_address: str, request: PlacementUpdateRequest, current_user=Depends(require_perm("home")), db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(DevicePlacement).where(DevicePlacement.ieee_address == ieee_address))
     placement = result.scalar_one_or_none()
     

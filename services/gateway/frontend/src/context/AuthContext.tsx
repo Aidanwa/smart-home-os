@@ -1,9 +1,14 @@
 // services/gateway/frontend/src/context/AuthContext.tsx
 import React, { createContext, useContext, useState, useEffect } from 'react';
 
-interface UserProfile {
+/** Member abilities (services/gateway/core/access.py). Admins have all of them. */
+export type Permission = 'routines' | 'assistant' | 'devices' | 'home';
+
+export interface UserProfile {
   id: string;
   username: string;
+  role: 'admin' | 'member';
+  permissions: Record<Permission, boolean>;
 }
 
 interface AuthContextType {
@@ -15,6 +20,9 @@ interface AuthContextType {
   logout: () => Promise<void>;
   authenticatedFetch: (url: string, options?: RequestInit) => Promise<Response>;
   refreshUser: () => Promise<void>;
+  /** Whether the signed-in account may do this (always true for admins). */
+  can: (perm: Permission) => boolean;
+  isAdmin: boolean;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -86,6 +94,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     checkAuthStatus();
+    // An admin changed this account (useDevices re-dispatches the realtime message).
+    const onAccess = () => { checkAuthStatus(); };
+    window.addEventListener('onAccessUpdate', onAccess);
+    return () => window.removeEventListener('onAccessUpdate', onAccess);
   }, []);
 
   const login = async (username: string, password: string) => {
@@ -132,8 +144,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    // <-- INJECTED INTO PROVIDER VALUE HERE
-    <AuthContext.Provider value={{ isAuthenticated, user, isLoading, login, register, logout, authenticatedFetch, refreshUser: checkAuthStatus }}>
+    <AuthContext.Provider value={{
+      isAuthenticated, user, isLoading, login, register, logout, authenticatedFetch, refreshUser: checkAuthStatus,
+      isAdmin: user?.role === 'admin',
+      can: (perm: Permission) => user?.role === 'admin' || !!user?.permissions?.[perm],
+    }}>
       {children}
     </AuthContext.Provider>
   );

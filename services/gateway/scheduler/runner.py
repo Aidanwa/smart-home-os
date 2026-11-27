@@ -13,6 +13,8 @@ from core.mqtt_bus import AsyncMqttBus
 from scheduler import alerts, store
 from scheduler.actions import RunContext, StepFailed, finish_background, perform
 from scheduler.schema import RoutineSpec
+from core.access import load_access_for
+from shared.database.core import AsyncSessionLocal
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +32,12 @@ async def execute(bus: AsyncMqttBus, routine_id: uuid.UUID, name: str, run_id: u
                      chain=(*chain, routine_id), call_routine=call_routine, trigger=trigger)
     if tz is not None:
         ctx.tz = tz
+    ctx.check_access = True
+    try:
+        async with AsyncSessionLocal() as db:
+            ctx.access = await load_access_for(db, uuid.UUID(str(owner_id)))
+    except Exception:
+        logger.exception(f"Routine '{name}': couldn't load the owner's access; device steps will fail")
     steps: list[dict] = []
     background: list[tuple[dict, asyncio.Task, float]] = []
     status = "running"

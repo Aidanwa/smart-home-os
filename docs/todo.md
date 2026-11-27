@@ -87,10 +87,6 @@ Presence history belongs here too: today only each person's current home/away is
 - Wake-on-LAN: "turn on my PC" from the agent or a routine.
 - Pi-hole (already on the Pi): "pause ad blocking for 5 minutes" as an agent tool, plus blocked-query stats.
 
-### Users and admin
-
-- An admin account type with a Settings → Admin page to manage other users and their permissions. There's no role system (RBAC) yet, and the Admin tab is hidden until this exists.
-
 ### Digital wardrobe
 
 - A wardrobe table, filled one item at a time in the UI or in bulk from a CSV import.

@@ -20,6 +20,10 @@ from api.models import (
     GroupMemberRequest, RenameRequest, WRITE_ONLY_FIELDS,
 )
 from api.auth import get_current_user, get_ws_authenticated_user
+from core.access import (
+    Access, get_access, require_perm, check_device, check_group, resolve_ieee, VIEW, CONTROL,
+)
+from api.realtime import filtered_stream
 
 logger = logging.getLogger(__name__)
 
@@ -37,13 +41,13 @@ router = APIRouter(prefix="/api", tags=["Devices"], dependencies=[Depends(get_cu
 # ====================================================================================
 
 @router.get("/devices", response_model=DeviceListResponse, response_model_exclude_none=True)
-async def list_devices(bus: AsyncMqttBus = Depends(get_mqtt_bus)):
+async def list_devices(bus: AsyncMqttBus = Depends(get_mqtt_bus), access: Access = Depends(get_access)):
     """
     Get the current state of all devices from the Redis Digital Twin.
     """
     try:
         # Pull the raw dictionary from Redis
-        raw_twin = await bus.get_digital_twin()
+        raw_twin = access.annotate_twin(await bus.get_digital_twin())
         
         return DeviceListResponse(
             count=len(raw_twin),
@@ -58,13 +62,14 @@ async def list_devices(bus: AsyncMqttBus = Depends(get_mqtt_bus)):
         )
 
 @router.get("/devices/{device_id}", response_model=DeviceStateResponse, response_model_exclude_none=True)
-async def get_device_state(device_id: str, bus: AsyncMqttBus = Depends(get_mqtt_bus)):
+async def get_device_state(device_id: str, bus: AsyncMqttBus = Depends(get_mqtt_bus), access: Access = Depends(get_access)):
     """
     Get the current state of a single specific device using either its UUID or friendly_name.
     """
     try:
         # If passed a friendly_name, convert to IEEE address
         target_ieee = bus._device_registry.get(device_id, device_id)
+        check_device(access, target_ieee, VIEW)
 
         raw_state_str = await bus.redis.hget("gateway:digital_twin", target_ieee)
         
@@ -91,12 +96,13 @@ async def get_device_state(device_id: str, bus: AsyncMqttBus = Depends(get_mqtt_
 
 
 @router.get("/devices/{device_id}/info")
-async def get_device_info(device_id: str, bus: AsyncMqttBus = Depends(get_mqtt_bus)):
+async def get_device_info(device_id: str, bus: AsyncMqttBus = Depends(get_mqtt_bus), access: Access = Depends(get_access)):
     """Identity, firmware and pairing health for one device (IEEE or friendly_name),
     kept from Z2M's retained bridge/devices by the bus."""
     raw = await bus.redis.get("gateway:device_meta")
     if not raw:
         raise HTTPException(status_code=503, detail="Device details are still syncing from the hub.")
+    check_device(access, resolve_ieee(bus, device_id), VIEW)
     info = json.loads(raw).get(bus._device_registry.get(device_id, device_id))
     if info is None:
         raise HTTPException(status_code=404, detail=f"Device '{device_id}' not found.")
@@ -107,11 +113,13 @@ async def get_device_info(device_id: str, bus: AsyncMqttBus = Depends(get_mqtt_b
 async def set_device_state(
     device_id: str, 
     request: DeviceSetRequest, 
-    bus=Depends(get_mqtt_bus)
+    bus=Depends(get_mqtt_bus),
+    access: Access = Depends(get_access),
 ):
     """
     Publish a state change to a device and await hardware confirmation.
     """
+    check_device(access, resolve_ieee(bus, device_id), CONTROL)
     # Convert model to dict, removing None values to keep MQTT payloads lean
     payload = request.model_dump(exclude_unset=True)
     
@@ -153,7 +161,8 @@ async def set_device_state(
 async def delete_device(
     device_id: str, 
     bus: AsyncMqttBus = Depends(get_mqtt_bus),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
+    _=Depends(require_perm("devices")),
 ):
     try:
         # TRANSLATION STEP (Map friendly_name -> IEEE address if needed)
@@ -221,7 +230,7 @@ async def delete_device(
         )
     
 @router.put("/device/{device_id}/rename")
-async def rename_device(device_id: str, request: RenameRequest, bus=Depends(get_mqtt_bus)):
+async def rename_device(device_id: str, request: RenameRequest, bus=Depends(get_mqtt_bus), _=Depends(require_perm("devices"))):
     try:
         if any(char in request.new_name for char in ['+', '#']):
             raise HTTPException(status_code=400, detail="Device names cannot contain MQTT wildcard characters '+' or '#'")
@@ -260,7 +269,7 @@ _ota_tasks: dict[str, asyncio.Task] = {}
 
 
 @router.post("/devices/{device_id}/firmware/update", status_code=status.HTTP_202_ACCEPTED)
-async def update_firmware(device_id: str, bus=Depends(get_mqtt_bus)):
+async def update_firmware(device_id: str, bus=Depends(get_mqtt_bus), _=Depends(require_perm("devices"))):
     target_ieee = bus._device_registry.get(device_id, device_id)
     raw = await bus.redis.hget("gateway:digital_twin", target_ieee)
     if not raw:
@@ -298,7 +307,7 @@ async def update_firmware(device_id: str, bus=Depends(get_mqtt_bus)):
 # ====================================================================================
 
 @router.post("/groups")
-async def create_group(request: GroupCreateRequest, bus=Depends(get_mqtt_bus)):
+async def create_group(request: GroupCreateRequest, bus=Depends(get_mqtt_bus), _=Depends(require_perm("devices"))):
     """
     Create a new Zigbee group on the network.
     """
@@ -328,7 +337,7 @@ async def create_group(request: GroupCreateRequest, bus=Depends(get_mqtt_bus)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @router.post("/groups/{group_name}/members")
-async def add_group_member(group_name: str, request: GroupMemberRequest, bus=Depends(get_mqtt_bus)):
+async def add_group_member(group_name: str, request: GroupMemberRequest, bus=Depends(get_mqtt_bus), _=Depends(require_perm("devices"))):
     """Add a single device to an existing group."""
     try:
         raw_state_str = await bus.redis.hget("gateway:digital_twin", request.device)
@@ -380,7 +389,7 @@ async def add_group_member(group_name: str, request: GroupMemberRequest, bus=Dep
 
 
 @router.delete("/groups/{group_name}/members/{device_id}")
-async def remove_group_member(group_name: str, device_id: str, bus=Depends(get_mqtt_bus)):
+async def remove_group_member(group_name: str, device_id: str, bus=Depends(get_mqtt_bus), _=Depends(require_perm("devices"))):
     """Remove a single device from an existing group."""
     try:
         raw_state_str = await bus.redis.hget("gateway:digital_twin", device_id)
@@ -422,7 +431,7 @@ async def remove_group_member(group_name: str, device_id: str, bus=Depends(get_m
         raise HTTPException(status_code=504, detail="Bridge timeout.")
     
 @router.get("/groups", response_model=List[GroupInfo])
-async def list_groups(bus=Depends(get_mqtt_bus)):
+async def list_groups(bus=Depends(get_mqtt_bus), access: Access = Depends(get_access)):
     """
     Query the Zigbee groups from the Redis Digital Twin.
     Z2M publishes this as a retained message on boot.
@@ -435,7 +444,7 @@ async def list_groups(bus=Depends(get_mqtt_bus)):
             return []
             
         groups_data = json.loads(raw_groups)
-        return groups_data
+        return access.filter_groups(groups_data)
         
     except Exception as e:
         raise HTTPException(
@@ -447,12 +456,14 @@ async def list_groups(bus=Depends(get_mqtt_bus)):
 async def set_group_state(
     friendly_name: str, 
     request: DeviceSetRequest, 
-    bus=Depends(get_mqtt_bus)
+    bus=Depends(get_mqtt_bus),
+    access: Access = Depends(get_access),
 ):
     """
     Broadcast a state change to a Zigbee group.
     This is fire-and-forget; individual device updates will trickle into the Digital Twin.
     """
+    await check_group(access, bus, friendly_name, CONTROL)
     payload = request.model_dump(exclude_unset=True)
     
     if not payload:
@@ -476,7 +487,7 @@ async def set_group_state(
         )
     
 @router.delete("/groups/{group_name}")
-async def delete_group(group_name: str, bus=Depends(get_mqtt_bus)):
+async def delete_group(group_name: str, bus=Depends(get_mqtt_bus), _=Depends(require_perm("devices"))):
     """
     Delete a Zigbee group from the network.
     Z2M (2.x) removes every member from the group itself before deleting it
@@ -507,8 +518,7 @@ async def delete_group(group_name: str, bus=Depends(get_mqtt_bus)):
         raise HTTPException(status_code=500, detail=str(e))
     
 @router.put("/groups/{group_name}/rename")
-async def rename_group(group_name: str, request: RenameRequest, bus=Depends(get_mqtt_bus)
-):
+async def rename_group(group_name: str, request: RenameRequest, bus=Depends(get_mqtt_bus), _=Depends(require_perm("devices"))):
     """
     Rename a Zigbee group on the network.
     The Bridge will automatically broadcast the updated group list to Redis.
@@ -605,7 +615,7 @@ async def get_system_status(bus=Depends(get_mqtt_bus)):
 
 
 @router.post("/bridge/permit_join")
-async def permit_join(request: PermitJoinRequest, bus=Depends(get_mqtt_bus)):
+async def permit_join(request: PermitJoinRequest, bus=Depends(get_mqtt_bus), _=Depends(require_perm("devices"))):
     """
     Enable or disable device pairing (permit join) on the network.
     """
@@ -652,24 +662,4 @@ async def websocket_endpoint(websocket: WebSocket):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
         
-    bus = websocket.app.state.bus
-    queue = bus.subscribe()
-    try:
-        while True:
-            try:
-                msg = await asyncio.wait_for(queue.get(), timeout=WS_KEEPALIVE_S)
-            except asyncio.TimeoutError:
-                # Quiet house: send a keepalive so the browser can tell a live socket from a
-                # half-open one (phone slept, network changed) and reconnect. A failed send
-                # here also drops a dead client's subscriber queue.
-                await websocket.send_text(WS_KEEPALIVE_MSG)
-                continue
-            await websocket.send_json(msg)
-    except WebSocketDisconnect:
-        pass
-    except asyncio.CancelledError:
-        raise
-    finally:
-        bus.unsubscribe(queue)
-
-
+    await filtered_stream(websocket, user, WS_KEEPALIVE_S, WS_KEEPALIVE_MSG)

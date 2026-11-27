@@ -6,7 +6,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
@@ -26,7 +26,10 @@ from api.device_settings_routes import router as device_settings_router
 from api.curve_routes import router as curve_router
 from api.token_routes import router as token_router
 from api.presence_routes import router as presence_router
-from api.auth import agent_cookie_for
+from api.auth import agent_cookie_for, get_ws_authenticated_user
+from api.admin_routes import router as admin_router
+from core.access import Access, get_access, load_access
+from shared.database.core import AsyncSessionLocal
 
 # The installed app's manifest (frontend/public); Python doesn't know the extension.
 mimetypes.add_type("application/manifest+json", ".webmanifest")
@@ -131,6 +134,7 @@ def create_app() -> FastAPI:
     app.include_router(curve_router)
     app.include_router(token_router)
     app.include_router(presence_router)
+    app.include_router(admin_router)
 
     # ----------------------------------------------------------------------
     # UNIFIED WILD-CARD REVERSE PROXY PIPELINE (The Agent Container Boundary)
@@ -138,7 +142,10 @@ def create_app() -> FastAPI:
 
     # A. Capture all standard REST paths dynamically (GET history, configurations)
     @app.api_route("/api/agent/{path:path}", methods=["GET", "POST", "PUT", "DELETE"])
-    async def dynamic_agent_rest_proxy(path: str, request: Request):
+    async def dynamic_agent_rest_proxy(path: str, request: Request, access: Access = Depends(get_access)):
+        if not access.can("assistant"):
+            return Response(content=json.dumps({"detail": "Your account isn't allowed to use the assistant."}),
+                            status_code=403, media_type="application/json")
         target_url = f"http://agent:8001/api/agent/{path}"
         
         query_params = dict(request.query_params)
@@ -180,6 +187,12 @@ def create_app() -> FastAPI:
     # B. Capture all streaming WebSocket connections cleanly
     @app.websocket("/api/agent/chat/stream")
     async def dynamic_agent_websocket_proxy(websocket: WebSocket):
+        user = await get_ws_authenticated_user(websocket)
+        if user is not None:
+            async with AsyncSessionLocal() as db:
+                if not (await load_access(db, user)).can("assistant"):
+                    await websocket.close(code=1008)  # before accept(): refuse; the client won't retry 1008
+                    return
         raw_cookie = websocket.headers.get("cookie")
         additional_headers = {"Cookie": raw_cookie} if raw_cookie and raw_cookie.strip() else None
 

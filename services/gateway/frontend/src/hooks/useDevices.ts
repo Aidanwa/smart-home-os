@@ -83,6 +83,12 @@ export function useDevices() {
         if (data.ok) toast.success(`${label} is up to date`, { description: 'The firmware update finished.' });
         else toast.error(`Firmware update for ${label} failed`, { description: data.error ?? undefined, duration: 15000 });
       }
+      if (data.type === 'access_update') {
+        // An admin changed what this account can see or do: refetch everything, like a reconnect.
+        loadDevices();
+        window.dispatchEvent(new CustomEvent('onRealtimeReconnect'));
+        window.dispatchEvent(new CustomEvent('onAccessUpdate'));
+      }
       if (data.type === 'device_delete') {
         setDevices(prev => {
           const newDevices = { ...prev };

@@ -41,7 +41,7 @@ No hot reload; Docker is the loop. Deploy: push from the PC, then on the Pi `cd 
 3. `docker compose run --rm -T --no-deps gateway sh -c "cd /app/shared && uv run --no-sync alembic upgrade head && uv run --no-sync alembic check"`. "No new upgrade operations detected" means the migration matches the models.
 4. `docker compose up -d gateway`.
 
-The current head is `f3c1a7d4e2b6`. `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
+The current head is `a9d4e6b2c871`. `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
 
 **Dependencies:** `uv add <pkg> --package gateway|agent|shared`; `npm install` in the frontend.
 
@@ -77,7 +77,12 @@ There are no tests.
   - It has a command hook and a payload filter (used by day curves).
 - **Models:** `DeviceState`/`DeviceSetRequest` in `api/models.py` drop unknown fields. A new reading or setting the hand-built UI uses must be added there (the generic settings endpoint doesn't need it). `WRITE_ONLY_FIELDS` are sent without waiting.
 - **Realtime:** `/api/ws` pushes `device_update | groups_update | device_delete | routine_run | room_update | presence_update | curve_update | ota_result`. The frontend re-dispatches some as window events (`onGroupsUpdate`, `onRoutineRun`, `onCurveUpdate`, `onPresenceUpdate`, `onRealtimeReconnect`). Both sockets ping after 25 s of quiet; the client reconnects after 60 s of silence.
-- **Auth:** HS256 JWT in the HttpOnly cookie `access_token` (30 days); `get_current_user` in `api/auth.py`. No RBAC. Personal API tokens (`Authorization: Bearer shos_…`, table `api_tokens`, SHA-256 only, [core/api_tokens.py](services/gateway/core/api_tokens.py)) act as their user for iPhone Shortcuts ([docs/iphone-shortcuts.md](docs/iphone-shortcuts.md)); `get_session_user` (cookie only) guards account changes and token management. The agent proxy swaps a token for a 5-minute cookie JWT. **Rotating `JWT_SECRET_KEY` invalidates every session and every stored secret** (Fernet key = SHA256 of it).
+- **Auth:** HS256 JWT in the HttpOnly cookie `access_token` (30 days); `get_current_user` in `api/auth.py`. Personal API tokens (`Authorization: Bearer shos_…`, table `api_tokens`, SHA-256 only, [core/api_tokens.py](services/gateway/core/api_tokens.py)) act as their user for iPhone Shortcuts ([docs/iphone-shortcuts.md](docs/iphone-shortcuts.md)); `get_session_user` (cookie only) guards account changes and token management. The agent proxy swaps a token for a 5-minute cookie JWT. **Rotating `JWT_SECRET_KEY` invalidates every session and every stored secret** (Fernet key = SHA256 of it).
+- **Access** ([core/access.py](services/gateway/core/access.py)): `users.role` is `admin` (everything) or `member`. Members have four abilities in `users.permissions` (`routines` incl. day curves, `assistant`, `devices` = pair/rename/remove/firmware/groups, `home` = rooms and home profile) and device grants in `user_device_access` (scope `all` / `room:<id>` / `device:<ieee>`, level `view` or `control`; highest wins, ungranted = hidden, a group needs the level on every member).
+  - Enforce it in the gateway with the dependencies there (`get_access`, `require_perm`, `require_admin`, `check_device`/`check_group`); a new route that returns or changes devices needs one. The agent calls the gateway as the user, so it inherits the filter; the agent proxy checks `assistant`.
+  - `/api/devices` adds `access` per device for members (the UI hides controls). `/api/ws` is filtered per connection (`api/realtime.py`); an `access_update` broadcast reloads it.
+  - Members see and edit only their own routines. Saving checks every device/room a routine uses, and the runner checks the owner's access again before each device, notify and agent step (revoked = that step fails).
+  - Accounts: Settings → Admin (`api/admin_routes.py`, browser session only). `/api/auth/register` only works while there are no accounts (that one becomes admin). There's always at least one active admin.
 - Fixed API paths must be declared before `/{id}` routes.
 
 ## Routines (`services/gateway/scheduler/`)

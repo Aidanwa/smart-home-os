@@ -10,6 +10,7 @@ from shared.database.core import get_db
 from shared.database.models import LogicalZone, DevicePlacement
 from api.auth import get_current_user
 from core.rooms import all_rooms
+from core.access import Access, get_access, require_perm, broadcast_access_changed
 from .models import ZoneCreate, ZoneRename, ZoneUpdateLayout, ZoneResponse, BatchPlacementUpdate, PlacementResponse
 
 logger = logging.getLogger(__name__)
@@ -26,23 +27,28 @@ async def _rooms_changed(request: Request):
         await rooms.reload()
     except Exception:
         logger.exception("Room occupancy reload failed")
+    # Devices moved between rooms change what room grants cover.
+    broadcast_access_changed(getattr(request.app.state, "bus", None))
 
 
 @router.get("/occupancy")
-async def room_occupancy(request: Request):
+async def room_occupancy(request: Request, access: Access = Depends(get_access)):
     """{room id: {name, floor, occupied (null = no presence/motion sensor), since, sensors}}."""
-    return await all_rooms(request.app.state.bus.redis)
+    return access.filter_rooms(await all_rooms(request.app.state.bus.redis))
 
 @router.get("", response_model=list[ZoneResponse])
-async def get_floor_zones(floor_level: int = 1, db: AsyncSession = Depends(get_db)):
-    """Fetch all rooms mapped to a specific floor."""
+async def get_floor_zones(floor_level: int = 1, db: AsyncSession = Depends(get_db), access: Access = Depends(get_access)):
+    """Fetch all rooms mapped to a specific floor (for a member, the ones they have access to)."""
     result = await db.execute(
         select(LogicalZone).where(LogicalZone.floor_level == floor_level)
     )
-    return result.scalars().all()
+    zones = result.scalars().all()
+    if access.is_admin:
+        return zones
+    return [z for z in zones if access.room_level(str(z.id)) or access.has_device_in(str(z.id))]
 
 @router.post("", response_model=ZoneResponse)
-async def create_zone(zone_in: ZoneCreate, request: Request, db: AsyncSession = Depends(get_db)):
+async def create_zone(zone_in: ZoneCreate, request: Request, db: AsyncSession = Depends(get_db), _=Depends(require_perm("home"))):
     """Create a new room canvas."""
     new_zone = LogicalZone(**zone_in.model_dump())
     db.add(new_zone)
@@ -56,7 +62,7 @@ async def create_zone(zone_in: ZoneCreate, request: Request, db: AsyncSession = 
         raise HTTPException(status_code=400, detail="Zone creation failed. Name may already exist.")
 
 @router.patch("/{zone_id}", response_model=ZoneResponse)
-async def rename_zone(zone_id: UUID, payload: ZoneRename, request: Request, db: AsyncSession = Depends(get_db)):
+async def rename_zone(zone_id: UUID, payload: ZoneRename, request: Request, db: AsyncSession = Depends(get_db), _=Depends(require_perm("home"))):
     """Rename an existing room."""
     result = await db.execute(select(LogicalZone).where(LogicalZone.id == zone_id))
     zone = result.scalar_one_or_none()
@@ -75,7 +81,7 @@ async def rename_zone(zone_id: UUID, payload: ZoneRename, request: Request, db: 
     return zone
 
 @router.put("/{zone_id}/layout", response_model=ZoneResponse)
-async def update_zone_layout(zone_id: UUID, layout: ZoneUpdateLayout, db: AsyncSession = Depends(get_db)):
+async def update_zone_layout(zone_id: UUID, layout: ZoneUpdateLayout, db: AsyncSession = Depends(get_db), _=Depends(require_perm("home"))):
     """Update the size and position of a room on the macro floor plan."""
     result = await db.execute(select(LogicalZone).where(LogicalZone.id == zone_id))
     zone = result.scalar_one_or_none()
@@ -94,7 +100,7 @@ async def update_zone_layout(zone_id: UUID, layout: ZoneUpdateLayout, db: AsyncS
     return zone
 
 @router.put("/placements/batch")
-async def batch_update_placements(batch: BatchPlacementUpdate, request: Request, db: AsyncSession = Depends(get_db)):
+async def batch_update_placements(batch: BatchPlacementUpdate, request: Request, db: AsyncSession = Depends(get_db), _=Depends(require_perm("home"))):
     """
     CRITICAL ENDPOINT: Accepts a mass payload of device coordinates when a user 
     hits 'Save Layout' after dragging multiple devices around a room.
@@ -124,20 +130,21 @@ async def batch_update_placements(batch: BatchPlacementUpdate, request: Request,
         raise HTTPException(status_code=500, detail=f"Batch update failed: {str(e)}")
     
 @router.get("/placements", response_model=list[PlacementResponse])
-async def get_all_placements(db: AsyncSession = Depends(get_db)):
+async def get_all_placements(db: AsyncSession = Depends(get_db), access: Access = Depends(get_access)):
     """
     Fetch all physical device spatial mappings.
     The frontend uses this to cross-reference the Redis Digital Twin 
     and determine which devices are unplaced vs. placed in specific rooms.
     """
     result = await db.execute(select(DevicePlacement))
-    return result.scalars().all()
+    return [p for p in result.scalars().all() if access.device_level(p.ieee_address)]
     
 @router.delete("/{zone_id}")
 async def delete_zone(
     zone_id: UUID,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    _=Depends(require_perm("home")),
 ):
     result = await db.execute(
         select(LogicalZone).where(LogicalZone.id == zone_id)

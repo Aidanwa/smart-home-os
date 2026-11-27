@@ -14,6 +14,8 @@ class DeviceState(BaseModel):
     linkquality: Optional[int] = None
     ieee_address: Optional[str] = None
     friendly_name: Optional[str] = None
+    # Only for members (core/access.py): "view" or "control", so the UI can hide controls.
+    access: Optional[str] = None
     
     # Lights / Switches
     state: Optional[str] = None

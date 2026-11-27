@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { useAuth } from '../../context/AuthContext';
 import { Pencil, Check, X, Signal, Battery, Clock, Download, Trash2, AlertTriangle } from 'lucide-react';
 import { 
   Sheet, 
@@ -98,6 +99,10 @@ export function DeviceConfigDrawer({
   renameDevice,
   deleteDevice,
 }: DeviceConfigDrawerProps) {
+  const { can } = useAuth();
+  // Rename, firmware and remove change the Zigbee network: the "manage devices" ability.
+  const canManage = can('devices');
+  const viewOnly = state.access === 'view';
   const [isEditing, setIsEditing] = useState(false);
   const [editDraft, setEditDraft] = useState(name);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -212,7 +217,7 @@ export function DeviceConfigDrawer({
                   </span>
                 )}
               </div>
-              <Tooltip text="Rename Device">
+              {canManage && <Tooltip text="Rename Device">
                 <button
                   onClick={() => setIsEditing(true)}
                   aria-label="Rename device"
@@ -220,7 +225,7 @@ export function DeviceConfigDrawer({
                 >
                   <Pencil size={16} />
                 </button>
-              </Tooltip>
+              </Tooltip>}
             </div>
           )}
         </SheetHeader>
@@ -276,7 +281,7 @@ export function DeviceConfigDrawer({
                       : state.update.state === 'scheduled' ? 'Firmware update scheduled' : 'Firmware update available'}
                   </span>
                 </div>
-                {state.update.state === 'available' && (
+                {state.update.state === 'available' && canManage && (
                   <button
                     onClick={() => (confirmFirmware ? installFirmware() : setConfirmFirmware(true))}
                     disabled={startingFirmware}
@@ -353,10 +358,10 @@ export function DeviceConfigDrawer({
         )}
 
         {/* Every other setting the device exposes, collapsed */}
-        <AllSettings deviceId={deviceId} name={name} state={state} isOpen={isOpen} handled={handledSettings} />
+        {!viewOnly && <AllSettings deviceId={deviceId} name={name} state={state} isOpen={isOpen} handled={handledSettings} />}
 
         {/* Danger Zone: Trigger Modal */}
-        <div className="space-y-3 mt-auto pt-8 pb-4">
+        {canManage && <div className="space-y-3 mt-auto pt-8 pb-4">
           <button
             onClick={() => setShowDeleteConfirm(true)}
             className="w-full flex items-center justify-center gap-2 bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/20 hover:border-red-500/30 rounded-xl px-4 py-3 text-sm font-medium transition-colors"
@@ -364,7 +369,7 @@ export function DeviceConfigDrawer({
             <Trash2 size={18} />
             Remove Device
           </button>
-        </div>
+        </div>}
 
         <ConfirmDialog
           open={showDeleteConfirm}

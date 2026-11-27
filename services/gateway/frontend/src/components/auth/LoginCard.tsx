@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Lock, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -12,6 +12,18 @@ export function LoginCard() {
   const [capsLockActive, setCapsLockActive] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  // A brand-new hub with no accounts: the first one is created here and becomes the admin.
+  // After that, admins create accounts in Settings → Admin.
+  const [firstAccount, setFirstAccount] = useState(false);
+
+  useEffect(() => {
+    window.fetch('/api/auth/setup')
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (data?.needs_first_account) { setFirstAccount(true); setIsRegister(true); }
+      })
+      .catch(() => {});
+  }, []);
 
   // Probes backend mesh directly during network failures
   const checkGatewayConnectivity = async (): Promise<boolean> => {
@@ -39,6 +51,7 @@ export function LoginCard() {
         if (res.success) {
           setSuccess('Account created. Sign in below.');
           setIsRegister(false);
+          setFirstAccount(false);
           setPassword(''); 
         } else {
           // Robust checking loop for registration errors
@@ -87,15 +100,6 @@ export function LoginCard() {
     }
   };
 
-  const handleToggleMode = () => {
-    setIsRegister(!isRegister);
-    setError('');
-    setSuccess('');
-    setUsername('');
-    setPassword('');
-    setCapsLockActive(false);
-  };
-
   const checkModifiers = (e: React.KeyboardEvent<HTMLInputElement>) => {
     setCapsLockActive(e.getModifierState('CapsLock'));
   };
@@ -110,11 +114,11 @@ export function LoginCard() {
             <Lock size={22} className="animate-pulse" style={{ animationDuration: '3s' }} />
           </div>
           <h2 className="text-xl font-medium tracking-tight text-neutral-100">
-            {isRegister ? 'Create an account' : 'Sign in'}
+            {isRegister ? 'Create the admin account' : 'Sign in'}
           </h2>
           <p className="text-xs text-neutral-400 mt-1 max-w-[280px]">
-            {isRegister 
-              ? 'Create an account for this home.' 
+            {isRegister
+              ? 'This hub has no accounts yet. The first one is the admin and can add everyone else.'
               : 'Sign in to control your home.'}
           </p>
         </div>
@@ -124,6 +128,11 @@ export function LoginCard() {
           {error && (
             <p className="w-full text-xs font-medium text-red-400 bg-red-500/10 border border-red-500/20 p-3 rounded-xl animate-in fade-in slide-in-from-top-2 duration-200">
               {error}
+            </p>
+          )}
+          {!error && !success && !firstAccount && (
+            <p className="w-full text-center text-xs text-neutral-500">
+              No account yet? Ask whoever runs this hub to make you one.
             </p>
           )}
           {success && (
@@ -204,14 +213,6 @@ export function LoginCard() {
           </button>
         </form>
 
-        <button 
-          type="button"
-          disabled={isSubmitting}
-          onClick={handleToggleMode} 
-          className="w-full text-center text-xs text-neutral-500 hover:text-neutral-300 mt-5 transition-colors disabled:opacity-30 cursor-pointer focus:outline-none focus:underline"
-        >
-          {isRegister ? 'Already have an account? Sign in' : 'Create an account'}
-        </button>
       </div>
     </div>
   );

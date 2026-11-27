@@ -6,6 +6,7 @@ from sqlalchemy.future import select
 from typing import Optional
 
 from api.auth import get_current_user
+from core.access import require_perm
 from shared.database.core import get_db
 from shared.database.models import Home
 from .models import HomeUpdate, HomeResponse
@@ -73,7 +74,7 @@ async def create_home(
     data: HomeUpdate,
     request: Request,
     session: AsyncSession = Depends(get_db),
-    user = Depends(get_current_user)
+    user = Depends(require_perm("home"))
 ):
     """Initialize the smart home context."""
     existing = await session.scalar(select(Home).limit(1))
@@ -103,7 +104,7 @@ async def update_home(
     data: HomeUpdate,
     request: Request,
     session: AsyncSession = Depends(get_db),
-    user = Depends(get_current_user)
+    user = Depends(require_perm("home"))
 ):
     """Update the home profile and recalculate grids if address changes."""
     home = await session.scalar(select(Home).limit(1))
@@ -146,7 +147,7 @@ async def update_home(
 async def delete_home(
     request: Request,
     session: AsyncSession = Depends(get_db),
-    user = Depends(get_current_user)
+    user = Depends(require_perm("home"))
 ):
     """Delete the singleton home profile."""
     home = await session.scalar(select(Home).limit(1))

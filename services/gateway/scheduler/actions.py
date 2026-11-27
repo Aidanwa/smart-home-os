@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from core import device_control, push
+from core.access import CONTROL, VIEW, Access
 from core.mqtt_bus import AsyncMqttBus
 from scheduler import agent_client, store, templates
 from scheduler.schema import (AGENT_RUNS_PER_HOUR, MAX_CALL_DEPTH, AgentAction, DelayAction, DeviceAction, FadeAction,
@@ -59,6 +60,10 @@ class RunContext:
     call_routine: Callable[..., Awaitable[CallResult]] | None = None
     tz: ZoneInfo = ZoneInfo("UTC")  # the home's, for {time} in notifications
     trigger: dict | None = None  # the run's trigger_detail, for {trigger}
+    # The owner's device access (core/access.py), loaded when the run starts. None: the owner's
+    # account is disabled or gone, so nothing that touches a device may run.
+    access: Access | None = None
+    check_access: bool = False  # False for callers that never set `access` (tests, scripts)
 
 
 # ------------------------------------------------------------------ helpers
@@ -101,9 +106,43 @@ async def _members_not_following(bus: AsyncMqttBus, members: list[str], want: st
         await asyncio.sleep(0.5)
 
 
+def _need(ctx: RunContext, ieee: str, level: int, what: str = "this device") -> None:
+    if not ctx.check_access:
+        return
+    if ctx.access is None:
+        raise StepFailed("The routine owner's account is disabled, so it can't use devices")
+    if ctx.access.device_level(ieee) < level:
+        raise StepFailed(f"The routine owner's account no longer has access to {what}")
+
+
+async def _check_access(ctx: RunContext, action) -> None:
+    """Access can be taken away after a routine is saved; check the owner's before each step."""
+    if not ctx.check_access or (ctx.access is not None and ctx.access.is_admin):
+        return
+    if isinstance(action, DeviceAction) or (isinstance(action, FadeAction) and action.device):
+        _need(ctx, action.device, CONTROL)
+    group_id = action.group if isinstance(action, (GroupAction, FadeAction)) else None
+    if group_id is not None:
+        if ctx.access is None:
+            raise StepFailed("The routine owner's account is disabled, so it can't use devices")
+        raw = await ctx.bus.redis.get("gateway:groups")
+        group = next((g for g in (json.loads(raw) if raw else []) if isinstance(g, dict) and g.get("id") == group_id), None)
+        if group is not None and ctx.access.group_level(group) < CONTROL:
+            raise StepFailed("The routine owner's account no longer has access to every light in this group")
+    if isinstance(action, AgentAction) and (ctx.access is None or not ctx.access.can("assistant")):
+        raise StepFailed("The routine owner's account can't use the assistant")
+    if isinstance(action, NotifyAction):
+        for ieee in templates.device_refs(f"{action.title or ''} {action.message}"):
+            _need(ctx, ieee, VIEW, "a device this message reads")
+        for room in templates.room_refs(f"{action.title or ''} {action.message}"):
+            if ctx.access is None or not ctx.access.room_level(room):
+                raise StepFailed("The routine owner's account no longer has access to a room this message reads")
+
+
 # ------------------------------------------------------------------ dispatch
 
 async def perform(ctx: RunContext, action) -> tuple[str, dict, object]:
+    await _check_access(ctx, action)
     try:
         if isinstance(action, DelayAction):
             await asyncio.sleep(action.seconds)

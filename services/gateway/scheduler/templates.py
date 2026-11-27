@@ -110,6 +110,21 @@ def to_names(text: str | None, devices: dict, rooms: dict) -> str | None:
     return TOKEN.sub(sub, text)
 
 
+def device_refs(text: str | None) -> set[str]:
+    """IEEE addresses that stored-form placeholders read ({0x….temperature})."""
+    out = set()
+    for m in TOKEN.finditer(text or ""):
+        parts = _split(m.group(1))
+        if parts and parts[0].startswith("0x"):
+            out.add(parts[0])
+    return out
+
+
+def room_refs(text: str | None) -> set[str]:
+    """Room ids that stored-form {room:<id>} placeholders read."""
+    return {m.group(1)[len(ROOM):] for m in TOKEN.finditer(text or "") if m.group(1).startswith(ROOM)}
+
+
 def check_readings(text: str | None, twin: dict) -> list[str]:
     """Stored-form placeholders whose device hasn't reported that reading (for save warnings)."""
     out = []

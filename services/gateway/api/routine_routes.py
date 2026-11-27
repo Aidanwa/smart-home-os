@@ -1,7 +1,9 @@
 """Routines CRUD, enable/disable, run-now, run history and a preview for the editor.
 
-Routines are household-wide: any logged-in user may manage any routine. The creator is the
-run-as owner (whose Spotify/LLM credentials later action types will use).
+Admins see and manage every routine; a member sees only their own, needs the "routines" ability
+to change them, and can only use devices they have access to (view for triggers, conditions and
+notification readings, control for actions; core/access.py). The creator is the run-as owner
+(whose Spotify/LLM credentials and device access the runs use).
 """
 import asyncio
 import json
@@ -16,9 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from shared.database.core import get_db
 from shared.database.models import Routine, RoutineRun, User, UserPreference
 from api.auth import get_current_user
+from core.access import CONTROL, VIEW, Access, get_access, require_perm
 from scheduler.engine import Scheduler
 from scheduler import agent_client, templates
-from scheduler.schema import (DeviceAction, DeviceCondition, DeviceTrigger, FadeAction, GroupAction, NotifyAction,
+from scheduler.schema import (AgentAction, DeviceAction, DeviceCondition, DeviceTrigger, FadeAction, GroupAction, NotifyAction,
                               PresenceCondition, PresenceTrigger, RoomCondition, RoomTrigger, RoutineAction, RoutineSpec,
                               SpotifyCtrlAction, SpotifyPlayAction, is_one_time, leaf_conditions)
 from core import presence, push
@@ -34,9 +37,67 @@ def get_scheduler(request: Request) -> Scheduler:
     return request.app.state.scheduler
 
 
-async def get_name_maps(request: Request) -> tuple[dict, dict]:
-    """({ieee: name}, {room id: name}) for showing and saving notification placeholders by name."""
-    return await templates.name_maps(request.app.state.bus.redis)
+async def get_name_maps(request: Request, access: Access = Depends(get_access)) -> tuple[dict, dict]:
+    """({ieee: name}, {room id: name}) for showing and saving notification placeholders by name.
+    A member's maps hold only what they can see, so a hidden device's name matches nothing."""
+    devices, rooms = await templates.name_maps(request.app.state.bus.redis)
+    if not access.is_admin:
+        devices = {k: v for k, v in devices.items() if access.device_level(k) >= VIEW}
+        rooms = {k: v for k, v in rooms.items() if access.room_level(k)}
+    return devices, rooms
+
+
+def _mine(r: Routine, access: Access) -> bool:
+    return access.is_admin or r.owner_user_id == access.user_id
+
+
+async def _check_refs(request: Request, spec: RoutineSpec, access: Access) -> None:
+    """403 listing every device, group or room the routine uses that its owner may not."""
+    if access.is_admin:
+        return
+    bus = request.app.state.bus
+    names: dict[str, str] = {}
+
+    async def name(ieee: str) -> str:
+        if not access.device_level(ieee):
+            return "a device you don't have access to"
+        if ieee not in names:
+            raw = await bus.redis.hget("gateway:digital_twin", ieee)
+            names[ieee] = (json.loads(raw) if raw else {}).get("friendly_name", ieee)
+        return names[ieee]
+
+    problems = []
+    for t in spec.triggers:
+        if isinstance(t, DeviceTrigger) and access.target_level(t.device) < VIEW:
+            problems.append(f"Trigger {t.id}: {await name(t.device)}")
+        if isinstance(t, RoomTrigger) and not access.room_level(str(t.room)):
+            problems.append(f"Trigger {t.id}: a room you don't have access to")
+    for i, c in enumerate(leaf_conditions(spec.conditions), 1):
+        if isinstance(c, DeviceCondition) and access.target_level(c.device) < VIEW:
+            problems.append(f"Condition {i}: {await name(c.device)}")
+        if isinstance(c, RoomCondition) and not access.room_level(str(c.room)):
+            problems.append(f"Condition {i}: a room you don't have access to")
+    groups = None
+    for a in spec.actions:
+        device = getattr(a, "device", None) if isinstance(a, (DeviceAction, FadeAction)) else None
+        group = getattr(a, "group", None) if isinstance(a, (GroupAction, FadeAction)) else None
+        if device and access.device_level(device) < CONTROL:
+            problems.append(f"Action {a.id}: {await name(device)} (needs control)")
+        if group is not None:
+            if groups is None:
+                raw = await bus.redis.get("gateway:groups")
+                groups = {g.get("id"): g for g in (json.loads(raw) if raw else []) if isinstance(g, dict)}
+            g = groups.get(group)
+            if g is not None and access.group_level(g) < CONTROL:
+                problems.append(f"Action {a.id}: a group with lights you can't control")
+        if isinstance(a, NotifyAction):
+            text = f"{a.title or ''} {a.message}"
+            if any(access.device_level(d) < VIEW for d in templates.device_refs(text)) or                     any(not access.room_level(r) for r in templates.room_refs(text)):
+                problems.append(f"Action {a.id}: the message reads a device or room you don't have access to")
+        if isinstance(a, AgentAction) and not access.can("assistant"):
+            problems.append(f"Action {a.id}: your account can't use the assistant")
+    if problems:
+        raise HTTPException(status_code=403, detail="Your account can't use: " + "; ".join(problems))
 
 
 def _actions_out(actions: list | None, maps: tuple[dict, dict] | None) -> list | None:
@@ -130,17 +191,18 @@ def _called(actions) -> list[str]:
     return out
 
 
-async def _check_calls(db: AsyncSession, spec: RoutineSpec, routine_id: uuid.UUID | None):
-    """Routine actions must name existing routines and must not lead back to this one."""
+async def _check_calls(db: AsyncSession, spec: RoutineSpec, routine_id: uuid.UUID | None, access: Access | None = None):
+    """Routine actions must name existing routines (a member: their own) and must not lead back to this one."""
     targets = _called(spec.actions)
     if not targets:
         return
-    rows = (await db.execute(select(Routine.id, Routine.name, Routine.actions))).all()
-    names = {str(i): n for i, n, _ in rows}
-    calls = {str(i): _called(acts) for i, _, acts in rows}
+    rows = (await db.execute(select(Routine.id, Routine.name, Routine.actions, Routine.owner_user_id))).all()
+    names = {str(i): n for i, n, _, _ in rows}
+    calls = {str(i): _called(acts) for i, _, acts, _ in rows}
+    owners = {str(i): o for i, _, _, o in rows}
     me = str(routine_id) if routine_id else None
     for t in targets:
-        if t not in names:
+        if t not in names or (access is not None and not access.is_admin and owners[t] != access.user_id):
             raise HTTPException(status_code=422, detail=f"A 'run routine' action names a routine that doesn't exist ({t})")
     if me is None:
         return  # a new routine: nothing can call it yet
@@ -163,19 +225,22 @@ async def _check_calls(db: AsyncSession, spec: RoutineSpec, routine_id: uuid.UUI
         raise HTTPException(status_code=422, detail=f"Routines can't call each other in a loop: {chain}")
 
 
-async def _get_or_404(db: AsyncSession, routine_id: uuid.UUID) -> Routine:
+async def _get_or_404(db: AsyncSession, routine_id: uuid.UUID, access: Access) -> Routine:
+    """The routine, if this user may see it (a member: only their own)."""
     r = await db.get(Routine, routine_id)
-    if not r:
+    if not r or not _mine(r, access):
         raise HTTPException(status_code=404, detail="Routine not found")
     return r
 
 
 @router.get("")
 async def list_routines(db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
-                        sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps)):
-    rows = (await db.execute(
-        select(Routine, User.username).join(User, User.id == Routine.owner_user_id).order_by(Routine.name)
-    )).all()
+                        sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps),
+                        access: Access = Depends(get_access)):
+    q = select(Routine, User.username).join(User, User.id == Routine.owner_user_id).order_by(Routine.name)
+    if not access.is_admin:
+        q = q.where(Routine.owner_user_id == user.id)
+    rows = (await db.execute(q)).all()
     prefs = await db.get(UserPreference, user.id)
     reviewed = (prefs.ui_settings or {}).get("routines_reviewed", {}) if prefs else {}
     return {
@@ -186,11 +251,13 @@ async def list_routines(db: AsyncSession = Depends(get_db), user=Depends(get_cur
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-async def create_routine(spec: RoutineSpec, db: AsyncSession = Depends(get_db),
-                         user: User = Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps)):
+async def create_routine(spec: RoutineSpec, request: Request, db: AsyncSession = Depends(get_db),
+                         user: User = Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps),
+                         access: Access = Depends(require_perm("routines"))):
     _require_location_for_sun(spec, sched)
-    await _check_calls(db, spec, None)
+    await _check_calls(db, spec, None, access)
     _actions_in(spec, maps)
+    await _check_refs(request, spec, access)
     r = Routine(owner_user_id=user.id)
     _apply(r, spec)
     db.add(r)
@@ -203,12 +270,15 @@ async def create_routine(spec: RoutineSpec, db: AsyncSession = Depends(get_db),
 @router.post("/preview")
 async def preview_routine(spec: RoutineSpec, request: Request, routine_id: uuid.UUID | None = None,
                           db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
-                          sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps)):
-    """Validates a draft (422 on errors) and returns upcoming fire times plus non-fatal warnings.
+                          sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps),
+                          access: Access = Depends(get_access)):
+    """Validates a draft (422 on errors, 403 for devices the user can't use) and returns upcoming
+    fire times plus non-fatal warnings.
     `routine_id`: the routine being edited, so routine actions that would loop are caught."""
     bus = request.app.state.bus
-    await _check_calls(db, spec, routine_id)
+    await _check_calls(db, spec, routine_id, access)
     warnings = _actions_in(spec, maps)
+    await _check_refs(request, spec, access)
     if _called(spec.actions):
         off = {str(i): n for i, n in (await db.execute(select(Routine.id, Routine.name).where(Routine.enabled.is_(False)))).all()}
         for a in spec.actions:
@@ -284,13 +354,13 @@ async def preview_routine(spec: RoutineSpec, request: Request, routine_id: uuid.
 
 
 @router.get("/attributes")
-async def device_attributes(request: Request, user=Depends(get_current_user)):
+async def device_attributes(request: Request, access: Access = Depends(get_access)):
     """What each device reports, for the trigger/condition pickers: Z2M's exposes metadata where
     known (type, unit, allowed values), else guessed from the device's current reading."""
     bus = request.app.state.bus
     raw = await bus.redis.get("gateway:device_exposes")
     exposes = json.loads(raw) if raw else {}
-    twin = {k: json.loads(v) for k, v in (await bus.redis.hgetall("gateway:digital_twin")).items()}
+    twin = access.filter_twin({k: json.loads(v) for k, v in (await bus.redis.hgetall("gateway:digital_twin")).items()})
     skip = {"ieee_address", "friendly_name", "linkquality", "last_seen", "update"}
     out = {}
     for ieee, state in twin.items():
@@ -357,15 +427,17 @@ async def spotify_search(q: str, user: User = Depends(get_current_user)):
 
 
 @router.get("/alerts")
-async def alerts(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+async def alerts(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user),
+                 access: Access = Depends(get_access)):
     """Failed/partial/missed/interrupted runs since this user last opened the Routines tab."""
     prefs = await db.get(UserPreference, user.id)
     seen = (prefs.ui_settings or {}).get("routines_seen_at") if prefs else None
     since = datetime.fromisoformat(seen) if seen else datetime.now(timezone.utc) - timedelta(days=7)
-    count = await db.scalar(
-        select(func.count()).select_from(RoutineRun)
-        .where(RoutineRun.status.in_(ALERT_STATUSES), RoutineRun.started_at > since)
-    )
+    q = (select(func.count()).select_from(RoutineRun)
+         .where(RoutineRun.status.in_(ALERT_STATUSES), RoutineRun.started_at > since))
+    if not access.is_admin:
+        q = q.join(Routine, Routine.id == RoutineRun.routine_id).where(Routine.owner_user_id == user.id)
+    count = await db.scalar(q)
     return {"count": count or 0, "since": since.isoformat()}
 
 
@@ -382,8 +454,9 @@ async def alerts_seen(db: AsyncSession = Depends(get_db), user: User = Depends(g
 
 @router.get("/activity")
 async def activity(before: datetime | None = None, limit: int = 50, problems: bool = False,
-                   db: AsyncSession = Depends(get_db), user=Depends(get_current_user)):
-    """Every routine's runs, newest first, a page at a time: pass the last row's started_at as
+                   db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
+                   access: Access = Depends(get_access)):
+    """Every routine's runs (a member: their own routines'), newest first, a page at a time: pass the last row's started_at as
     `before` for the next page. `problems` keeps only failed/partial/missed/interrupted."""
     q = (select(RoutineRun, Routine.name).join(Routine, Routine.id == RoutineRun.routine_id)
          .order_by(RoutineRun.started_at.desc()).limit(max(1, min(limit, 100))))
@@ -391,31 +464,41 @@ async def activity(before: datetime | None = None, limit: int = 50, problems: bo
         q = q.where(RoutineRun.started_at < before)
     if problems:
         q = q.where(RoutineRun.status.in_(ALERT_STATUSES))
+    if not access.is_admin:
+        q = q.where(Routine.owner_user_id == user.id)
     rows = (await db.execute(q)).all()
     return [{**_run_out(run), "routine_id": str(run.routine_id), "routine_name": name} for run, name in rows]
 
 
 @router.get("/upcoming")
-async def upcoming_runs(days: int = 7, user=Depends(get_current_user), sched: Scheduler = Depends(get_scheduler)):
+async def upcoming_runs(days: int = 7, user=Depends(get_current_user), sched: Scheduler = Depends(get_scheduler),
+                        access: Access = Depends(get_access), db: AsyncSession = Depends(get_db)):
     """Scheduled (time/sun) fires of enabled routines over the next `days` days, soonest first."""
     until = datetime.now(timezone.utc) + timedelta(days=max(1, min(days, 14)))
+    fires = sched.upcoming_all(until)
+    if not access.is_admin:
+        mine = {str(i) for i in (await db.scalars(select(Routine.id).where(Routine.owner_user_id == user.id))).all()}
+        fires = [f for f in fires if f["routine_id"] in mine]
     return {"timezone": sched.tz.key, "scheduler_active": sched.active,
-            "fires": [{**f, "at": _iso(f["at"])} for f in sched.upcoming_all(until)]}
+            "fires": [{**f, "at": _iso(f["at"])} for f in fires]}
 
 
 @router.get("/{routine_id}")
 async def get_routine(routine_id: uuid.UUID, db: AsyncSession = Depends(get_db),
-                      user=Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps)):
-    return _out(await _get_or_404(db, routine_id), sched, maps=maps)
+                      user=Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps),
+                      access: Access = Depends(get_access)):
+    return _out(await _get_or_404(db, routine_id, access), sched, maps=maps)
 
 
 @router.put("/{routine_id}")
-async def update_routine(routine_id: uuid.UUID, spec: RoutineSpec, db: AsyncSession = Depends(get_db),
-                         user=Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps)):
-    r = await _get_or_404(db, routine_id)
+async def update_routine(routine_id: uuid.UUID, spec: RoutineSpec, request: Request, db: AsyncSession = Depends(get_db),
+                         user=Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps),
+                         access: Access = Depends(require_perm("routines"))):
+    r = await _get_or_404(db, routine_id, access)
     _require_location_for_sun(spec, sched)
-    await _check_calls(db, spec, routine_id)
+    await _check_calls(db, spec, routine_id, access)
     _actions_in(spec, maps)
+    await _check_refs(request, spec, access)
     _apply(r, spec)
     await db.commit()
     await db.refresh(r)
@@ -425,8 +508,9 @@ async def update_routine(routine_id: uuid.UUID, spec: RoutineSpec, db: AsyncSess
 
 @router.delete("/{routine_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_routine(routine_id: uuid.UUID, db: AsyncSession = Depends(get_db),
-                         user=Depends(get_current_user), sched: Scheduler = Depends(get_scheduler)):
-    r = await _get_or_404(db, routine_id)
+                         user=Depends(get_current_user), sched: Scheduler = Depends(get_scheduler),
+                         access: Access = Depends(require_perm("routines"))):
+    r = await _get_or_404(db, routine_id, access)
     await db.delete(r)
     await db.commit()
     await sched.reload(routine_id)
@@ -435,8 +519,9 @@ async def delete_routine(routine_id: uuid.UUID, db: AsyncSession = Depends(get_d
 
 @router.post("/{routine_id}/enabled")
 async def set_enabled(routine_id: uuid.UUID, body: EnabledRequest, db: AsyncSession = Depends(get_db),
-                      user=Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps)):
-    r = await _get_or_404(db, routine_id)
+                      user=Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps),
+                      access: Access = Depends(require_perm("routines"))):
+    r = await _get_or_404(db, routine_id, access)
     r.enabled = body.enabled
     await db.commit()
     await db.refresh(r)
@@ -465,9 +550,10 @@ async def _set_reviewed(db: AsyncSession, user: User, routine_id: str, value: st
 
 @router.post("/{routine_id}/reviewed")
 async def mark_reviewed(routine_id: uuid.UUID, db: AsyncSession = Depends(get_db),
-                        user: User = Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps)):
+                        user: User = Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps),
+                        access: Access = Depends(get_access)):
     """Take a routine out of this user's "Needs attention" until its next run."""
-    r = await _get_or_404(db, routine_id)
+    r = await _get_or_404(db, routine_id, access)
     if r.last_run_at is None:
         raise HTTPException(status_code=409, detail="This routine hasn't run yet")
     await _set_reviewed(db, user, str(r.id), _iso(r.last_run_at))
@@ -476,18 +562,20 @@ async def mark_reviewed(routine_id: uuid.UUID, db: AsyncSession = Depends(get_db
 
 @router.delete("/{routine_id}/reviewed")
 async def unmark_reviewed(routine_id: uuid.UUID, db: AsyncSession = Depends(get_db),
-                          user: User = Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps)):
-    r = await _get_or_404(db, routine_id)
+                          user: User = Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps),
+                          access: Access = Depends(get_access)):
+    r = await _get_or_404(db, routine_id, access)
     await _set_reviewed(db, user, str(r.id), None)
     return _out(r, sched, maps=maps)
 
 
 @router.post("/{routine_id}/duplicate", status_code=status.HTTP_201_CREATED)
 async def duplicate_routine(routine_id: uuid.UUID, db: AsyncSession = Depends(get_db),
-                            user: User = Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps)):
+                            user: User = Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps),
+                            access: Access = Depends(require_perm("routines"))):
     """Copy a routine: disabled (so it can't double-fire next to the original), no run history,
     run-as the person copying it."""
-    src = await _get_or_404(db, routine_id)
+    src = await _get_or_404(db, routine_id, access)
     name = f"{src.name} (copy)"
     copy = Routine(
         owner_user_id=user.id, name=name[:100], description=src.description, enabled=False, mode=src.mode,
@@ -503,8 +591,9 @@ async def duplicate_routine(routine_id: uuid.UUID, db: AsyncSession = Depends(ge
 
 @router.post("/{routine_id}/run", status_code=status.HTTP_202_ACCEPTED)
 async def run_now(routine_id: uuid.UUID, db: AsyncSession = Depends(get_db),
-                  user=Depends(get_current_user), sched: Scheduler = Depends(get_scheduler)):
-    await _get_or_404(db, routine_id)
+                  user=Depends(get_current_user), sched: Scheduler = Depends(get_scheduler),
+                  access: Access = Depends(get_access)):
+    await _get_or_404(db, routine_id, access)
     try:
         run_id = await sched.run_now(routine_id)
     except LookupError as e:
@@ -518,8 +607,8 @@ async def run_now(routine_id: uuid.UUID, db: AsyncSession = Depends(get_db),
 
 @router.get("/{routine_id}/runs")
 async def list_runs(routine_id: uuid.UUID, limit: int = 20, db: AsyncSession = Depends(get_db),
-                    user=Depends(get_current_user)):
-    await _get_or_404(db, routine_id)
+                    user=Depends(get_current_user), access: Access = Depends(get_access)):
+    await _get_or_404(db, routine_id, access)
     runs = (await db.scalars(
         select(RoutineRun).where(RoutineRun.routine_id == routine_id)
         .order_by(RoutineRun.started_at.desc()).limit(max(1, min(limit, 100)))

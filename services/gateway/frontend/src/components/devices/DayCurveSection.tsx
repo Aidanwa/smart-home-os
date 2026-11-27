@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { resumeLightCurve, setLightCurve, useCurves, useCurveStatus } from '../../hooks/useCurves';
 import { homeTime } from '../routines/curves/types';
+import { useAuth } from '../../context/AuthContext';
 
 /** A light's "Day curve" block in its drawer: which curve it follows, what it wants now, and the
  *  pause (with Resume) after someone changed the light by hand. */
@@ -9,6 +10,8 @@ export function DayCurveSection({ ieee, name }: { ieee: string; name: string }) 
   const { curves, loading } = useCurves();
   const status = useCurveStatus()[ieee];
   const [busy, setBusy] = useState(false);
+  // Choosing a light's curve is the "routines" ability; anyone who controls it can resume it.
+  const canPick = useAuth().can('routines');
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   const pick = async (curveId: string) => {
@@ -35,7 +38,9 @@ export function DayCurveSection({ ieee, name }: { ieee: string; name: string }) 
     <div className="p-3 rounded-xl border border-neutral-800/50 bg-neutral-900/50 space-y-2">
       <div className="flex items-center justify-between gap-3">
         <span className="text-sm text-neutral-200">Day curve</span>
-        {curves.length > 0 ? (
+        {!canPick ? (
+          <span className="text-sm text-neutral-400 truncate">{curves.find(c => c.id === status?.curve_id)?.name ?? 'None'}</span>
+        ) : curves.length > 0 ? (
           <select aria-label="Day curve" disabled={busy} value={status?.curve_id ?? ''} onChange={e => pick(e.target.value)}
             className="bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1.5 text-sm text-neutral-100 max-w-[60%]">
             <option value="">None</option>

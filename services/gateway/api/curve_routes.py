@@ -12,6 +12,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user
+from core.access import Access, CONTROL, VIEW, check_device, get_access, require_perm
 from curves.compute import next_changes, samples, sun_times, target
 from curves.schema import CurveSpec, MemberRequest, PreviewRequest, uses_sun
 from shared.database.core import get_db
@@ -44,6 +45,24 @@ async def _out(db: AsyncSession, c: LightCurve) -> dict:
     return {"id": str(c.id), "name": c.name, "enabled": c.enabled, "points": c.points, "members": list(members)}
 
 
+async def _member_ids(db: AsyncSession, curve_id: uuid.UUID) -> list[str]:
+    return list((await db.execute(select(LightCurveMember.ieee_address).where(LightCurveMember.curve_id == curve_id))).scalars().all())
+
+
+def _control_all(access: Access, members: list[str]) -> None:
+    """A curve drives all its lights, so changing one needs control of every light it touches."""
+    if access.is_admin:
+        return
+    if any(access.device_level(m) < CONTROL for m in members):
+        raise HTTPException(status_code=403, detail="This curve includes lights your account can't control.")
+
+
+def _visible(access: Access, curve: dict) -> dict:
+    if access.is_admin:
+        return curve
+    return {**curve, "members": [m for m in curve["members"] if access.device_level(m) >= VIEW]}
+
+
 async def _set_members(db: AsyncSession, curve_id: uuid.UUID, members: list[str]):
     """This curve's followers become exactly `members`; a light on another curve moves here."""
     await db.execute(delete(LightCurveMember).where(LightCurveMember.curve_id == curve_id))
@@ -74,14 +93,16 @@ def _check(spec: CurveSpec | PreviewRequest, request: Request):
 
 
 @router.get("")
-async def list_curves(db: AsyncSession = Depends(get_db)):
+async def list_curves(db: AsyncSession = Depends(get_db), access: Access = Depends(get_access)):
     rows = (await db.execute(select(LightCurve).order_by(LightCurve.created_at))).scalars().all()
-    return [await _out(db, c) for c in rows]
+    return [_visible(access, await _out(db, c)) for c in rows]
 
 
 @router.post("", status_code=201)
-async def create_curve(spec: CurveSpec, request: Request, db: AsyncSession = Depends(get_db)):
+async def create_curve(spec: CurveSpec, request: Request, db: AsyncSession = Depends(get_db),
+                       access: Access = Depends(require_perm("routines"))):
     _check(spec, request)
+    _control_all(access, spec.members)
     await _lights_only(request, spec.members)
     c = LightCurve(name=spec.name, enabled=spec.enabled, points=[p.model_dump() for p in spec.points])
     db.add(c)
@@ -95,10 +116,13 @@ async def create_curve(spec: CurveSpec, request: Request, db: AsyncSession = Dep
 
 # Fixed paths before /{curve_id}.
 @router.get("/status")
-async def curve_status(request: Request):
+async def curve_status(request: Request, access: Access = Depends(get_access)):
     """Each following light: its curve, target now, next change, and whether it's paused."""
     curves = getattr(request.app.state, "curves", None)
-    return {"active": bool(curves and curves.active), "lights": curves.status() if curves else {}}
+    lights = curves.status() if curves else {}
+    if not access.is_admin:
+        lights = {k: v for k, v in lights.items() if access.device_level(k) >= VIEW}
+    return {"active": bool(curves and curves.active), "lights": lights}
 
 
 @router.post("/preview")
@@ -118,8 +142,10 @@ async def preview(body: PreviewRequest, request: Request):
 
 
 @router.put("/lights/{ieee}")
-async def set_light_curve(ieee: str, body: MemberRequest, request: Request, db: AsyncSession = Depends(get_db)):
+async def set_light_curve(ieee: str, body: MemberRequest, request: Request, db: AsyncSession = Depends(get_db),
+                          access: Access = Depends(require_perm("routines"))):
     """From a light's drawer: follow this curve, or none."""
+    check_device(access, ieee, CONTROL)
     if body.curve_id is not None:
         await _lights_only(request, [ieee])
     await db.execute(delete(LightCurveMember).where(LightCurveMember.ieee_address == ieee))
@@ -134,7 +160,8 @@ async def set_light_curve(ieee: str, body: MemberRequest, request: Request, db: 
 
 
 @router.post("/lights/{ieee}/resume")
-async def resume_light(ieee: str, request: Request):
+async def resume_light(ieee: str, request: Request, access: Access = Depends(get_access)):
+    check_device(access, ieee, CONTROL)
     curves = getattr(request.app.state, "curves", None)
     if not curves or not curves.active:
         raise HTTPException(status_code=503, detail="Day curves aren't running.")
@@ -143,10 +170,12 @@ async def resume_light(ieee: str, request: Request):
 
 
 @router.put("/{curve_id}")
-async def update_curve(curve_id: str, spec: CurveSpec, request: Request, db: AsyncSession = Depends(get_db)):
+async def update_curve(curve_id: str, spec: CurveSpec, request: Request, db: AsyncSession = Depends(get_db),
+                       access: Access = Depends(require_perm("routines"))):
     c = await db.get(LightCurve, _id(curve_id))
     if c is None:
         raise HTTPException(status_code=404, detail="Curve not found.")
+    _control_all(access, await _member_ids(db, c.id) + spec.members)
     _check(spec, request)
     await _lights_only(request, spec.members)
     c.name, c.enabled, c.points = spec.name, spec.enabled, [p.model_dump() for p in spec.points]
@@ -158,10 +187,12 @@ async def update_curve(curve_id: str, spec: CurveSpec, request: Request, db: Asy
 
 
 @router.delete("/{curve_id}", status_code=204)
-async def delete_curve(curve_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+async def delete_curve(curve_id: str, request: Request, db: AsyncSession = Depends(get_db),
+                       access: Access = Depends(require_perm("routines"))):
     c = await db.get(LightCurve, _id(curve_id))
     if c is None:
         raise HTTPException(status_code=404, detail="Curve not found.")
+    _control_all(access, await _member_ids(db, c.id))
     await db.delete(c)
     await db.commit()
     await _reload(request)

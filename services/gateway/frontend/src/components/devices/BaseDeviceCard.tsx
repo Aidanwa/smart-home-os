@@ -46,6 +46,9 @@ export function BaseDeviceCard({
   // A command is on its way; ignore further taps until the device answers (or fails),
   // otherwise a second tap would flip it back based on the not-yet-updated state.
   const busy = usePending(name);
+  // A member with view-only access (core/access.py on the hub): show it, but no controls.
+  const viewOnly = state.access === 'view';
+  const toggle = viewOnly ? undefined : onToggle;
 
   return (
     <>
@@ -53,11 +56,11 @@ export function BaseDeviceCard({
           events except for the real controls (⋯ and sliders), which sit above it. */}
       <div aria-busy={busy} className={`relative flex flex-col justify-between p-4 min-h-[150px] w-full rounded-3xl border transition-all duration-300 ${
         isOn ? 'bg-neutral-800/80 border-neutral-700 shadow-lg shadow-black/20' : 'bg-neutral-900/40 border-neutral-800/50'
-      } ${onToggle ? 'hover:border-neutral-600 active:scale-[0.99]' : ''}`}>
-        {onToggle && (
+      } ${toggle ? 'hover:border-neutral-600 active:scale-[0.99]' : ''}`}>
+        {toggle && (
           <button
             type="button"
-            onClick={() => { if (!busy) onToggle(); }}
+            onClick={() => { if (!busy) toggle(); }}
             aria-pressed={isOn}
             aria-label={`${name}: ${isOn ? 'on' : 'off'}. Turn ${isOn ? 'off' : 'on'}`}
             className="absolute inset-0 rounded-3xl cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
@@ -107,7 +110,7 @@ export function BaseDeviceCard({
 
         {/* Middle row: the card's own controls or reading */}
         {children && (
-          <div className="relative flex-grow flex items-center justify-center pt-2 pointer-events-none [&_[data-control]]:pointer-events-auto">
+          <div inert={viewOnly || undefined} className={`relative flex-grow flex items-center justify-center pt-2 pointer-events-none ${viewOnly ? 'opacity-60' : '[&_[data-control]]:pointer-events-auto'}`}>
             {children}
           </div>
         )}
@@ -117,9 +120,9 @@ export function BaseDeviceCard({
           <h3 className="font-semibold text-base leading-tight text-neutral-200 line-clamp-2 pr-2 [overflow-wrap:anywhere]">
             {name}
           </h3>
-          {subtitle && (
+          {(subtitle || viewOnly) && (
             <p className="text-xs font-medium text-neutral-500 mt-0.5">
-              {subtitle}
+              {subtitle}{subtitle && viewOnly && ' · '}{viewOnly && 'View only'}
             </p>
           )}
         </div>
@@ -130,7 +133,7 @@ export function BaseDeviceCard({
         state={state}
         isOpen={isDrawerOpen}
         onOpenChange={setIsDrawerOpen}
-        advancedConfig={advancedConfig}
+        advancedConfig={viewOnly ? undefined : advancedConfig}
         handledSettings={handledSettings}
         renameDevice={renameDevice}
         deleteDevice={deleteDevice}

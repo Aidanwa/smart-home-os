@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useAuth } from '../../context/AuthContext';
 
 import {
   Eye,
@@ -32,6 +33,8 @@ export function RoomsView({
   devices: _devices,
   toggleDevice,
 }: RoomsViewProps) {
+  // Editing the floor plan and placing devices: the "home" ability (members may lack it).
+  const canEdit = useAuth().can('home');
   const {
     currentFloor,
     setCurrentFloor,
@@ -131,7 +134,7 @@ export function RoomsView({
     const device = _devices[ieee_address];
     if (!isEditMode) {
       // View mode is the remote control: tap a light or plug to switch it.
-      if (device && typeof device.state === 'string') toggleDevice(device.friendly_name ?? ieee_address, device.state);
+      if (device && typeof device.state === 'string' && device.access !== 'view') toggleDevice(device.friendly_name ?? ieee_address, device.state);
       return;
     }
     const placement = placements.find(p => p.ieee_address === ieee_address);
@@ -271,7 +274,7 @@ export function RoomsView({
             </button>
           )}
 
-          <div className="flex bg-neutral-900 p-0.5 rounded-lg border border-neutral-800" role="group" aria-label="Mode">
+          {canEdit && <div className="flex bg-neutral-900 p-0.5 rounded-lg border border-neutral-800" role="group" aria-label="Mode">
             <button onClick={() => switchMode('view')} aria-pressed={!isEditMode}
               className={`flex items-center gap-1 px-2.5 h-7 rounded-md text-xs font-medium ${!isEditMode ? 'bg-neutral-700 text-white' : 'text-neutral-400'}`}>
               <Eye size={13} /> View
@@ -280,7 +283,7 @@ export function RoomsView({
               className={`flex items-center gap-1 px-2.5 h-7 rounded-md text-xs font-medium ${isEditMode ? 'bg-neutral-700 text-white' : 'text-neutral-400'}`}>
               <Pencil size={13} /> Edit
             </button>
-          </div>
+          </div>}
         </div>
       </div>
 

@@ -1,0 +1,100 @@
+"""/api/ws for one user: the bus's broadcasts, filtered by that user's access (core/access.py).
+
+An `access_update` broadcast (an admin changed this user, or the floor plan moved devices between
+rooms) reloads the filter; if the account was disabled or deleted, the socket closes.
+"""
+import asyncio
+import logging
+import uuid
+
+from fastapi import WebSocket, WebSocketDisconnect, status
+from sqlalchemy import select
+
+from shared.database.core import AsyncSessionLocal
+from shared.database.models import Routine, User
+from core.access import Access, VIEW, load_access
+
+logger = logging.getLogger(__name__)
+
+DEVICE_TYPES = {"device_update", "device_delete", "ota_result", "curve_update"}
+
+
+async def _reload(user_id: uuid.UUID) -> Access | None:
+    async with AsyncSessionLocal() as db:
+        user = (await db.execute(select(User).where(User.id == user_id, User.is_active == True))).scalar_one_or_none()  # noqa: E712
+        return await load_access(db, user) if user else None
+
+
+class _RoutineOwners:
+    """routine id -> owner id, looked up once per routine (members only see their own runs)."""
+
+    def __init__(self):
+        self._owner: dict[str, str | None] = {}
+
+    async def owner(self, routine_id: str) -> str | None:
+        if routine_id not in self._owner:
+            try:
+                async with AsyncSessionLocal() as db:
+                    owner = (await db.execute(
+                        select(Routine.owner_user_id).where(Routine.id == uuid.UUID(routine_id))
+                    )).scalar_one_or_none()
+                self._owner[routine_id] = str(owner) if owner else None
+            except ValueError:
+                self._owner[routine_id] = None
+        return self._owner[routine_id]
+
+
+async def _visible(access: Access, msg: dict, owners: _RoutineOwners) -> dict | None:
+    """The message as this user may see it, or None to drop it."""
+    if access.is_admin:
+        return msg
+    kind = msg.get("type")
+    if kind in DEVICE_TYPES:
+        return msg if access.device_level(str(msg.get("device"))) >= VIEW else None
+    if kind == "groups_update":
+        return {**msg, "groups": access.filter_groups(msg.get("groups") or [])}
+    if kind == "room_update":
+        return msg if access.room_level(str(msg.get("room"))) else None
+    if kind == "routine_run":
+        if msg.get("status") == "deleted":
+            return msg  # just an id; the routine is gone either way
+        return msg if await owners.owner(str(msg.get("routine_id"))) == str(access.user_id) else None
+    return msg  # presence_update and anything new that isn't about a device
+
+
+async def filtered_stream(websocket: WebSocket, user: User, keepalive_s: float, keepalive_msg: str) -> None:
+    bus = websocket.app.state.bus
+    async with AsyncSessionLocal() as db:
+        access = await load_access(db, user)
+    owners = _RoutineOwners()
+    queue = bus.subscribe()
+    try:
+        while True:
+            try:
+                msg = await asyncio.wait_for(queue.get(), timeout=keepalive_s)
+            except asyncio.TimeoutError:
+                # Quiet house: send a keepalive so the browser can tell a live socket from a
+                # half-open one (phone slept, network changed) and reconnect. A failed send
+                # here also drops a dead client's subscriber queue.
+                await websocket.send_text(keepalive_msg)
+                continue
+            if msg.get("type") == "access_update":
+                if msg.get("user") in (None, str(user.id)):
+                    new = await _reload(user.id)
+                    if new is None:
+                        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+                        return
+                    access = new
+                    if msg.get("user"):
+                        # Tell this user's browser to refetch what it shows.
+                        await websocket.send_json({"type": "access_update"})
+                continue
+            out = await _visible(access, msg, owners)
+            if out is not None:
+                await websocket.send_json(out)
+    except WebSocketDisconnect:
+        pass
+    except asyncio.CancelledError:
+        raise
+    finally:
+        bus.unsubscribe(queue)
