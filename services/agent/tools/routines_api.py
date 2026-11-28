@@ -43,7 +43,7 @@ CONDITIONS (all must hold; for OR use one {"type":"any","conditions":[...]}):
  {"type":"presence","who":USERNAME|"anyone"|"everyone","state":"home"|"away","for_s":null}  ("anyone" away = nobody home)
  Only when it's dark in a room: a device condition on its sensor's "illuminance" (lux), e.g. "lt" 30.
 ACTIONS (in order):
- {"type":"device","device":NAME,"set":{"state":"ON"|"OFF"|"TOGGLE","brightness":0-254,"color_temp":150-500,"transition":s}}
+ {"type":"device","device":NAME,"set":{"state":"ON"|"OFF"|"TOGGLE","brightness":0-254,"color_temp":mired,"color":{"hex":"#rrggbb"} (colour bulbs; not with color_temp),"effect":NAME (from the device's effects),"transition":s}}
  {"type":"group","group":GROUP_NAME,"set":{...same...}}
  {"type":"delay","seconds":N}  (max 43200)
  {"type":"fade","device":NAME or null,"group":GROUP_NAME or null,"to_brightness":0-254 (0 = off),

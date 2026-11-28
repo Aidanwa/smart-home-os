@@ -150,6 +150,14 @@ class GatewayClient:
         except Exception:
             return {}
 
+    async def _capabilities(self, user_id: str) -> dict:
+        """{ieee: {color, effects, ...}} for lights that can show colours or effects; {} if unavailable."""
+        try:
+            res = await self.client.get("/api/devices/capabilities", cookies=self._mint_user_context_cookie(user_id))
+            return res.json() if res.status_code == 200 else {}
+        except Exception:
+            return {}
+
     async def get_filtered_context(self, user_id: str) -> str:
         """
         Fetches the current state of the home using an identity-bound request.
@@ -165,7 +173,7 @@ class GatewayClient:
             data = response.json()
             devices = data.get("devices", {})
 
-            curves = await self._curve_status(user_id)
+            curves, caps = await asyncio.gather(self._curve_status(user_id), self._capabilities(user_id))
             formatted_lines = []
 
             for ieee, attributes in devices.items():
@@ -184,6 +192,11 @@ class GatewayClient:
                 if c and c.get("enabled"):
                     # Day curve: the hub sets warmth/brightness on its own; a manual change pauses it
                     attr_list.append(f"day curve: {c.get('curve_name')}" + (" (paused until turned off)" if c.get("paused") else ""))
+                cap = caps.get(ieee) or {}
+                if cap.get("color"):
+                    attr_list.append("can show colours")
+                if cap.get("effects"):
+                    attr_list.append("effects: " + "/".join(cap["effects"]))
                 attributes_string = ", ".join(attr_list)
                 formatted_lines.append(f"{friendly_name}: {attributes_string}")
 

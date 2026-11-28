@@ -10,6 +10,8 @@ interface BaseDeviceCardProps {
   state: DeviceState;
   icon: React.ReactNode;
   iconColorClass?: string;
+  /** Inline icon style (a colour bulb's icon takes its colour). */
+  iconStyle?: React.CSSProperties;
   subtitle?: React.ReactNode;
   /** Draw the card lit, as a light that's on is (default: `state.state === 'ON'`). */
   active?: boolean;
@@ -28,6 +30,7 @@ export function BaseDeviceCard({
   state,
   icon,
   iconColorClass = 'text-neutral-500 bg-neutral-800',
+  iconStyle,
   subtitle,
   active,
   onToggle,
@@ -69,7 +72,7 @@ export function BaseDeviceCard({
 
         {/* Top row: icon, battery warning, settings */}
         <div className="relative flex justify-between items-start pointer-events-none">
-          <div className={`p-2.5 rounded-full transition-colors flex-shrink-0 ${iconColorClass}`}>
+          <div className={`p-2.5 rounded-full transition-colors flex-shrink-0 ${iconColorClass}`} style={iconStyle}>
             {icon}
           </div>
           <div className="flex items-center gap-1">

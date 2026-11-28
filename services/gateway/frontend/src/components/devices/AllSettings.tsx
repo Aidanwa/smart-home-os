@@ -21,7 +21,17 @@ interface SettingItem {
   value_max?: number;
   value_step?: number;
   access?: number;  // Z2M bits: 1 in the state, 2 settable, 4 readable on demand
+  /** Named values of a numeric setting (power-on warmth: coolest … warmest, "previous"). */
+  presets?: { name: string; value: number; description?: string }[];
   value?: unknown;
+}
+
+/** Presets with one name per value (Z2M lists "warm" and "warmest" both at 454 on some bulbs; the
+ *  last name wins), in value order with out-of-range ones ("previous" = 65535) last. */
+function uniquePresets(item: SettingItem) {
+  const byValue = new Map<number, string>();
+  for (const p of item.presets ?? []) byValue.set(p.value, p.name);
+  return [...byValue.entries()].sort((a, b) => a[0] - b[0]).map(([value, name]) => ({ value, name }));
 }
 
 interface SettingsResponse {
@@ -78,6 +88,18 @@ function SettingControl({ item, value, busy, save }: {
         value={known ? String(value) : ''} onChange={e => save(e.target.value)}>
         {!known && <option value="" disabled>Unknown</option>}
         {item.values?.map(v => <option key={v} value={v}>{humanize(v)}</option>)}
+      </select>
+    );
+  }
+  if (item.type === 'numeric' && item.presets?.length) {
+    // A number with named values: pick a name, or keep a custom number the device already has.
+    const presets = uniquePresets(item);
+    const known = typeof value === 'number' && presets.some(p => p.value === value);
+    return (
+      <select aria-label={label} disabled={busy} className={`${inputClass} w-full`}
+        value={known ? String(value) : ''} onChange={e => save(Number(e.target.value))}>
+        {!known && <option value="" disabled>{typeof value === 'number' ? `Custom (${value}${item.unit ? ` ${item.unit}` : ''})` : 'Unknown'}</option>}
+        {presets.map(p => <option key={p.value} value={p.value}>{humanize(p.name)}</option>)}
       </select>
     );
   }

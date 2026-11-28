@@ -14,11 +14,15 @@ import math
 from typing import Any
 
 _KEYS = ("property", "type", "label", "description", "unit", "values", "value_on", "value_off",
-         "value_min", "value_max", "value_step", "access", "category")
+         "value_min", "value_max", "value_step", "access", "category", "presets")
 # Shown elsewhere in the drawer or card, events, or commands that only look like settings
 # (a Hue "effect" makes the bulb blink).
 _SKIP = {"linkquality", "battery", "last_seen", "update", "state", "brightness", "color_temp", "color",
          "action", "effect", "effect_speed"}
+
+# Settings Z2M puts inside a light's group without tagging them "config" (so they'd look like
+# controls): the warmth a bulb comes on at after a power cut.
+_NESTED_SETTINGS = {"color_temp_startup"}
 
 SETTING_TIMEOUT_S = 12.0  # Z2M itself gives up on a sleeping device after 10 s
 
@@ -38,7 +42,7 @@ def _items(exposes, parent: str | None = None):
         access = e.get("access", 1)
         readable, settable = bool(access & 1), bool(access & 2)
         category = e.get("category")
-        if readable and settable and (parent is None or category == "config"):
+        if readable and settable and (parent is None or category == "config" or prop in _NESTED_SETTINGS):
             kind = "setting"
         elif readable and not settable and category in ("config", "diagnostic"):
             kind = "detail"
@@ -73,6 +77,8 @@ def check_value(item: dict, value: Any) -> Any:
     if kind == "numeric":
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
             raise ValueError("must be a number")
+        if any(p.get("value") == value for p in item.get("presets") or [] if isinstance(p, dict)):
+            return value  # a named value, possibly outside the range ("previous" = 65535)
         lo, hi = item.get("value_min"), item.get("value_max")
         if lo is not None and value < lo or hi is not None and value > hi:
             raise ValueError(f"must be between {lo} and {hi}")

@@ -21,7 +21,9 @@ class DeviceState(BaseModel):
     state: Optional[str] = None
     brightness: Optional[int] = None
     color_temp: Optional[int] = None
-    color: Optional[Dict[str, Any]] = None  # e.g. {"x": 0.5, "y": 0.5}
+    color: Optional[Dict[str, Any]] = None  # e.g. {"x": 0.5, "y": 0.5} or {"hue": 27, "saturation": 92}
+    # "color_temp" (white) or "xy"/"hs" (a colour) on colour bulbs
+    color_mode: Optional[str] = None
     # {"execute_if_off": bool}: the bulb keeps colour/warmth changes made while it's off
     color_options: Optional[Dict[str, Any]] = None
     
@@ -78,10 +80,43 @@ class ColorOptions(BaseModel):
     execute_if_off: bool
 
 
+# Sanity limits for colour temperature in mired. Each bulb has its own narrower range
+# (Z2M's exposes; e.g. 142-454 for the Third Reality colour bulbs, 153-454 for Hue), which the
+# UI scales warmth to; Z2M clamps anything outside it.
+MIRED_MIN, MIRED_MAX = 50, 1000
+
+
+class ColorSet(BaseModel):
+    """A colour, one way: {"hex": "#ff8800"}, {"x", "y"} (CIE) or {"hue", "saturation"} (0-360, 0-100)."""
+    model_config = ConfigDict(extra="forbid")
+    hex: Optional[str] = Field(None, pattern=r"^#[0-9a-fA-F]{6}$")
+    x: Optional[float] = Field(None, ge=0, le=1)
+    y: Optional[float] = Field(None, ge=0, le=1)
+    hue: Optional[float] = Field(None, ge=0, le=360)
+    saturation: Optional[float] = Field(None, ge=0, le=100)
+
+    @model_validator(mode="after")
+    def _one_form(self):
+        forms = [self.hex is not None,
+                 self.x is not None or self.y is not None,
+                 self.hue is not None or self.saturation is not None]
+        if sum(forms) != 1:
+            raise ValueError("give a colour as hex, as x and y, or as hue and saturation")
+        if forms[1] and (self.x is None or self.y is None):
+            raise ValueError("a colour as x/y needs both x and y")
+        if forms[2] and (self.hue is None or self.saturation is None):
+            raise ValueError("a colour as hue/saturation needs both")
+        return self
+
+
 class DeviceSetRequest(BaseModel):
     state: Optional[Literal["ON", "OFF", "TOGGLE"]] = None
     brightness: Optional[int] = Field(None, ge=0, le=254)
-    color_temp: Optional[int] = Field(None, ge=150, le=500)
+    color_temp: Optional[int] = Field(None, ge=MIRED_MIN, le=MIRED_MAX)
+    # Colour bulbs only (checked against the device's exposes, core/device_caps.py).
+    color: Optional[ColorSet] = None
+    # A light effect the device lists (blink, breathe, colorloop, ...). Write-only: never reported back.
+    effect: Optional[str] = Field(None, pattern=r"^[a-z0-9_]{1,40}$")
     transition: Optional[float] = Field(None, ge=0)
     # Presence sensor settings (Z2M's FP300 ranges)
     absence_delay_timer: Optional[int] = Field(None, ge=1, le=300)
@@ -97,9 +132,21 @@ class DeviceSetRequest(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
+    @model_validator(mode="after")
+    def _color_or_white(self):
+        if self.color is not None and self.color_temp is not None:
+            raise ValueError("set either a colour or a warmth (color_temp), not both")
+        return self
+
+
+class DeviceOptionsRequest(BaseModel):
+    """Z2M device options the app manages. transition: seconds, None = Z2M's default (instant)."""
+    model_config = ConfigDict(extra="forbid")
+    transition: Optional[float] = Field(..., ge=0, le=60)
+
 
 # DeviceSetRequest fields that the device never confirms with a state report.
-WRITE_ONLY_FIELDS = {"spatial_learning"}
+WRITE_ONLY_FIELDS = {"spatial_learning", "effect"}
 
 class RPCResponse(BaseModel):
     status: str

@@ -8,6 +8,7 @@ import { ACTION_LABEL, formatInTz, isOneTime, joinConditions, nextId, splitCondi
 import { ActionFields, type RoutineOption } from './ActionFields';
 import { findInfo } from './fieldLogic';
 import { miredRange } from '../../lib/colorTemp';
+import { useLightCapsMap } from '../../lib/lightCaps';
 import { NumberField } from './NumberField';
 import { TriggerRow } from './TriggerFields';
 import { ConditionRow } from './ConditionFields';
@@ -54,6 +55,7 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
   const [pv, setPv] = useState<{ result: PreviewResult | null; error: string | null }>({ result: null, error: null });
 
   // Controllable devices (anything reporting an on/off state), sorted by name.
+  const caps = useLightCapsMap();
   const deviceOptions = useMemo(
     () =>
       Object.entries(devices)
@@ -62,9 +64,10 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
           ieee, name: (d.friendly_name as string) || ieee,
           hasColorTemp: d.color_temp !== undefined, hasBrightness: d.brightness !== undefined,
           range: miredRange(findInfo(attributes, ieee, 'color_temp')),
+          hasColor: !!caps[ieee]?.color, effects: caps[ieee]?.effects ?? [],
         }))
         .sort((a, b) => a.name.localeCompare(b.name)),
-    [devices, attributes],
+    [devices, attributes, caps],
   );
 
   // Live validation + next fire times, debounced. Only meaningful once there's a name and an action.

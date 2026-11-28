@@ -6,6 +6,8 @@ import { miredToWarmth, useMiredRange, warmthToMired } from '../../lib/colorTemp
 import { BaseDeviceCard } from './BaseDeviceCard';
 import { DayCurveSection } from './DayCurveSection';
 import { useCurveStatus } from '../../hooks/useCurves';
+import { reportedColor, useLightCaps } from '../../lib/lightCaps';
+import { ColorRow, DefaultTransitionSection, EffectsSection } from './LightExtras';
 
 interface Props {
   name: string;
@@ -69,17 +71,30 @@ export function ColorLightCard({ name, state, sendCommand, toggleDevice, renameD
   useEffect(() => setBrightness(serverBrightness), [serverBrightness]);
   useEffect(() => setWarmth(serverWarmth), [serverWarmth]);
 
+  // Colour bulbs (lib/lightCaps): a colour row, effects, and a default fade in the drawer.
+  const caps = useLightCaps(state.ieee_address);
+  const color = caps?.color ? reportedColor(state) : null;
+  const deviceId = state.ieee_address || name;
+
   // "· Day curve" while it follows one, "· Curve paused" after a change by hand.
   const curve = useCurveStatus()[state.ieee_address ?? ''];
   const curveNote = curve?.enabled ? (curve.paused ? ' · Curve paused' : ' · Day curve') : '';
-  const subtitle = (isOn ? `On • ${brightness}%` : 'Off') + curveNote;
+  const subtitle = (isOn ? `On • ${brightness}%${color ? ' • Colour' : ''}` : 'Off') + curveNote;
+
+  const extras = (
+    <>
+      {!!caps?.effects.length && <EffectsSection name={name} deviceId={deviceId} effects={caps.effects} />}
+      {caps?.options.includes('transition') && <DefaultTransitionSection name={name} deviceId={deviceId} />}
+    </>
+  );
 
   return (
     <BaseDeviceCard
       name={name}
       state={state}
       icon={<Lightbulb size={22} strokeWidth={2.5} />}
-      iconColorClass={isOn ? 'bg-yellow-500/10 text-yellow-500' : 'bg-neutral-800 text-neutral-500'}
+      iconColorClass={isOn ? (color ? 'bg-neutral-800' : 'bg-yellow-500/10 text-yellow-500') : 'bg-neutral-800 text-neutral-500'}
+      iconStyle={isOn && color ? { color } : undefined}
       subtitle={subtitle}
       onToggle={() => toggleDevice(name, state.state)}
       advancedConfig={state.color_temp !== undefined ? (
@@ -99,9 +114,13 @@ export function ColorLightCard({ name, state, sendCommand, toggleDevice, renameD
             checked={state.color_options?.execute_if_off === true}
             onChange={e => sendCommand(name, { color_options: { execute_if_off: e.target.checked } })} />
         </label>
+        {extras}
         </div>
       ) : state.ieee_address && state.brightness !== undefined ? (
-        <DayCurveSection ieee={state.ieee_address} name={name} />
+        <div className="space-y-3">
+          <DayCurveSection ieee={state.ieee_address} name={name} />
+          {extras}
+        </div>
       ) : undefined}
       renameDevice={renameDevice}
       deleteDevice={deleteDevice}
@@ -134,9 +153,10 @@ export function ColorLightCard({ name, state, sendCommand, toggleDevice, renameD
               onChange={setWarmth}
               onCommit={(v) => sendCommand(name, { color_temp: warmthToMired(v, range) })}
               valueText={`${warmth}% warm`}
-              shown={`${warmth}%`}
+              shown={color ? '—' : `${warmth}%`}
             />
           )}
+          {caps?.color && <ColorRow name={name} current={color} onPick={hex => sendCommand(name, { color: { hex } })} />}
         </div>
       )}
     </BaseDeviceCard>

@@ -13,11 +13,12 @@ from shared.database.core import get_db
 
 from core.mqtt_bus import AsyncMqttBus
 from core import device_control
+from core.device_caps import caps_for as device_caps_for, unsupported
 from api.dependencies import get_mqtt_bus
 from api.models import (
     DeviceListResponse, DeviceStateResponse, DeviceSetRequest, GroupInfo,
     BridgeHealthResponse, BridgeInfoResponse, PermitJoinRequest, GroupCreateRequest, 
-    GroupMemberRequest, RenameRequest, WRITE_ONLY_FIELDS,
+    GroupMemberRequest, RenameRequest, WRITE_ONLY_FIELDS, DeviceOptionsRequest,
 )
 from api.auth import get_current_user, get_ws_authenticated_user
 from core.access import (
@@ -60,6 +61,20 @@ async def list_devices(bus: AsyncMqttBus = Depends(get_mqtt_bus), access: Access
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, 
             detail=f"Failed to read Digital Twin: {str(e)}"
         )
+
+@router.get("/devices/capabilities")
+async def device_capabilities(bus: AsyncMqttBus = Depends(get_mqtt_bus), access: Access = Depends(get_access)):
+    """{ieee: {color, color_modes, effects, options}} for the devices this user can see that can
+    do any of it (colour bulbs, lights with effects or a default transition; core/device_caps.py)."""
+    raw = await bus.redis.get("gateway:device_meta")
+    meta = json.loads(raw) if raw else {}
+    out = {}
+    for ieee, m in meta.items():
+        caps = (m or {}).get("caps") or {}
+        if (caps.get("color") or caps.get("effects") or caps.get("options")) and access.device_level(ieee) >= VIEW:
+            out[ieee] = caps
+    return out
+
 
 @router.get("/devices/{device_id}", response_model=DeviceStateResponse, response_model_exclude_none=True)
 async def get_device_state(device_id: str, bus: AsyncMqttBus = Depends(get_mqtt_bus), access: Access = Depends(get_access)):
@@ -119,7 +134,8 @@ async def set_device_state(
     """
     Publish a state change to a device and await hardware confirmation.
     """
-    check_device(access, resolve_ieee(bus, device_id), CONTROL)
+    ieee = resolve_ieee(bus, device_id)
+    check_device(access, ieee, CONTROL)
     # Convert model to dict, removing None values to keep MQTT payloads lean
     payload = request.model_dump(exclude_unset=True)
     
@@ -128,6 +144,8 @@ async def set_device_state(
             status_code=status.HTTP_400_BAD_REQUEST, 
             detail="No valid state fields provided"
         )
+    if (why := await unsupported(bus, ieee, payload)):
+        raise HTTPException(status_code=422, detail=why)
 
     try:
         if set(payload) <= WRITE_ONLY_FIELDS:
@@ -259,6 +277,41 @@ async def rename_device(device_id: str, request: RenameRequest, bus=Depends(get_
         raise HTTPException(status_code=504, detail="Bridge timeout during device renaming.")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# Z2M device options (configuration.yaml devices.<ieee>), set with bridge/request/device/options.
+# Only the default transition is offered: the time every command without its own transition
+# takes (on/off, brightness, warmth, colour; a day curve's minute steps too).
+@router.get("/devices/{device_id}/options")
+async def get_device_options(device_id: str, bus: AsyncMqttBus = Depends(get_mqtt_bus), access: Access = Depends(get_access)):
+    ieee = resolve_ieee(bus, device_id)
+    check_device(access, ieee, VIEW)
+    caps = await device_caps_for(bus, ieee)
+    info = json.loads(await bus.redis.get("gateway:bridge_info") or "{}")
+    current = ((info.get("config") or {}).get("devices") or {}).get(ieee) or {}
+    supported = [o for o in ("transition",) if o in (caps or {}).get("options", [])]
+    return {"supported": supported, "values": {o: current.get(o) for o in supported}}
+
+
+@router.put("/devices/{device_id}/options")
+async def set_device_options(device_id: str, body: DeviceOptionsRequest, bus: AsyncMqttBus = Depends(get_mqtt_bus),
+                             access: Access = Depends(get_access)):
+    ieee = resolve_ieee(bus, device_id)
+    check_device(access, ieee, CONTROL)
+    caps = await device_caps_for(bus, ieee)
+    if "transition" not in (caps or {}).get("options", []):
+        raise HTTPException(status_code=422, detail="This device has no default transition option.")
+    if not bus.client:
+        raise HTTPException(status_code=503, detail="MQTT Bus is disconnected")
+    try:
+        # null removes the option (Z2M drops null values from the device's options).
+        res = await bus.rpc(f"{bus.z2m_base}/bridge/request/device/options",
+                            {"id": ieee, "options": {"transition": body.transition}})
+    except TimeoutError:
+        raise HTTPException(status_code=504, detail="Zigbee2MQTT didn't answer in time.")
+    if res.get("status") != "ok":
+        raise HTTPException(status_code=400, detail=res.get("error") or "Zigbee2MQTT refused the option.")
+    return {"status": "success", "values": {"transition": body.transition}}
 
 
 # Z2M answers an OTA request only when the update has finished (often 10-30 minutes), so the

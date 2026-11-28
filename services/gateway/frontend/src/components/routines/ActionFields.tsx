@@ -4,6 +4,7 @@ import { searchMusic, useSpotifyDevices } from '../../hooks/useRoutines';
 import type { Action, AttributeMap, MusicResult, RoomOption, SetPayload } from './types';
 import { AGENT_RUNS_PER_HOUR } from './types';
 import { type MiredRange, miredToWarmth, unionRange, warmthToMired } from '../../lib/colorTemp';
+import { COLOR_SWATCHES, effectLabel, hsToHex, xyToHex } from '../../lib/lightCaps';
 import { NumberField } from './NumberField';
 import { chip, input, label } from './styles';
 import { isReading } from './fieldLogic';
@@ -11,7 +12,7 @@ import { isReading } from './fieldLogic';
 export interface ActionFieldsProps {
   action: Action;
   onChange: (a: Action) => void;
-  deviceOptions: { ieee: string; name: string; hasColorTemp: boolean; hasBrightness: boolean; range: MiredRange }[];
+  deviceOptions: { ieee: string; name: string; hasColorTemp: boolean; hasBrightness: boolean; range: MiredRange; hasColor: boolean; effects: string[] }[];
   groups: GroupInfo[];
   /** Routines a 'run routine' action can start (the one being edited is left out). */
   routineOptions: RoutineOption[];
@@ -55,6 +56,11 @@ export function ActionFields({ action, onChange, deviceOptions, groups, routineO
   const range = action.type === 'device'
     ? selectedDevice?.range
     : groupRange(groups.find(g => g.id === action.group), deviceOptions);
+  // Colour if the device (or any group member) can show one; effects for single devices only.
+  const showColor = action.type === 'group'
+    ? deviceOptions.some(d => d.hasColor && groupMembers.has(d.ieee))
+    : !!selectedDevice?.hasColor;
+  const effects = action.type === 'device' ? selectedDevice?.effects ?? [] : [];
 
   return (
     <>
@@ -65,6 +71,8 @@ export function ActionFields({ action, onChange, deviceOptions, groups, routineO
           const set = { ...action.set };
           if (next && !next.hasBrightness) { delete set.brightness; delete set.transition; }
           if (next && !next.hasColorTemp) delete set.color_temp;
+          if (next && !next.hasColor) delete set.color;
+          if (next && set.effect && !next.effects.includes(set.effect)) delete set.effect;
           onChange({ ...action, device: e.target.value, set: Object.keys(set).length ? set : { state: 'ON' } });
         }}>
           {!selectedDevice && <option value={action.device}>{action.device ? `Missing device (${action.device})` : 'Pick a device'}</option>}
@@ -76,7 +84,8 @@ export function ActionFields({ action, onChange, deviceOptions, groups, routineO
           {groups.map(g => <option key={g.id} value={g.id}>{g.friendly_name}</option>)}
         </select>
       )}
-      <PayloadFields value={action.set} showBrightness={dimmable} showColorTemp={showColorTemp} range={range} onChange={set => onChange({ ...action, set })} />
+      <PayloadFields value={action.set} showBrightness={dimmable} showColorTemp={showColorTemp} range={range}
+        showColor={showColor} effects={effects} onChange={set => onChange({ ...action, set })} />
       <label className="flex items-center gap-2 min-h-10 text-xs text-neutral-500">
         <input type="checkbox" className="size-5 shrink-0 accent-blue-500" checked={action.stop_on_error} onChange={e => onChange({ ...action, stop_on_error: e.target.checked })} />
         Stop the routine if this fails
@@ -110,12 +119,16 @@ function DelayFields({ action, onChange }: { action: DelayAction; onChange: (a: 
   );
 }
 
-function PayloadFields({ value, onChange, showBrightness, showColorTemp, range }: {
+function PayloadFields({ value, onChange, showBrightness, showColorTemp, range, showColor, effects }: {
   value: SetPayload; onChange: (v: SetPayload) => void; showBrightness: boolean; showColorTemp: boolean; range?: MiredRange;
+  showColor: boolean; effects: string[];
 }) {
   const set = (k: keyof SetPayload, v: SetPayload[keyof SetPayload]) => {
     const next = { ...value, [k]: v };
     if (v === null || v === undefined) delete next[k];
+    // A light shows a colour or a white, not both.
+    if (k === 'color' && v != null) delete next.color_temp;
+    if (k === 'color_temp' && v != null) delete next.color;
     onChange(next);
   };
   const pct = value.brightness != null ? Math.round((value.brightness / 254) * 100) : null;
@@ -137,9 +150,53 @@ function PayloadFields({ value, onChange, showBrightness, showColorTemp, range }
           value={value.color_temp != null && range ? miredToWarmth(value.color_temp, range) : null}
           onChange={v => set('color_temp', v == null || !range ? null : warmthToMired(v, range))} />
       )}
+      {(showColor || value.color != null) && (
+        <OptionalColor value={value.color ?? null} onChange={v => set('color', v)} />
+      )}
+      {(effects.length > 0 || value.effect != null) && (
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-2 min-h-10 text-xs text-neutral-400 flex-1">
+            <input type="checkbox" className="size-5 shrink-0 accent-blue-500" checked={value.effect != null}
+              onChange={e => set('effect', e.target.checked ? (effects.includes('blink') ? 'blink' : effects[0] ?? null) : null)} />
+            Effect
+          </label>
+          {value.effect != null && (
+            <select className={`${input} w-44`} value={value.effect} onChange={e => set('effect', e.target.value)}>
+              {!effects.includes(value.effect) && <option value={value.effect}>{effectLabel(value.effect)} (not on this light)</option>}
+              {effects.map(e => <option key={e} value={e}>{effectLabel(e)}</option>)}
+            </select>
+          )}
+        </div>
+      )}
       {(showBrightness || value.transition != null) && (
         <OptionalNumber label="Transition (seconds)" value={value.transition ?? null} min={0} max={3600} defaultValue={2}
           unsupported={!showBrightness} onChange={v => set('transition', v)} />
+      )}
+    </div>
+  );
+}
+
+/** A colour for the step: swatches, or any colour from the picker. Stored as hex. */
+function OptionalColor({ value, onChange }: { value: SetPayload['color']; onChange: (v: SetPayload['color']) => void }) {
+  const hex = value?.hex ?? (value?.x != null && value?.y != null ? xyToHex(value.x, value.y)
+    : value?.hue != null && value?.saturation != null ? hsToHex(value.hue, value.saturation) : null);
+  return (
+    <div>
+      <label className="flex items-center gap-2 min-h-10 text-xs text-neutral-400">
+        <input type="checkbox" className="size-5 shrink-0 accent-blue-500" checked={value != null}
+          onChange={e => onChange(e.target.checked ? { hex: COLOR_SWATCHES[0].hex } : null)} />
+        Colour (instead of warmth)
+      </label>
+      {value != null && (
+        <div className="flex flex-wrap items-center gap-1.5 pl-7">
+          {COLOR_SWATCHES.map(s => (
+            <button key={s.hex} type="button" aria-label={s.name} title={s.name} onClick={() => onChange({ hex: s.hex })}
+              className={`size-8 rounded-full border-2 ${hex?.toLowerCase() === s.hex ? 'border-white' : 'border-neutral-800'}`}
+              style={{ background: s.hex }} />
+          ))}
+          <input type="color" aria-label="Any colour" value={hex ?? '#ffffff'} onChange={e => onChange({ hex: e.target.value })}
+            className="h-8 w-12 rounded-lg border border-neutral-800 bg-neutral-950 cursor-pointer" />
+        </div>
       )}
     </div>
   );

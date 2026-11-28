@@ -114,7 +114,10 @@ export type AttributeMap = Record<string, { friendly_name: string; properties: A
 export interface SetPayload {
   state?: 'ON' | 'OFF' | 'TOGGLE' | null;
   brightness?: number | null;  // 0-254
-  color_temp?: number | null;  // mireds 150-500
+  color_temp?: number | null;  // mireds, within the bulb's range (not with color)
+  /** Colour bulbs: the editor writes hex; the assistant may write x/y or hue/saturation. */
+  color?: { hex?: string; x?: number; y?: number; hue?: number; saturation?: number } | null;
+  effect?: string | null;      // one of the device's effects (lib/lightCaps)
   transition?: number | null;  // seconds
 }
 

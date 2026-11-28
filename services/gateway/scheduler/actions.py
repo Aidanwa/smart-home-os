@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from core import device_control, push
+from api.models import WRITE_ONLY_FIELDS
+from core import device_caps, device_control, push
 from core.access import CONTROL, VIEW, Access
 from core.mqtt_bus import AsyncMqttBus
 from scheduler import agent_client, store, templates
@@ -185,6 +186,12 @@ async def finish_background(coro) -> tuple[str, dict]:
 async def _device(ctx: RunContext, a: DeviceAction):
     name = await _device_name(ctx.bus, a.device)
     payload = a.set.to_mqtt()
+    if (why := await device_caps.unsupported(ctx.bus, a.device, payload)):
+        raise StepFailed(why)
+    if set(payload) <= WRITE_ONLY_FIELDS:
+        # An effect alone: the light never reports it back, so just send it.
+        await device_control.send_device(ctx.bus, a.device, payload)
+        return "ok", {"device": name, "sent": payload}
     result = await device_control.set_device(ctx.bus, a.device, payload)
     return "ok", {"device": name, "sent": payload, "confirmed_state": result.get("state")}
 

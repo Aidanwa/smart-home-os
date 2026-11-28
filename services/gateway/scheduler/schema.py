@@ -13,7 +13,7 @@ from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from api.models import DeviceSetRequest
+from api.models import MIRED_MAX, MIRED_MIN, DeviceSetRequest
 
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 Day = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -241,7 +241,7 @@ class SetPayload(DeviceSetRequest):
     @model_validator(mode="after")
     def _not_empty(self):
         if not self.to_mqtt():
-            raise ValueError("set at least one of state, brightness, color_temp, transition")
+            raise ValueError("set at least one of state, brightness, color_temp, color, effect, transition")
         if self.spatial_learning is not None:
             raise ValueError("spatial learning can't be run from a routine (start it from the sensor's settings)")
         if self.color_options is not None:
@@ -276,7 +276,7 @@ class DelayAction(_Strict):
 
 
 SpotifyUri = Annotated[str, Field(pattern=r"^spotify:(playlist|album|artist|track|show|episode):[A-Za-z0-9]+$")]
-Mired = Annotated[int, Field(ge=150, le=500)]
+Mired = Annotated[int, Field(ge=MIRED_MIN, le=MIRED_MAX)]
 
 
 class SpotifyPlayAction(_Strict):

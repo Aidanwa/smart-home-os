@@ -14,8 +14,9 @@ and sends what changed:
 - Commands are published directly, not through device_control, so they never count as someone
   changing the light by hand.
 
-Pausing: warmth or brightness set through the hub (app, routine, agent; device_control's command hook) pauses
-that light, and so does a report far from what the curve last sent (a remote, the Hue app). A
+Pausing: warmth, brightness or a colour set through the hub (app, routine, agent; device_control's command
+hook) pauses that light, and so does a report far from what the curve last sent (a remote, the Hue app) or
+one showing a colour (color_mode xy/hs). A
 paused light is left alone until it reports off, then it follows again. Pauses live in Redis
 (gateway:curve_paused) so a restart doesn't undo them.
 """
@@ -276,8 +277,8 @@ class CurveController:
             self.bus.broadcast({"type": "curve_update", "device": ieee})
 
     async def _on_command(self, ieees: list[str], payload: dict):
-        """device_control hook: warmth or brightness set through the hub pauses those lights."""
-        if "color_temp" not in payload and "brightness" not in payload:
+        """device_control hook: warmth, brightness or a colour set through the hub pauses those lights."""
+        if "color_temp" not in payload and "brightness" not in payload and "color" not in payload:
             return
         for ieee in ieees:
             if ieee in self.members:
@@ -287,7 +288,7 @@ class CurveController:
         """device_control filter: a plain "on" for following lights comes on at the curve. For a
         group, only when every member wants the same values (the rest are fixed on their report)."""
         if (not self.active or str(payload.get("state", "")).upper() != "ON"
-                or "brightness" in payload or "color_temp" in payload or not ieees):
+                or "brightness" in payload or "color_temp" in payload or "color" in payload or not ieees):
             return payload
         exposes = json.loads(await self.bus.redis.get("gateway:device_exposes") or "{}")
         goals = [self._goal(i, exposes) for i in ieees]
@@ -332,6 +333,10 @@ class CurveController:
             return
         sent = self.last_sent.get(ieee) or {}
         if monotime.monotonic() - sent.get("at", 0) <= REPORT_GRACE_S:
+            return
+        if st.get("color_mode") in ("xy", "hs"):
+            # Showing a colour, not a white, so someone chose one (another app or a remote).
+            await self._pause(ieee, "external")
             return
         for key, limit in (("color_temp", EXTERNAL_MIRED), ("brightness", EXTERNAL_BRIGHTNESS)):
             now, last = st.get(key), sent.get(key)

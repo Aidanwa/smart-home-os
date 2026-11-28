@@ -7,6 +7,7 @@ import aiomqtt
 import redis.asyncio as redis
 from typing import Callable, Optional, Dict, Any
 
+from core.device_caps import summarize_caps
 from core.device_settings import summarize_settings
 
 logger = logging.getLogger(__name__)
@@ -43,7 +44,8 @@ def summarize_exposes(devices: list) -> dict:
 
 
 def summarize_device_meta(devices: list) -> dict:
-    """{ieee: {...}} identity, firmware and pairing health from bridge/devices (no endpoints/exposes)."""
+    """{ieee: {...}} identity, firmware and pairing health from bridge/devices (no endpoints/exposes),
+    plus `caps` (colour, effects, options; core/device_caps.py)."""
     out = {}
     for d in devices:
         if not isinstance(d, dict) or not d.get("ieee_address") or d.get("type") == "Coordinator":
@@ -67,6 +69,7 @@ def summarize_device_meta(devices: list) -> dict:
             "interview_state": interview,
             "supported": d.get("supported"),
             "disabled": d.get("disabled", False),
+            "caps": summarize_caps(definition),
         }
     return out
 

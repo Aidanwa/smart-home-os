@@ -75,6 +75,7 @@ There are no tests.
   - ON/OFF waits for a report with the requested state (`accept=` skips stale or duplicate reports), resends once, then 502 on mismatch. Brightness, colour and TOGGLE can't be matched.
   - Group `/set` is fire-and-forget.
   - It has a command hook and a payload filter (used by day curves).
+- **Light capabilities** ([core/device_caps.py](services/gateway/core/device_caps.py)): colour (`color_xy`/`color_hs`), effects and Z2M device options per device, kept in `gateway:device_meta` as `caps`, served by `GET /api/devices/capabilities` (frontend `lib/lightCaps.ts`). A colour or effect a device doesn't list is a 422 (API) or a failed step (routines). `color` is `{hex}`, `{x,y}` or `{hue,saturation}`, never with `color_temp`. `effect` is write-only. The only device option offered is the default `transition` (`/api/devices/{id}/options`, via `bridge/request/device/options`; read back from `gateway:bridge_info`).
 - **Models:** `DeviceState`/`DeviceSetRequest` in `api/models.py` drop unknown fields. A new reading or setting the hand-built UI uses must be added there (the generic settings endpoint doesn't need it). `WRITE_ONLY_FIELDS` are sent without waiting.
 - **Realtime:** `/api/ws` pushes `device_update | groups_update | device_delete | routine_run | room_update | presence_update | curve_update | ota_result`. The frontend re-dispatches some as window events (`onGroupsUpdate`, `onRoutineRun`, `onCurveUpdate`, `onPresenceUpdate`, `onRealtimeReconnect`). Both sockets ping after 25 s of quiet; the client reconnects after 60 s of silence.
 - **Auth:** HS256 JWT in the HttpOnly cookie `access_token` (30 days); `get_current_user` in `api/auth.py`. Personal API tokens (`Authorization: Bearer shos_…`, table `api_tokens`, SHA-256 only, [core/api_tokens.py](services/gateway/core/api_tokens.py)) act as their user for iPhone Shortcuts ([docs/iphone-shortcuts.md](docs/iphone-shortcuts.md)); `get_session_user` (cookie only) guards account changes and token management. The agent proxy swaps a token for a 5-minute cookie JWT. **Rotating `JWT_SECRET_KEY` invalidates every session and every stored secret** (Fernet key = SHA256 of it).
@@ -96,7 +97,7 @@ There are no tests.
 - **Late fires:** a time/sun fire later than `max(grace, 30 s)` is logged `missed`; missed ones are caught up once at startup.
 - **Actions:** device, group, delay, fade (native or stepped), Spotify (via the agent's internal endpoint), run routine (loops refused, max depth 5), ask the agent (max 2 per routine per hour), notify (web push).
 - **Notify placeholders** ([scheduler/templates.py](services/gateway/scheduler/templates.py)): `{Device.property}`, `{trigger}`, `{room:Name}`, `{time}` in the title/message, filled in when sent, per recipient's temperature unit. Stored with IEEE/room IDs; `routine_routes.py` shows names and turns typed names back into IDs on save. A value that can't be read sends as "?" and makes the step partial.
-- **Units:** values are device-native: °C, and mired for colour temperature. Temperatures are shown in each user's unit (`ui_settings.temperature_unit`, "F" default, Settings → Account; `lib/tempUnit.ts`), and warmth as % of each bulb's own range (`lib/colorTemp.ts`).
+- **Units:** values are device-native: °C, and mired for colour temperature (validated only against 50–1000; each bulb's own range comes from its exposes). Temperatures are shown in each user's unit (`ui_settings.temperature_unit`, "F" default, Settings → Account; `lib/tempUnit.ts`), and warmth as % of each bulb's own range (`lib/colorTemp.ts`).
 
 ## Day curves (`services/gateway/curves/`)
 
@@ -109,7 +110,7 @@ There are no tests.
   - a group gets one command when all its members want the same values;
   - its own commands are published directly, so they never count as manual changes.
 - `device_control`'s payload filter adds the curve's values to a plain `{"state":"ON"}`. A light that reports off → on gets them resent.
-- **Pausing:** warmth or brightness set through the hub (command hook), or a report far from what the curve sent (a remote), pauses that light until it reports off. Pauses are in Redis `gateway:curve_paused`.
+- **Pausing:** warmth, brightness or a colour set through the hub (command hook), a report far from what the curve sent (a remote), or a report in a colour mode (`color_mode` xy/hs) pauses that light until it reports off. Pauses are in Redis `gateway:curve_paused`.
 
 ## Agent (`services/agent`)
 
