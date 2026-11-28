@@ -8,6 +8,7 @@ import type { GroupInfo } from '../../hooks/useGroups';
 import type { DeviceState } from '../../hooks/useDevices';
 import { DeviceRenderer } from '../devices/DeviceRenderer';
 import { LightSlider } from '../devices/ColorLightCard';
+import { GroupLightRows, GroupSettingsSection } from './GroupExtras';
 
 interface Props {
   devices: Record<string, DeviceState>;
@@ -204,9 +205,11 @@ export function GroupsView({ devices, sendCommand, toggleDevice, renameDevice, d
                     ? <PowerButton name={name} on={g.anyOn} busy={busy.has(`set:${name}`)} onClick={() => setPower(name, !g.anyOn)} />
                     : <ChevronRight size={18} className="text-neutral-600" aria-hidden />}
                 </div>
-                {g.anyOn && g.canDim && ctl && g.brightness !== null && (
-                  <div className="mt-3">
-                    <GroupBrightness name={name} value={g.brightness} onCommit={pct => setBrightness(name, pct)} />
+                {g.anyOn && ctl && (
+                  <div className="mt-3 flex flex-col gap-1">
+                    {g.canDim && g.brightness !== null && <GroupBrightness name={name} value={g.brightness} onCommit={pct => setBrightness(name, pct)} />}
+                    <GroupLightRows name={name} members={members} sendCommand={sendCommand}
+                      sendGroupCommand={(payload, what) => sendGroupCommand(name, payload, what)} />
                   </div>
                 )}
               </div>
@@ -257,8 +260,12 @@ export function GroupsView({ devices, sendCommand, toggleDevice, renameDevice, d
                     {g.canSwitch && ctl && <p className="text-xs text-neutral-500">{g.anyOn ? 'Tap to turn everything off' : 'Tap to turn everything on'}</p>}
                   </div>
                 </div>
-                {g.anyOn && g.canDim && ctl && g.brightness !== null && (
-                  <GroupBrightness name={name} value={g.brightness} onCommit={pct => setBrightness(name, pct)} />
+                {g.anyOn && ctl && (
+                  <div className="flex flex-col gap-1">
+                    {g.canDim && g.brightness !== null && <GroupBrightness name={name} value={g.brightness} onCommit={pct => setBrightness(name, pct)} />}
+                    <GroupLightRows name={name} members={members} sendCommand={sendCommand}
+                      sendGroupCommand={(payload, what) => sendGroupCommand(name, payload, what)} />
+                  </div>
                 )}
                 {canManage && <div className="flex flex-wrap items-center gap-2">
                   <button onClick={() => setManaging(true)} className="flex items-center gap-1.5 px-3 min-h-10 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-sm font-medium text-neutral-200">
@@ -270,6 +277,11 @@ export function GroupsView({ devices, sendCommand, toggleDevice, renameDevice, d
                 </div>}
               </SheetHeader>
 
+              {ctl && members.length > 0 && (
+                <div className="px-4 pt-4">
+                  <GroupSettingsSection name={name} members={members} sendCommand={sendCommand} />
+                </div>
+              )}
               <div className="p-4">
                 {members.length > 0 ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

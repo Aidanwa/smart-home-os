@@ -519,6 +519,12 @@ async def set_group_state(
     
     if not payload:
         raise HTTPException(status_code=400, detail="No valid state fields provided")
+    # A colour or effect only goes out when every member can show it (a group has no caps of its own).
+    for ieee in await device_control.group_members(bus, friendly_name):
+        reason = await unsupported(bus, ieee, payload)
+        if reason:
+            name = await device_control.resolve_friendly_name(bus, ieee)
+            raise HTTPException(status_code=422, detail=f"Not every light in {friendly_name} can do that. {name}: {reason}")
 
     try:
         # Direct publish. No RPC await.

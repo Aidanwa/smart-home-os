@@ -22,7 +22,7 @@ from api.home_routes import router as home_router
 from api.zone_routes import router as zone_router
 from api.routine_routes import router as routine_router
 from api.push_routes import router as push_router
-from api.device_settings_routes import router as device_settings_router
+from api.device_settings_routes import router as device_settings_router, group_router as device_settings_group_router
 from api.curve_routes import router as curve_router
 from api.token_routes import router as token_router
 from api.presence_routes import router as presence_router
@@ -131,6 +131,7 @@ def create_app() -> FastAPI:
     app.include_router(routine_router)
     app.include_router(push_router)
     app.include_router(device_settings_router)
+    app.include_router(device_settings_group_router)
     app.include_router(curve_router)
     app.include_router(token_router)
     app.include_router(presence_router)

@@ -56,3 +56,10 @@ export function useMiredRange(ieee: string | undefined): MiredRange {
   useEffect(() => { let live = true; loadRanges().then(r => live && setRanges(r)); return () => { live = false; }; }, []);
   return (ieee && ranges?.[ieee]) || FALLBACK_MIRED;
 }
+
+/** Every device's range, keyed by IEEE ({} until loaded; devices not in it use FALLBACK_MIRED). */
+export function useMiredRanges(): Record<string, MiredRange> {
+  const [ranges, setRanges] = useState<Record<string, MiredRange>>({});
+  useEffect(() => { let live = true; loadRanges().then(r => live && setRanges(r)); return () => { live = false; }; }, []);
+  return ranges;
+}

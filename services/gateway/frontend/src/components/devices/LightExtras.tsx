@@ -46,8 +46,9 @@ export function ColorRow({ name, current, onPick }: { name: string; current: str
 
 const STOPS = new Set(['stop_effect', 'finish_effect', 'stop_colorloop', 'stop_hue_effect']);
 
-/** Effects from the bulb's own list (Z2M), with Blink first: the quickest way to find a bulb. */
-export function EffectsSection({ name, deviceId, effects }: { name: string; deviceId: string; effects: string[] }) {
+/** Effects from the bulb's own list (Z2M), with Blink first: the quickest way to find a bulb.
+ *  `setUrl` is the device's (or a group's) /set endpoint. */
+export function EffectsSection({ name, setUrl, effects }: { name: string; setUrl: string; effects: string[] }) {
   const [last, setLast] = useState<string | null>(null);
   const starts = [...effects.filter(e => e === 'blink'), ...effects.filter(e => e !== 'blink' && !STOPS.has(e))];
   const stop = last === 'colorloop' && effects.includes('stop_colorloop') ? 'stop_colorloop'
@@ -55,7 +56,7 @@ export function EffectsSection({ name, deviceId, effects }: { name: string; devi
 
   const send = async (effect: string) => {
     const ok = await request(`start ${effectLabel(effect).toLowerCase()} on ${name}`, () =>
-      fetch(`/api/devices/${encodeURIComponent(deviceId)}/set`, {
+      fetch(setUrl, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ effect }),
       }));
     if (ok) setLast(STOPS.has(effect) ? null : effect);
@@ -84,37 +85,49 @@ export function EffectsSection({ name, deviceId, effects }: { name: string; devi
   );
 }
 
-/** Z2M's per-device "transition" option: how long every change without its own fade takes. */
-export function DefaultTransitionSection({ name, deviceId }: { name: string; deviceId: string }) {
-  const [loaded, setLoaded] = useState<{ supported: boolean; value: number | null } | null>(null);
+/** Z2M's per-device "transition" option: how long every change without its own fade takes. Given
+ *  several devices (a group), it shows their value when they agree and sets it on all of them. */
+export function DefaultTransitionSection({ name, deviceIds }: { name: string; deviceIds: string[] }) {
+  // value: the shared value (null = no fade), or undefined when the devices differ.
+  const [loaded, setLoaded] = useState<{ supported: boolean; value: number | null | undefined } | null>(null);
   const [draft, setDraft] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const key = deviceIds.join(',');
+  const optionsUrl = (id: string) => `/api/devices/${encodeURIComponent(id)}/options`;
 
   useEffect(() => {
     let live = true;
-    fetch(`/api/devices/${encodeURIComponent(deviceId)}/options`)
+    Promise.all(key.split(',').map(id => fetch(optionsUrl(id))
       .then(res => (res.ok ? res.json() : null))
-      .then((d: { supported: string[]; values: Record<string, number | null> } | null) => {
-        if (live && d) setLoaded({ supported: d.supported.includes('transition'), value: d.values.transition ?? null });
-      })
-      .catch(() => {});
+      .catch(() => null) as Promise<{ supported: string[]; values: Record<string, number | null> } | null>))
+      .then(all => {
+        if (!live || all.some(d => !d)) return;
+        const values = all.map(d => d!.values.transition ?? null);
+        setLoaded({
+          supported: all.every(d => d!.supported.includes('transition')),
+          value: values.every(v => v === values[0]) ? values[0] : undefined,
+        });
+      });
     return () => { live = false; };
-  }, [deviceId]);
+  }, [key]);
 
   if (!loaded?.supported) return null;
-  const on = loaded.value !== null && loaded.value > 0;
+  const mixed = loaded.value === undefined;
+  const on = !mixed && loaded.value !== null && (loaded.value ?? 0) > 0;
 
   const save = async (value: number | null) => {
     if (value === loaded.value) return;
     setBusy(true);
-    const ok = await request(`change ${name}’s default fade`, () =>
-      fetch(`/api/devices/${encodeURIComponent(deviceId)}/options`, {
+    const results = await Promise.all(deviceIds.map(id => request(`change ${name}’s default fade`, () =>
+      fetch(optionsUrl(id), {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transition: value }),
-      }));
+      }))));
     setBusy(false);
-    if (ok) {
+    if (results.every(Boolean)) {
       setLoaded({ supported: true, value });
       toast.success(value ? `${name} now fades over ${value} s` : `${name} now changes instantly`);
+    } else {
+      setLoaded({ supported: true, value: undefined });
     }
   };
 
@@ -125,9 +138,11 @@ export function DefaultTransitionSection({ name, deviceId }: { name: string; dev
           <span className="block text-sm text-neutral-200">Fade every change</span>
           <span className="block text-xs text-neutral-500 mt-0.5">
             On/off, brightness, warmth and colour changes fade instead of jumping, unless a routine sets its own transition.
+            {mixed && ' The lights in this group are set differently now.'}
           </span>
         </span>
         <input type="checkbox" disabled={busy} className="size-5 shrink-0 mt-0.5 accent-blue-500" checked={on}
+          ref={el => { if (el) el.indeterminate = mixed; }}
           onChange={e => save(e.target.checked ? 1 : null)} />
       </label>
       {on && (
@@ -135,7 +150,7 @@ export function DefaultTransitionSection({ name, deviceId }: { name: string; dev
           onBlur={() => { if (draft !== null) save(draft); setDraft(null); }}
           onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLElement).blur(); }}>
           <span className="text-xs text-neutral-400 flex-1">Fade time</span>
-          <NumberField value={draft ?? loaded.value} onChange={setDraft} min={0.1} max={60} ariaLabel={`${name} fade time in seconds`}
+          <NumberField value={draft ?? loaded.value ?? null} onChange={setDraft} min={0.1} max={60} ariaLabel={`${name} fade time in seconds`}
             className={`w-20 bg-neutral-950 border border-neutral-800 rounded-lg px-2 min-h-10 text-sm text-right tabular-nums ${busy ? 'opacity-60' : ''}`} />
           <span className="text-xs text-neutral-500">s</span>
         </span>

@@ -7,7 +7,7 @@ import { type TempUnit, useTempUnit } from '../../lib/tempUnit';
 import { NumberField } from '../routines/NumberField';
 
 /** One entry of GET /api/devices/{id}/settings (gateway core/device_settings.py, from Z2M's exposes). */
-interface SettingItem {
+export interface SettingItem {
   property: string;
   type: 'binary' | 'enum' | 'numeric' | 'text' | string;
   kind: 'setting' | 'detail';
@@ -40,7 +40,7 @@ interface SettingsResponse {
   details: SettingItem[];
 }
 
-const humanize = (s: string) => {
+export const humanize = (s: string) => {
   const t = s.replace(/_/g, ' ').trim();
   return t.charAt(0).toUpperCase() + t.slice(1);
 };
@@ -65,7 +65,7 @@ function shownValue(item: SettingItem, v: unknown, u: TempUnit): string {
 
 const inputClass = 'bg-neutral-900 border border-neutral-700 rounded-lg px-2 py-1.5 text-sm text-neutral-100 focus:outline-none focus:border-blue-500';
 
-function SettingControl({ item, value, busy, save }: {
+export function SettingControl({ item, value, busy, save }: {
   item: SettingItem; value: unknown; busy: boolean; save: (v: unknown) => void;
 }) {
   const u = useTempUnit();

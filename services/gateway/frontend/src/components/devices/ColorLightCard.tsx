@@ -83,8 +83,8 @@ export function ColorLightCard({ name, state, sendCommand, toggleDevice, renameD
 
   const extras = (
     <>
-      {!!caps?.effects.length && <EffectsSection name={name} deviceId={deviceId} effects={caps.effects} />}
-      {caps?.options.includes('transition') && <DefaultTransitionSection name={name} deviceId={deviceId} />}
+      {!!caps?.effects.length && <EffectsSection name={name} setUrl={`/api/devices/${encodeURIComponent(deviceId)}/set`} effects={caps.effects} />}
+      {caps?.options.includes('transition') && <DefaultTransitionSection name={name} deviceIds={[deviceId]} />}
     </>
   );
 
