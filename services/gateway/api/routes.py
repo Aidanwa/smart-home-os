@@ -97,10 +97,8 @@ async def get_device_state(device_id: str, bus: AsyncMqttBus = Depends(get_mqtt_
         raw_state = json.loads(raw_state_str)
         friendly_name = raw_state.get("friendly_name", device_id)
         
-        return DeviceStateResponse(
-            friendly_name=friendly_name,
-            **raw_state
-        )
+        # The twin already carries friendly_name; passing it twice was a TypeError (500).
+        return DeviceStateResponse(**{**raw_state, "friendly_name": friendly_name})
     except HTTPException:
         raise
     except Exception as e:
