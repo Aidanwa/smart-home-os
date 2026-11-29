@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Lightbulb, Sun, Thermometer } from 'lucide-react';
+import { Activity, Lightbulb, Sun, Thermometer } from 'lucide-react';
 import { Slider as SliderPrimitive } from 'radix-ui';
 import type { DeviceState } from '../../hooks/useDevices';
+import { isPresenceSensor } from '../../lib/deviceUtils';
+import { sinceText, useNow } from '../../hooks/useNow';
 import { miredToWarmth, useMiredRange, warmthToMired } from '../../lib/colorTemp';
 import { BaseDeviceCard } from './BaseDeviceCard';
 import { DayCurveSection } from './DayCurveSection';
+import { LightsFollowPresence } from './PresenceCard';
 import { useCurveStatus } from '../../hooks/useCurves';
 import { reportedColor, useLightCaps } from '../../lib/lightCaps';
 import { ColorRow, DefaultTransitionSection, EffectsSection } from './LightExtras';
@@ -57,6 +60,20 @@ export function LightSlider({ label, icon, value, min, max, step, track, onChang
   );
 }
 
+/** A light with a motion sensor built in (a night light): its motion and light level, on or off. */
+function MotionRow({ state }: { state: DeviceState }) {
+  const since = sinceText(state.presence_changed_at, useNow());
+  const here = state.presence ?? state.occupancy;
+  return (
+    <div className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs ${here ? 'text-emerald-300' : 'text-neutral-400'}`}>
+      <Activity size={14} className="shrink-0" aria-hidden />
+      <span className="font-medium">{here ? 'Motion' : 'No motion'}</span>
+      {since && <span className="text-neutral-500">{since === 'just now' ? since : `for ${since}`}</span>}
+      {typeof state.illuminance === 'number' && <span className="text-neutral-500">{Math.round(state.illuminance)} lx</span>}
+    </div>
+  );
+}
+
 export function ColorLightCard({ name, state, sendCommand, toggleDevice, renameDevice, deleteDevice }: Props) {
   const isOn = state.state === 'ON';
 
@@ -83,6 +100,7 @@ export function ColorLightCard({ name, state, sendCommand, toggleDevice, renameD
 
   const extras = (
     <>
+      {isPresenceSensor(state) && <LightsFollowPresence name={name} state={state} />}
       {!!caps?.effects.length && <EffectsSection name={name} setUrl={`/api/devices/${encodeURIComponent(deviceId)}/set`} effects={caps.effects} />}
       {caps?.options.includes('transition') && <DefaultTransitionSection name={name} deviceIds={[deviceId]} />}
     </>
@@ -125,8 +143,10 @@ export function ColorLightCard({ name, state, sendCommand, toggleDevice, renameD
       renameDevice={renameDevice}
       deleteDevice={deleteDevice}
     >
-      {isOn && (
+      {(isOn || isPresenceSensor(state)) && (
         <div className="w-full flex flex-col gap-1">
+          {isPresenceSensor(state) && <MotionRow state={state} />}
+          {isOn && <>
           {state.brightness !== undefined && (
             <LightSlider
               label={`${name} brightness`}
@@ -157,6 +177,7 @@ export function ColorLightCard({ name, state, sendCommand, toggleDevice, renameD
             />
           )}
           {caps?.color && <ColorRow name={name} current={color} onPick={hex => sendCommand(name, { color: { hex } })} />}
+          </>}
         </div>
       )}
     </BaseDeviceCard>

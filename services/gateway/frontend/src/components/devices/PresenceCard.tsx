@@ -77,9 +77,26 @@ function rangeMetres(mask: number): number | null {
   return null;
 }
 
+/** Opens the "Lights follow presence" dialog. Also used by lights with a motion sensor built in. */
+export function LightsFollowPresence({ name, state }: Pick<Props, 'name' | 'state'>) {
+  const [lightsOpen, setLightsOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setLightsOpen(true)}
+        className="w-full flex items-center gap-3 p-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-left hover:bg-emerald-500/15 transition-colors">
+        <Lightbulb size={18} className="text-emerald-400 shrink-0" />
+        <span className="min-w-0">
+          <span className="block text-sm font-medium text-emerald-200">Lights follow presence</span>
+          <span className="block text-xs text-emerald-200/60">On when someone comes in, off once it’s empty</span>
+        </span>
+      </button>
+      <PresenceLightsDialog open={lightsOpen} onOpenChange={setLightsOpen} sensorName={name} state={state} />
+    </>
+  );
+}
+
 /** The drawer's settings. Each shows only once Z2M has read it from the sensor (it's in the state). */
 function PresenceSettings({ name, state, sendCommand }: Pick<Props, 'name' | 'state' | 'sendCommand'>) {
-  const [lightsOpen, setLightsOpen] = useState(false);
   const [confirmLearn, setConfirmLearn] = useState(false);
   const set = (payload: Record<string, unknown>) => Promise.resolve(sendCommand(name, payload));
   const delay = typeof state.absence_delay_timer === 'number' ? state.absence_delay_timer : null;
@@ -129,14 +146,7 @@ function PresenceSettings({ name, state, sendCommand }: Pick<Props, 'name' | 'st
 
   return (
     <div className="space-y-4">
-      <button type="button" onClick={() => setLightsOpen(true)}
-        className="w-full flex items-center gap-3 p-3 rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-left hover:bg-emerald-500/15 transition-colors">
-        <Lightbulb size={18} className="text-emerald-400 shrink-0" />
-        <span className="min-w-0">
-          <span className="block text-sm font-medium text-emerald-200">Lights follow presence</span>
-          <span className="block text-xs text-emerald-200/60">On when someone comes in, off once it’s empty</span>
-        </span>
-      </button>
+      <LightsFollowPresence name={name} state={state} />
 
       {rows}
 
@@ -156,7 +166,6 @@ function PresenceSettings({ name, state, sendCommand }: Pick<Props, 'name' | 'st
         </p>
       )}
 
-      <PresenceLightsDialog open={lightsOpen} onOpenChange={setLightsOpen} sensorName={name} state={state} />
       <ConfirmDialog
         open={confirmLearn}
         onOpenChange={setConfirmLearn}

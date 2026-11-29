@@ -119,6 +119,21 @@ The Pi is on Wi-Fi only (Ethernet unplugged) with a weak signal (about -69 dBm).
 
 An Ethernet cable would remove the problem at the root.
 
+## Zigbee2MQTT converters
+
+Z2M loads extra device definitions from `data/external_converters/`, and they win over its built-in ones. Ours are in [deploy/pi/z2m-converters/](../deploy/pi/z2m-converters/):
+- `thirdreality-night-light.cjs` (3RSNL02043Z): adds the built-in motion routine, cooldown, warmth and hue/saturation; stops settings reports from clearing motion; reads brightness and colour when the light is set up. Its header has the details.
+
+Install or update (restarting Z2M makes Zigbee unavailable for a short while, and device states are re-sent, so don't do it during pairing or a firmware update):
+```
+Z=/home/zigbee2mqtt/zigbee2mqtt/data/external_converters
+sudo install -d -o zigbee2mqtt -g zigbee2mqtt $Z
+sudo install -o zigbee2mqtt -g zigbee2mqtt -m 644 ~/smart-home-os/deploy/pi/z2m-converters/*.cjs $Z/
+sudo systemctl restart zigbee2mqtt
+journalctl -u zigbee2mqtt -b | grep -E "external converter|Successfully configured" | tail
+```
+A converter that fails to load is renamed to `.invalid` and Z2M carries on with its built-in definition. To undo, delete the file and restart Z2M. After a Z2M update, check whether the built-in definition has caught up. The nightly backup includes this folder.
+
 ## 10. Restore after a dead SD card
 
 1. Flash Raspberry Pi OS Lite **64-bit**, hostname `<pi-host>`, user `<user>`, and enable SSH. Install Tailscale (`curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`). Remove the old `<pi-host>` machine in the Tailscale admin first, so the name doesn't become `<pi-host>-1`.

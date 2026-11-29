@@ -78,7 +78,7 @@ Presence history belongs here too: today only each person's current home/away is
 - Mesh info: a device's parent router and its neighbours' link LQI, from `bridge/request/networkmap`. It's slow (tens of seconds), so a "Scan network" button, not something that loads with the drawer.
 
 - New device kinds in `getDeviceKind` and the routine editor, for when the hardware arrives: **cover** (blind/curtain motors: open, close, position) and **lock** (state, battery; unlocking from the agent or a routine must ask for confirmation, never happen silently).
-- Buying note: IKEA's 2026 range is Matter over Thread, which Zigbee2MQTT can't pair. Check models on zigbee2mqtt.io before buying.
+- Buying note: IKEA's 2026 range is Matter over Thread, which Zigbee2MQTT can't pair. Some SONOFF plugs are Matter over Wi-Fi, which can't join either; their Zigbee models have "ZB" in the name. Check models on zigbee2mqtt.io before buying.
 
 ### Connections
 
