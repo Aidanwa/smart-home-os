@@ -49,6 +49,8 @@ class DeviceState(BaseModel):
     illuminance: Optional[float] = None
     # Added by the gateway: when presence/occupancy last flipped (ISO, UTC)
     presence_changed_at: Optional[str] = None
+    # Added by the gateway: the last report that said someone was there (ISO, UTC)
+    last_motion_at: Optional[str] = None
     # Their settings (shown and set in the device drawer)
     absence_delay_timer: Optional[int] = None
     motion_sensitivity: Optional[str] = None

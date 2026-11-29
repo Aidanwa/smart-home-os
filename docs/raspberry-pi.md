@@ -119,6 +119,17 @@ The Pi is on Wi-Fi only (Ethernet unplugged) with a weak signal (about -69 dBm).
 
 An Ethernet cable would remove the problem at the root.
 
+## Zigbee2MQTT priority
+
+A gateway build can keep the Pi so busy that Zigbee2MQTT answers its USB stick too late. The stick then drops the link (`ERROR_EXCEEDED_MAXIMUM_ACK_TIMEOUT_COUNT`) and Z2M restarts, which takes Zigbee down for half a minute or so. [deploy/pi/zigbee2mqtt-priority.conf](../deploy/pi/zigbee2mqtt-priority.conf) puts Z2M first:
+```
+sudo install -D -m 644 ~/smart-home-os/deploy/pi/zigbee2mqtt-priority.conf /etc/systemd/system/zigbee2mqtt.service.d/priority.conf
+sudo systemctl daemon-reload && sudo systemctl restart zigbee2mqtt
+```
+After a build, `systemctl show zigbee2mqtt -p NRestarts` should still be 0 (it counts since the last manual restart). If the link still drops, build on another machine.
+
+Z2M logs at `info`. `debug` writes about 11 MB an hour, which leaves only a few hours of system log. For a device that won't pair, turn it on for a while: publish `{"options":{"advanced":{"log_level":"debug"}}}` to `zigbee2mqtt/bridge/request/options` (no restart needed), then set it back to `info`. Join attempts show up as `ezspTrustCenterJoinHandler`.
+
 ## Zigbee2MQTT converters
 
 Z2M loads extra device definitions from `data/external_converters/`, and they win over its built-in ones. Ours are in [deploy/pi/z2m-converters/](../deploy/pi/z2m-converters/):
@@ -149,7 +160,7 @@ A converter that fails to load is renamed to `.invalid` and Z2M carries on with 
    30 3 * * 0 /usr/local/bin/docker-prune.sh
    * * * * * /usr/local/bin/wifi-watchdog.sh
    ```
-   If the Pi is still on Wi-Fi, install the two config files from the Wi-Fi section too, then `sudo systemctl restart systemd-journald` and reconnect (`sudo nmcli con up preconfigured`).
+   If the Pi is still on Wi-Fi, install the two config files from the Wi-Fi section too, then `sudo systemctl restart systemd-journald` and reconnect (`sudo nmcli con up preconfigured`). Also install the Zigbee2MQTT priority file (see its section).
 8. Optional: add `cgroup_enable=memory` to `/boot/firmware/cmdline.txt` so the agent's 1G limit is enforced.
 9. Optional, the Spotify speaker (see section 11): it isn't in the backup bundle. Recreate `/etc/soloist/api_key` and `~/soloist`, then re-pair.
 

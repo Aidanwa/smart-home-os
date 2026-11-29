@@ -283,6 +283,12 @@ class AsyncMqttBus:
                         payload["presence_changed_at"] = prev["presence_changed_at"]
                     else:
                         payload["presence_changed_at"] = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                    # Last motion: the device's own last_seen, not the time now, because Z2M and
+                    # the broker replay old states after a restart. Kept while there's no motion.
+                    if payload[watched] is True:
+                        payload["last_motion_at"] = payload.get("last_seen") or payload["presence_changed_at"]
+                    elif prev.get("last_motion_at"):
+                        payload["last_motion_at"] = prev["last_motion_at"]
 
                 logger.debug(f"Updating digital twin for {twin_key} ({device_name}): {payload}")
                 await self.redis.hset("gateway:digital_twin", twin_key, json.dumps(payload))

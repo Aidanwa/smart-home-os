@@ -1,6 +1,6 @@
 import type { DeviceState } from '../hooks/useDevices';
 
-export type DeviceCategory = 'Lights' | 'Smart Plugs' | 'Presence' | 'Sensors' | 'Remotes' | 'Switches' | 'Other';
+export type DeviceCategory = 'Lights' | 'Night Lights' | 'Smart Plugs' | 'Presence' | 'Sensors' | 'Remotes' | 'Switches' | 'Other';
 
 /** What a device is, judged from the fields it reports. Both the Home sections and the card
  *  renderer use this, so a device can't be listed as one thing and drawn as another. */
@@ -36,8 +36,14 @@ const CATEGORY: Record<DeviceKind, DeviceCategory> = {
   other: 'Other',
 };
 
+/** A light with a motion sensor built in. It's still a light ("Lights off", day curves, routines), but
+ *  has its own Home section. */
+export function isNightLight(state: DeviceState): boolean {
+  return getDeviceKind(state) === 'light' && isPresenceSensor(state);
+}
+
 export function getDeviceCategory(state: DeviceState): DeviceCategory {
-  return CATEGORY[getDeviceKind(state)];
+  return isNightLight(state) ? 'Night Lights' : CATEGORY[getDeviceKind(state)];
 }
 
 /** Battery-powered devices that need attention soon. */

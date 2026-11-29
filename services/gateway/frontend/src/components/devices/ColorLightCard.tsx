@@ -60,15 +60,17 @@ export function LightSlider({ label, icon, value, min, max, step, track, onChang
   );
 }
 
-/** A light with a motion sensor built in (a night light): its motion and light level, on or off. */
+/** A night light's last motion and light level, shown whether it's on or off. `last_motion_at` is
+ *  added by the gateway. */
 function MotionRow({ state }: { state: DeviceState }) {
-  const since = sinceText(state.presence_changed_at, useNow());
+  const last = sinceText(state.last_motion_at, useNow());
   const here = state.presence ?? state.occupancy;
   return (
     <div className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs ${here ? 'text-emerald-300' : 'text-neutral-400'}`}>
       <Activity size={14} className="shrink-0" aria-hidden />
-      <span className="font-medium">{here ? 'Motion' : 'No motion'}</span>
-      {since && <span className="text-neutral-500">{since === 'just now' ? since : `for ${since}`}</span>}
+      <span className="font-medium" title={state.last_motion_at ? new Date(state.last_motion_at).toLocaleString() : undefined}>
+        {here ? 'Motion now' : !last ? 'No motion seen yet' : `Last motion ${last === 'just now' ? last : `${last} ago`}`}
+      </span>
       {typeof state.illuminance === 'number' && <span className="text-neutral-500">{Math.round(state.illuminance)} lx</span>}
     </div>
   );
