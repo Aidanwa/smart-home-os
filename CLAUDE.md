@@ -28,7 +28,9 @@ Browser ──HTTPS──► gateway :8000 (FastAPI + React SPA + routine schedu
 ## Running and deploying
 
 No hot reload; Docker is the loop. Deploy: push from the PC, then on the Pi `cd ~/smart-home-os && git pull && docker compose up -d --build gateway` (or `agent`).
-- Builds can starve Zigbee2MQTT until its stick drops the link. It has priority for that ([deploy/pi/zigbee2mqtt-priority.conf](deploy/pi/zigbee2mqtt-priority.conf)); after a build, check `systemctl show zigbee2mqtt -p NRestarts`.
+- **Big SD card writes make Zigbee drop out** for half a minute or so each time: a build, `docker load`, even copying a 200 MB file. The card is very slow, and the likely cause is Z2M stuck on its own disk write until its stick drops the link (docs/raspberry-pi.md, "Zigbee2MQTT and the SD card"). Priority settings didn't stop it. Warn Aidan before a build, and check `systemctl show zigbee2mqtt -p NRestarts` before and after.
+- `docker compose up -d --build agent` builds the gateway too (the agent depends on it), which is a parallel build. Use `docker compose build agent && docker compose up -d --no-deps agent`.
+- If only code or the frontend changed (not `uv.lock`, a `pyproject.toml` or a Dockerfile), avoid the build: run `npm run build` on the PC, then copy the changed files and `dist` to the Pi and add them in a one-off `FROM smart-home-os-gateway:latest` + `COPY` build, after tagging the current image `:prev`. Pull the repo on the Pi as well.
 - Build one service at a time (parallel builds time out). Agent changes: deploy the agent first, then the gateway.
 - Rebuilding the gateway restarts the agent; "agent unreachable" for ~40 s afterwards is normal.
 - An SSH drop mid-`compose up` can leave a half-renamed container that blocks the next start. Run long deploys detached on the Pi (`nohup … > /tmp/x.log 2>&1 &`).
@@ -134,6 +136,7 @@ There are no tests.
 React 19, Vite, TypeScript, Tailwind v4, shadcn (`src/components/ui`), react-konva for Rooms. `@/` maps to `src/`.
 - No router: the tab lives in the URL hash (`#routines`; `App.tsx` reads the part before `/`). Deep links: `#routines/activity`, `#routines/curves`, `#routines/history/<id>`.
 - `getDeviceKind` in `lib/deviceUtils.ts` decides both a device's Home section and its card; change it there.
+- Device cards have two looks, per user (`lib/cardStyle.ts`, `ui_settings.card_style`, Settings → Account): quiet tiles (default: 116 px, two across on a phone, warmth and colour in a dialog) and full cards. `BaseDeviceCard` draws both. Tiles don't draw `children`: a card passes `tile` (icon, one status line, one action, one slim footer), and readings that don't fit go in the drawer. Keep tiles one fixed height. Check both looks after changing a card.
 - `BaseDeviceCard` makes the whole card the on/off button. Inner controls need `data-control` or `pointer-events-auto`. Cards list the settings they show themselves in `handledSettings`, so "All settings" skips them.
 - Requests go through `request()` in `lib/api.ts`, which toasts the hub's error. Status and errors are toasts, not inline banners (inline only for field validation). `AuthContext` patches `fetch` to log out on a 401.
 - Dialogs: use `components/ui/dialog.tsx`, and `ConfirmDialog` for yes/no. Never `window.confirm` or a hand-rolled overlay. Number inputs: `components/routines/NumberField.tsx`, never a controlled `type="number"`.

@@ -49,6 +49,14 @@ export function PresenceCard({ name, state, sendCommand, renameDevice, deleteDev
       icon={radar ? <PersonStanding size={22} strokeWidth={2.5} /> : <Activity size={22} strokeWidth={2.5} />}
       iconColorClass={here ? 'bg-emerald-500/15 text-emerald-400' : 'bg-neutral-800 text-neutral-500'}
       subtitle={details.length ? details.join(' • ') : undefined}
+      tile={{ status: (
+        <>
+          <span className={here ? 'text-emerald-300' : undefined}>
+            {radar ? (here ? 'Occupied' : 'Clear') : (here ? 'Motion' : 'No motion')}
+          </span>
+          {since && (since === 'just now' ? ` ${since}` : ` for ${since}`)}
+        </>
+      ) }}
       advancedConfig={<PresenceSettings name={name} state={state} sendCommand={sendCommand} />}
       handledSettings={PRESENCE_SETTINGS}
       renameDevice={renameDevice}

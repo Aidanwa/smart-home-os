@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Activity, Lightbulb, Sun, Thermometer } from 'lucide-react';
-import { Slider as SliderPrimitive } from 'radix-ui';
+import { Activity, Lightbulb, Moon, Sun, Thermometer } from 'lucide-react';
 import type { DeviceState } from '../../hooks/useDevices';
-import { isPresenceSensor } from '../../lib/deviceUtils';
+import { isNightLight, isPresenceSensor } from '../../lib/deviceUtils';
 import { sinceText, useNow } from '../../hooks/useNow';
 import { miredToWarmth, useMiredRange, warmthToMired } from '../../lib/colorTemp';
 import { BaseDeviceCard } from './BaseDeviceCard';
@@ -11,6 +10,8 @@ import { LightsFollowPresence } from './PresenceCard';
 import { useCurveStatus } from '../../hooks/useCurves';
 import { reportedColor, useLightCaps } from '../../lib/lightCaps';
 import { ColorRow, DefaultTransitionSection, EffectsSection } from './LightExtras';
+import { LightSlider } from './LightSlider';
+import { LightPanel, TileSlider } from './LightTileControls';
 
 interface Props {
   name: string;
@@ -19,45 +20,6 @@ interface Props {
   toggleDevice: (name: string, currentState?: string) => void;
   renameDevice: (oldName: string, newName: string) => void;
   deleteDevice: (name: string, label?: string) => void;
-}
-
-/** A slider with a big touch target that sends only when you let go (or on each key press). */
-export function LightSlider({ label, icon, value, min, max, step, track, onChange, onCommit, valueText, shown }: {
-  label: string;
-  icon: React.ReactNode;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  track: string;
-  onChange: (v: number) => void;
-  onCommit: (v: number) => void;
-  valueText: string;
-  /** What the label beside the slider shows; defaults to valueText. */
-  shown?: string;
-}) {
-  return (
-    <div data-control className="flex items-center gap-3 w-full">
-      <span className="text-neutral-500 shrink-0" aria-hidden>{icon}</span>
-      <SliderPrimitive.Root
-        value={[value]}
-        min={min}
-        max={max}
-        step={step}
-        onValueChange={([v]) => onChange(v)}
-        onValueCommit={([v]) => onCommit(v)}
-        className="relative flex flex-1 h-8 items-center touch-none select-none cursor-pointer"
-      >
-        <SliderPrimitive.Track className={`relative h-2 grow rounded-full border border-neutral-700/50 ${track}`} />
-        <SliderPrimitive.Thumb
-          aria-label={label}
-          aria-valuetext={valueText}
-          className="block size-5 rounded-full bg-white border-2 border-neutral-800 shadow-md outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
-        />
-      </SliderPrimitive.Root>
-      <span className="text-xs tabular-nums text-neutral-400 w-10 text-right shrink-0">{shown ?? valueText}</span>
-    </div>
-  );
 }
 
 /** A night light's last motion and light level, shown whether it's on or off. `last_motion_at` is
@@ -75,6 +37,22 @@ function MotionRow({ state }: { state: DeviceState }) {
     </div>
   );
 }
+
+/** The same in a tile's status line: just the motion. */
+function MotionStatus({ state }: { state: DeviceState }) {
+  const last = sinceText(state.last_motion_at, useNow());
+  const here = state.presence ?? state.occupancy;
+  return (
+    <span className={here ? 'text-emerald-300' : undefined}>
+      {here ? 'Motion now' : !last ? 'No motion yet' : `Motion ${last === 'just now' ? last : `${last} ago`}`}
+    </span>
+  );
+}
+
+/** About the white a warmth % gives (0 = coolest), for the tile's dot and slider. */
+const whiteTint = (w: number) => w < 50
+  ? `color-mix(in srgb, #fff ${w * 2}%, #a9c8ff)`
+  : `color-mix(in srgb, #ffb84d ${(w - 50) * 2}%, #fff)`;
 
 export function ColorLightCard({ name, state, sendCommand, toggleDevice, renameDevice, deleteDevice }: Props) {
   const isOn = state.state === 'ON';
@@ -108,10 +86,32 @@ export function ColorLightCard({ name, state, sendCommand, toggleDevice, renameD
     </>
   );
 
+  const nightLight = isNightLight(state);
+  const hasBrightness = state.brightness !== undefined;
+  const hasWarmth = state.color_temp !== undefined;
+  const sendBrightness = (v: number) => sendCommand(name, { brightness: Math.round((v / 100) * 254) });
+  const sendWarmth = (v: number) => sendCommand(name, { color_temp: warmthToMired(v, range) });
+  const pickColor = (hex: string) => sendCommand(name, { color: { hex } });
+  const tint = color ?? (hasWarmth ? whiteTint(warmth) : '#ffe9c4');
+  const tile = {
+    icon: nightLight ? <Moon size={18} /> : undefined,
+    status: nightLight ? <MotionStatus state={state} /> : (!isOn ? 'Off' : hasBrightness ? `${brightness}%` : 'On') + curveNote,
+    action: isOn && (hasWarmth || caps?.color) ? (
+      <LightPanel name={name} tint={tint}
+        brightness={hasBrightness ? { value: brightness, onChange: setBrightness, onCommit: sendBrightness } : undefined}
+        warmth={hasWarmth ? { value: warmth, onChange: setWarmth, onCommit: sendWarmth } : undefined}
+        color={caps?.color ? { current: color, onPick: pickColor } : undefined} />
+    ) : undefined,
+    footer: isOn && hasBrightness ? (
+      <TileSlider label={`${name} brightness`} value={brightness} tint={tint} onChange={setBrightness} onCommit={sendBrightness} />
+    ) : undefined,
+  };
+
   return (
     <BaseDeviceCard
       name={name}
       state={state}
+      tile={tile}
       icon={<Lightbulb size={22} strokeWidth={2.5} />}
       iconColorClass={isOn ? (color ? 'bg-neutral-800' : 'bg-yellow-500/10 text-yellow-500') : 'bg-neutral-800 text-neutral-500'}
       iconStyle={isOn && color ? { color } : undefined}
@@ -159,7 +159,7 @@ export function ColorLightCard({ name, state, sendCommand, toggleDevice, renameD
               step={1}
               track="bg-gradient-to-r from-neutral-800 to-white"
               onChange={setBrightness}
-              onCommit={(v) => sendCommand(name, { brightness: Math.round((v / 100) * 254) })}
+              onCommit={sendBrightness}
               valueText={`${brightness}%`}
             />
           )}
@@ -173,12 +173,12 @@ export function ColorLightCard({ name, state, sendCommand, toggleDevice, renameD
               step={1}
               track="bg-gradient-to-r from-[#8cb8ff] via-white to-[#ffb347]"
               onChange={setWarmth}
-              onCommit={(v) => sendCommand(name, { color_temp: warmthToMired(v, range) })}
+              onCommit={sendWarmth}
               valueText={`${warmth}% warm`}
               shown={color ? '—' : `${warmth}%`}
             />
           )}
-          {caps?.color && <ColorRow name={name} current={color} onPick={hex => sendCommand(name, { color: { hex } })} />}
+          {caps?.color && <ColorRow name={name} current={color} onPick={pickColor} />}
           </>}
         </div>
       )}

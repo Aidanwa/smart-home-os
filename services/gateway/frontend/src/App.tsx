@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { getDeviceCategory, getDeviceKind, isPresenceSensor } from './lib/deviceUtils';
+import { CARD_GRID, useCardStyle } from './lib/cardStyle';
 import { useRoomIndex } from './hooks/useRoomIndex';
 import { formatFloorName } from './components/rooms/constants';
 import { DeviceCategorySection } from './components/devices/DeviceCategorySection';
@@ -62,6 +63,7 @@ function Nav(props: ComponentProps<typeof Sidebar>) {
 
 // Heavy functional hooks are isolated into this sub-component to ensure they remain safely suspended from execution until authentication settles
 function AuthenticatedDashboard() {
+  const cardStyle = useCardStyle();
   const { devices, loadState, reloadDevices, realtime, toggleDevice, sendCommand, permitJoin, renameDevice, deleteDevice } = useDevices();
   const { user, can } = useAuth();
   const health = useSystemHealth();  // one poll, shared by the sidebar and the phone header
@@ -225,7 +227,7 @@ function AuthenticatedDashboard() {
               <>
                 <div className="w-full pb-6">
                   {loadState === 'loading' || (sortMode === 'room' && !roomIndex && deviceCount > 0) ? (
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" aria-busy="true" aria-label="Loading devices">
+                    <div className={CARD_GRID[cardStyle]} aria-busy="true" aria-label="Loading devices">
                       {Array.from({ length: 6 }, (_, i) => (
                         <div key={i} className="h-[104px] rounded-2xl border border-neutral-800/60 bg-neutral-900/40 p-4 flex gap-4 animate-pulse">
                           <div className="size-11 rounded-xl bg-neutral-800" />

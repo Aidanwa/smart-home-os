@@ -7,7 +7,8 @@ import { useGroups } from '../../hooks/useGroups';
 import type { GroupInfo } from '../../hooks/useGroups';
 import type { DeviceState } from '../../hooks/useDevices';
 import { DeviceRenderer } from '../devices/DeviceRenderer';
-import { LightSlider } from '../devices/ColorLightCard';
+import { useCardStyle } from '../../lib/cardStyle';
+import { LightSlider } from '../devices/LightSlider';
 import { GroupLightRows, GroupSettingsSection } from './GroupExtras';
 
 interface Props {
@@ -89,6 +90,7 @@ function PowerButton({ name, on, busy, onClick, size = 'md' }: { name: string; o
 }
 
 export function GroupsView({ devices, sendCommand, toggleDevice, renameDevice, deleteDevice }: Props) {
+  const cardStyle = useCardStyle();
   const { groups, createGroup, deleteGroup, addDeviceToGroup, removeDeviceFromGroup, sendGroupCommand, renameGroup } = useGroups();
   // Creating, renaming, deleting and changing members: the "manage devices" ability.
   const canManage = useAuth().can('devices');
@@ -284,7 +286,7 @@ export function GroupsView({ devices, sendCommand, toggleDevice, renameDevice, d
               )}
               <div className="p-4">
                 {members.length > 0 ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className={cardStyle === 'tile' ? 'grid grid-cols-2 gap-3' : 'grid grid-cols-1 sm:grid-cols-2 gap-4'}>
                     {members.map(([key, state]) => (
                       <DeviceRenderer key={key} name={state.friendly_name} state={state} sendCommand={sendCommand} toggleDevice={toggleDevice} renameDevice={renameDevice} deleteDevice={deleteDevice} />
                     ))}

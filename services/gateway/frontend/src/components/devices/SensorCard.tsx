@@ -42,6 +42,13 @@ export function SensorCard({ name, state, renameDevice, deleteDevice }: Props) {
       name={name}
       state={state}
       icon={reading?.icon ?? <Thermometer size={22} strokeWidth={2.5} />}
+      tile={{ status: (
+        <>
+          {reading ? <span className={reading.alert ? 'text-amber-300' : undefined}>{reading.text}</span>
+            : temp ? `${temp.value}°${temp.unit}` : null}
+          {details.length > 0 && `${reading || temp ? ' · ' : ''}${details.join(' · ')}`}
+        </>
+      ) }}
       iconColorClass={reading?.alert ? 'bg-amber-500/15 text-amber-400' : 'bg-orange-500/10 text-orange-400'}
       subtitle={details.length ? (
         <span className="flex items-center gap-1">

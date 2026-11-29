@@ -4,6 +4,7 @@ import { ConfirmDialog } from '../ui/dialog';
 import { toast } from 'sonner';
 import { request } from '../../lib/api';
 import { setTempUnit, useTempUnit } from '../../lib/tempUnit';
+import { setCardStyle, useCardStyle } from '../../lib/cardStyle';
 
 /** Per-user display unit: device cards, the routine editor, device settings, the assistant and
  *  notifications with live values all follow it. Devices themselves always report °C. */
@@ -21,6 +22,30 @@ function UnitsCard() {
             className={`min-w-14 min-h-10 px-4 py-2 text-xs font-medium rounded-lg transition-colors ${unit === u
               ? 'bg-blue-600 text-white' : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'}`}>
             °{u}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Per-user look of the device cards (lib/cardStyle). */
+function CardStyleCard() {
+  const style = useCardStyle();
+  return (
+    <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <h2 className="text-base font-medium text-neutral-200">Device cards</h2>
+        <p className="text-xs text-neutral-500 mt-0.5">
+          Quiet tiles are small, with a light’s warmth and colour behind its dot. Full cards show every control.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2 self-start sm:self-center sm:shrink-0" role="radiogroup" aria-label="Device card style">
+        {([['tile', 'Quiet tiles'], ['full', 'Full cards']] as const).map(([value, label]) => (
+          <button key={value} type="button" role="radio" aria-checked={style === value} onClick={() => style !== value && setCardStyle(value)}
+            className={`min-h-10 px-4 py-2 text-xs font-medium rounded-lg transition-colors ${style === value
+              ? 'bg-blue-600 text-white' : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'}`}>
+            {label}
           </button>
         ))}
       </div>
@@ -143,6 +168,8 @@ export function AccountSettings() {
       )}
 
       <UnitsCard />
+
+      <CardStyleCard />
 
       {/* Disconnect Session */}
       <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">

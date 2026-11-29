@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { DeviceRenderer } from './DeviceRenderer';
 import type { DeviceState } from '../../hooks/useDevices';
+import { CARD_GRID, useCardStyle } from '../../lib/cardStyle';
 
 export interface DeviceSection {
   id: string;
@@ -22,6 +23,8 @@ interface Props extends DeviceSection {
 }
 
 export function DeviceCategorySection({ id, title, icon, badge, action, devices, sendCommand, toggleDevice, renameDevice, deleteDevice }: Props) {
+  const cardStyle = useCardStyle();
+
   // 1. Create a unique storage key for this specific category (e.g., "section-expanded-lights")
   const storageKey = `section-expanded-${id}`;
 
@@ -58,7 +61,7 @@ export function DeviceCategorySection({ id, title, icon, badge, action, devices,
       )}
       
       {(!title || isExpanded) && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div className={CARD_GRID[cardStyle]}>
           {devices.map((device) => (
             <DeviceRenderer 
               key={device.name} 

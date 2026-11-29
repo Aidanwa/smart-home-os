@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { Pencil, Check, X, Signal, Battery, Clock, Download, Trash2, AlertTriangle } from 'lucide-react';
+import { Activity, Droplets, Sun, Thermometer, Pencil, Check, X, Signal, Battery, Clock, Download, Trash2, AlertTriangle } from 'lucide-react';
 import { 
   Sheet, 
   SheetContent, 
@@ -9,6 +9,8 @@ import {
   SheetDescription 
 } from '../ui/sheet';
 import type { DeviceState } from '../../hooks/useDevices';
+import { formatTemperature } from '../../lib/deviceUtils';
+import { useTempUnit } from '../../lib/tempUnit';
 import { request } from '../../lib/api';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '../ui/dialog';
@@ -123,6 +125,18 @@ export function DeviceConfigDrawer({
       .catch(err => console.error(err));
     return () => { cancelled = true; };
   }, [isOpen, deviceId]);
+
+  // Readings a tile has no room for.
+  const temp = formatTemperature(state, useTempUnit());
+  const readings = [
+    typeof state.illuminance === 'number' && { label: 'Light level', value: `${Math.round(state.illuminance)} lx`, icon: <Sun size={14} /> },
+    temp && { label: 'Temperature', value: `${temp.value}°${temp.unit}`, icon: <Thermometer size={14} /> },
+    typeof state.humidity === 'number' && { label: 'Humidity', value: `${Math.round(state.humidity)}%`, icon: <Droplets size={14} /> },
+    !!state.last_motion_at && {
+      label: 'Last motion', icon: <Activity size={14} />,
+      value: new Date(state.last_motion_at).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' }),
+    },
+  ].filter(r => !!r);
 
   const warnings = healthWarnings(info);
   const installedOta = otaHex(state.update?.installed_version);
@@ -261,6 +275,15 @@ export function DeviceConfigDrawer({
                 <span className="font-medium">{state.battery}%</span>
               </div>
             )}
+            {readings.map(r => (
+              <div key={r.label} className="flex flex-col gap-1 bg-neutral-900/50 p-3 rounded-xl border border-neutral-800/50 min-w-0">
+                <div className="flex items-center gap-2 text-neutral-500">
+                  {r.icon}
+                  <span className="text-xs">{r.label}</span>
+                </div>
+                <span className="font-medium">{r.value}</span>
+              </div>
+            ))}
             {state.last_seen && (
               <div className="flex flex-col gap-1 bg-neutral-900/50 p-3 rounded-xl border border-neutral-800/50 col-span-2">
                 <div className="flex items-center gap-2 text-neutral-500">

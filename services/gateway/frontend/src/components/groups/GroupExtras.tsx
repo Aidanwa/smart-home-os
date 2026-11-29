@@ -4,7 +4,7 @@ import type { DeviceState } from '../../hooks/useDevices';
 import { request } from '../../lib/api';
 import { FALLBACK_MIRED, miredToWarmth, useMiredRanges, warmthToMired, type MiredRange } from '../../lib/colorTemp';
 import { reportedColor, useLightCapsMap, type LightCaps } from '../../lib/lightCaps';
-import { LightSlider } from '../devices/ColorLightCard';
+import { LightSlider } from '../devices/LightSlider';
 import { ColorRow, DefaultTransitionSection, EffectsSection } from '../devices/LightExtras';
 import { humanize, SettingControl, type SettingItem } from '../devices/AllSettings';
 

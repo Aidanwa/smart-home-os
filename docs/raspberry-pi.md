@@ -119,14 +119,20 @@ The Pi is on Wi-Fi only (Ethernet unplugged) with a weak signal (about -69 dBm).
 
 An Ethernet cable would remove the problem at the root.
 
-## Zigbee2MQTT priority
+## Zigbee2MQTT and the SD card
 
-A gateway build can keep the Pi so busy that Zigbee2MQTT answers its USB stick too late. The stick then drops the link (`ERROR_EXCEEDED_MAXIMUM_ACK_TIMEOUT_COUNT`) and Z2M restarts, which takes Zigbee down for half a minute or so. [deploy/pi/zigbee2mqtt-priority.conf](../deploy/pi/zigbee2mqtt-priority.conf) puts Z2M first:
+Big writes to the SD card make Zigbee drop out. On 2026-11-29 it happened six times: during gateway and agent builds, while copying a 200 MB file at 3 MB/s, and during `docker load`. Each time the USB stick dropped the link (`ERROR_EXCEEDED_MAXIMUM_ACK_TIMEOUT_COUNT`) and Z2M restarted, which takes Zigbee down for half a minute or so.
+
+- **It's the card, not the CPU.** The Pi was 97% idle over 32 hours, and 57–98% idle in the minute before one drop. Writes to the card (Samsung, made in 2021) averaged 234 ms, including time queued. Loading and syncing a 200 MB image took over 7 minutes.
+- **Likely cause (not proven):** Z2M saves its device database with `fsyncSync`, which stops the whole program until the card has written it. Behind a backlog of other writes that takes too long, and Z2M can't answer the stick. Its log was silent for 8–22 s before the four drops checked.
+- **Proper fix: move the Pi to a USB SSD** (or at least a new, fast card).
+
+Z2M also runs with priority. It's harmless but **doesn't stop the drops**: four of the six came after it was installed. [deploy/pi/zigbee2mqtt-priority.conf](../deploy/pi/zigbee2mqtt-priority.conf):
 ```
 sudo install -D -m 644 ~/smart-home-os/deploy/pi/zigbee2mqtt-priority.conf /etc/systemd/system/zigbee2mqtt.service.d/priority.conf
 sudo systemctl daemon-reload && sudo systemctl restart zigbee2mqtt
 ```
-After a build, `systemctl show zigbee2mqtt -p NRestarts` should still be 0 (it counts since the last manual restart). If the link still drops, build on another machine.
+`systemctl show zigbee2mqtt -p NRestarts` counts the drops since the last manual restart. Building on another machine isn't enough by itself, because copying and loading the image also writes to the card.
 
 Z2M logs at `info`. `debug` writes about 11 MB an hour, which leaves only a few hours of system log. For a device that won't pair, turn it on for a while: publish `{"options":{"advanced":{"log_level":"debug"}}}` to `zigbee2mqtt/bridge/request/options` (no restart needed), then set it back to `info`. Join attempts show up as `ezspTrustCenterJoinHandler`.
 
@@ -160,7 +166,7 @@ A converter that fails to load is renamed to `.invalid` and Z2M carries on with 
    30 3 * * 0 /usr/local/bin/docker-prune.sh
    * * * * * /usr/local/bin/wifi-watchdog.sh
    ```
-   If the Pi is still on Wi-Fi, install the two config files from the Wi-Fi section too, then `sudo systemctl restart systemd-journald` and reconnect (`sudo nmcli con up preconfigured`). Also install the Zigbee2MQTT priority file (see its section).
+   If the Pi is still on Wi-Fi, install the two config files from the Wi-Fi section too, then `sudo systemctl restart systemd-journald` and reconnect (`sudo nmcli con up preconfigured`). Also install the Zigbee2MQTT priority file (see "Zigbee2MQTT and the SD card").
 8. Optional: add `cgroup_enable=memory` to `/boot/firmware/cmdline.txt` so the agent's 1G limit is enforced.
 9. Optional, the Spotify speaker (see section 11): it isn't in the backup bundle. Recreate `/etc/soloist/api_key` and `~/soloist`, then re-pair.
 
