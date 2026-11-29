@@ -106,7 +106,8 @@ export function BaseDeviceCard({
             </button>
           </div>
           <div className="relative mt-1 min-w-0 pointer-events-none">
-            <h3 title={name} className="truncate text-sm font-medium leading-tight text-neutral-200">{name}</h3>
+            <h3 title={name} className={`text-sm font-medium leading-tight text-neutral-200 ${
+              tile?.footer ? 'truncate' : 'line-clamp-2 [overflow-wrap:anywhere]'}`}>{name}</h3>
             {(status || viewOnly) && (
               <div className="truncate text-xs text-neutral-400 tabular-nums mt-0.5">
                 {status}{status && viewOnly && ' · '}{viewOnly && 'View only'}
