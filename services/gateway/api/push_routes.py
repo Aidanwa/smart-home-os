@@ -83,7 +83,8 @@ async def send_test(current_user: User = Depends(get_current_user)):
     if not push.public_key():
         raise HTTPException(503, "Notifications aren't set up on the hub (no VAPID key).")
     result = await push.send([current_user.id], "Test notification",
-                             "Notifications from your home hub are working.", url="/#settings", tag="test")
+                             "Notifications from your home hub are working.", url="/#settings", tag="test",
+                             retry=False)
     if result["devices"] == 0:
         raise HTTPException(409, "No device has notifications turned on for your account.")
     if result["sent"] == 0:

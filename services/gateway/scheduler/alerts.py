@@ -77,7 +77,7 @@ async def _flush(owner: str) -> None:
             url, tag = "/#routines/activity", None
 
         result = await push.send([owner], title, body, url=url, tag=tag, urgency="high")
-        if result["devices"] and not result["sent"]:
+        if result["devices"] and not (result["sent"] or result["queued"]):
             logger.warning(f"Routine alert '{title}' wasn't delivered to any device")
     except Exception:
         logger.exception("Routine alert failed")

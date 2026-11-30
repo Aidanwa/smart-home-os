@@ -36,6 +36,7 @@ mimetypes.add_type("application/manifest+json", ".webmanifest")
 from scheduler.engine import Scheduler
 from core.rooms import RoomOccupancy
 from curves.controller import CurveController
+from core import push
 
 # Configure the logging format and level
 logging.basicConfig(
@@ -79,6 +80,7 @@ async def lifespan(app: FastAPI):
     # 4. Routine scheduler (never raises; logs and stays inactive on failure)
     scheduler = Scheduler(bus)
     app.state.scheduler = scheduler
+    await push.start(bus.redis, lambda: scheduler.tz)  # first: the scheduler's startup can send alerts
     await scheduler.start()
 
     # 5. Day curves (runs only where the scheduler holds its lock; uses its timezone and location)
@@ -92,6 +94,7 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down Gateway...")
     await curves.stop()
     await scheduler.stop()
+    await push.stop()
     await rooms.stop()
     await bus.stop()
 

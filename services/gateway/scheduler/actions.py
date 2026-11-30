@@ -415,6 +415,9 @@ async def _agent(ctx: RunContext, a: AgentAction):
     url = f"/#routines/history/{ctx.routine_id}" if ctx.routine_id else "/"
     sent = await push.send(users, ctx.routine_name or "Home", reply, url=url, urgency="high")
     detail["notified"] = {"to": a.notify, **sent}
+    if sent["queued"]:
+        detail["notify_error"] = _queued_note(sent["queued"])
+        return "partial", detail
     if sent["sent"] == 0:
         detail["notify_error"] = ("No device has notifications turned on" if sent["devices"] == 0
                                   else "The push service didn't accept the notification")
@@ -423,6 +426,12 @@ async def _agent(ctx: RunContext, a: AgentAction):
 
 
 # ------------------------------------------------------------------ notifications
+
+def _queued_note(n: int) -> str:
+    """For the run history, which isn't updated later, so this must stay true once the retries end."""
+    return (f"Couldn't send to {n} device{'' if n == 1 else 's'} right away, so the hub kept it "
+            f"to retry for up to {push.RETRY_FOR_S // 3600} hours")
+
 
 async def _notify(ctx: RunContext, a: NotifyAction):
     if not push.public_key():
@@ -439,7 +448,7 @@ async def _notify(ctx: RunContext, a: NotifyAction):
         by_unit: dict[str, list] = {}
         for u in users:
             by_unit.setdefault(units.get(str(u), "F"), []).append(u)
-        result = {"devices": 0, "sent": 0, "failed": 0}
+        result = {"devices": 0, "sent": 0, "queued": 0, "failed": 0}
         shown = None  # what the owner (or else the first recipient) got, for the run history
         for unit, group in by_unit.items():
             t, m = await renderer.render(title, unit), await renderer.render(a.message, unit)
@@ -456,6 +465,10 @@ async def _notify(ctx: RunContext, a: NotifyAction):
     if result["devices"] == 0:
         who = "the routine's owner" if a.to == "owner" else "anyone"
         raise StepFailed(f"No device has notifications turned on for {who}", detail)
+    if result["queued"]:
+        # Partial, not ok: it may never arrive, and a one-time reminder is deleted after an ok run.
+        detail["note"] = _queued_note(result["queued"])
+        return "partial", detail
     if result["sent"] == 0:
         raise StepFailed("The push service didn't accept the notification", detail)
     return ("ok" if result["failed"] == 0 and not detail.get("missing") else "partial"), detail
