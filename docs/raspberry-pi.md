@@ -107,17 +107,24 @@ To avoid slow builds on the Pi you can cross-build on the PC with `docker buildx
 - **PC, at logon + 09:00:** the Task Scheduler task "SmartHome Backup Pull" runs `<pc-backup-dir>\pull-backups.ps1`, which copies new bundles and keeps 30 days. It logs to `pull.log` in the same folder.
 - **Docker cleanup, Sundays 03:30:** `/usr/local/bin/docker-prune.sh` removes dangling images and build cache unused for 7+ days. Its log is `/var/log/docker-prune.log`.
 - **Cert, 04:00 on the 1st:** `/usr/local/bin/renew-tailscale-cert.sh` restarts the gateway only if the cert changed. Its log is `/var/log/tailscale-cert-renew.log`.
-- **Wi-Fi watchdog, every minute:** `/usr/local/bin/wifi-watchdog.sh` pings the router. While it fails and Wi-Fi is disconnected, it runs `nmcli con up preconfigured` every minute; after 5 failed minutes it restarts NetworkManager; after 20 it reboots (at most once an hour). It logs only changes, to `/var/log/wifi-watchdog.log`.
+- **Wi-Fi watchdog, every minute:** `/usr/local/bin/wifi-watchdog.sh` pings the router. While it fails and Wi-Fi is disconnected, it runs `nmcli con up preconfigured` every minute; after 5 failed minutes it restarts NetworkManager; after 60 failed checks in a row it reboots (at most once every 12 hours). It logs only changes, to `/var/log/wifi-watchdog.log`.
 
 ## Wi-Fi
 
 The Pi is on Wi-Fi only (Ethernet unplugged) with a weak signal (about -69 dBm). In November 2026 the router dropped it and NetworkManager didn't reconnect, so it was off the LAN and Tailscale for about 20 hours while routines kept running locally. Wi-Fi power saving (which brcmfmac turns on at every boot) also made pings take 1–2.5 s. Fixes:
 - [deploy/pi/networkmanager-wifi.conf](../deploy/pi/networkmanager-wifi.conf) → `/etc/NetworkManager/conf.d/99-smarthome-wifi.conf`: power saving off, unlimited reconnect retries. The `preconfigured` connection also has both set directly (`nmcli con modify preconfigured 802-11-wireless.powersave 2 connection.autoconnect-retries 0`). Check with `journalctl -k -b | grep "power save"`, which should end with "disabled".
 - [deploy/pi/journald-persistent.conf](../deploy/pi/journald-persistent.conf) → `/etc/systemd/journald.conf.d/persistent.conf`: logs survive reboots (capped at 50 MB), so `journalctl -b -1` shows what happened before a restart.
-- The watchdog above. NetworkManager alone isn't enough: on 2026-11-27 the router rejected the Pi's associations on 5 GHz (`CTRL-EVENT-ASSOC-REJECT status_code=16`), NetworkManager took that as a wrong password (`failed (reason 'no-secrets')`) and stopped trying, despite unlimited retries, for 90 minutes until a power cycle. Hence the watchdog's own reconnects.
+- The watchdog above. NetworkManager alone isn't enough: on 2026-11-27 the router rejected the Pi's associations on 5 GHz (`CTRL-EVENT-ASSOC-REJECT status_code=16`), NetworkManager took that as a wrong password (`failed (reason 'no-secrets')`) and stopped trying, despite unlimited retries, for 90 minutes until a power cycle. Hence the watchdog's own reconnects. It used to reboot after 20 failed checks, up to once an hour. On 2026-11-30 that meant three reboots in under three hours; each was followed by another long outage, and each stopped Zigbee and the routines.
 - Locked to 2.4 GHz (`nmcli con modify preconfigured 802-11-wireless.band bg`): the 5 GHz signal at the Pi is weaker (42% vs 53%) and that's where every rejection was. Zigbee2MQTT is on its default channel 11, which doesn't overlap the router's Wi-Fi channel 6. Undo with `802-11-wireless.band ""`.
 
 An Ethernet cable would remove the problem at the root.
+
+## Container DNS
+
+The gateway and agent get their DNS servers from `docker-compose.yml`: `CONTAINER_DNS` from `.env` (git-ignored; keep the real value out of the repo), then 1.1.1.1. Without that, Docker copies the Pi's `/etc/resolv.conf` when a container starts. After the 06:05 reboot on 2026-11-30 that file had no servers yet, so both containers had no internet DNS for 7 hours: the assistant said "Connection error", and notifications and Spotify couldn't work. The status check still passed, because it doesn't test internet access.
+
+- To check: `docker exec home_agent cat /etc/resolv.conf` should have an `ExtServers` line, not `NO EXTERNAL NAMESERVERS DEFINED`. Test DNS inside the containers, not only on the Pi.
+- After changing `CONTAINER_DNS`, recreate both (a restart isn't enough): `docker compose up -d --no-deps --no-build gateway agent`.
 
 ## Zigbee2MQTT and the SD card
 

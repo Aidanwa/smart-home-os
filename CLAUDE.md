@@ -17,7 +17,7 @@ Browser ──HTTPS──► gateway :8000 (FastAPI + React SPA + routine schedu
 
 - **Production** is a Pi 4 (4 GB, SD card, Debian 12) at `<pi-host>.<tailnet>.ts.net`, repo in `~/smart-home-os`. The PC no longer runs the stack. SSH: `ssh smarthome-pi`. The Pi also runs Pi-hole, Tailscale, and Spotify Soloist ("Bedroom Speakers", its own project in `~/soloist`, seen by the app only as a Spotify device).
 - Keep it lightweight: the agent has an enforced 1G memory limit, Whisper is `tiny.en` int8 on CPU, the DB pool is small. No heavy dependencies without reason.
-- Compose reaches the broker at `host.docker.internal:1884`. Only the gateway publishes a port. `TLS_HOST` in `.env` picks the cert. Backups, restore and cron scripts: [docs/raspberry-pi.md](docs/raspberry-pi.md), [deploy/pi/](deploy/pi/) (edit there, re-`install` on the Pi).
+- Compose reaches the broker at `host.docker.internal:1884`. Only the gateway publishes a port. `TLS_HOST` in `.env` picks the cert, and `CONTAINER_DNS` is the gateway's and agent's first DNS server (private, so never in tracked files; docs/raspberry-pi.md, "Container DNS"). Backups, restore and cron scripts: [docs/raspberry-pi.md](docs/raspberry-pi.md), [deploy/pi/](deploy/pi/) (edit there, re-`install` on the Pi).
 
 ## Repo layout
 

@@ -9,7 +9,8 @@
 #
 # Every minute: ping the default gateway. From the 2nd straight failure, if wlan0 isn't
 # connected, ask NetworkManager to bring the Wi-Fi connection up again (every check); at FAIL_RESTART restart NetworkManager;
-# from FAIL_REBOOT reboot (at most once per REBOOT_GAP_S).
+# from FAIL_REBOOT reboot (at most once per REBOOT_GAP_S). A reboot is the last resort: it stops
+# Zigbee and the routines, which otherwise keep running without Wi-Fi.
 # Logs only on changes. Run from root's crontab; logs to /var/log/wifi-watchdog.log.
 set -u
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -17,8 +18,8 @@ LOG=/var/log/wifi-watchdog.log
 STATE=/var/lib/wifi-watchdog
 CON=${WIFI_CONNECTION:-preconfigured}
 FAIL_RESTART=5
-FAIL_REBOOT=20
-REBOOT_GAP_S=3600
+FAIL_REBOOT=60
+REBOOT_GAP_S=43200
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; }
 

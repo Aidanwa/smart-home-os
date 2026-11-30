@@ -14,6 +14,11 @@ services:
     container_name: home_gateway
     restart: unless-stopped
     env_file: .env
+    # Set here, not taken from the host: after a reboot Docker can start before the host has any
+    # DNS servers, and the container then keeps an empty list. The first one is in .env.
+    dns:
+      - ${CONTAINER_DNS:-1.0.0.1}
+      - 1.1.1.1
     ports:
       - "8000:8000"
     networks:
@@ -52,6 +57,10 @@ services:
     container_name: home_agent
     restart: unless-stopped
     env_file: .env
+    # Same as the gateway.
+    dns:
+      - ${CONTAINER_DNS:-1.0.0.1}
+      - 1.1.1.1
     # No published port: only the gateway reaches the agent, via http://agent:8001 on smarthome_net.
     networks:
       - smarthome_net
