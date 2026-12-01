@@ -46,6 +46,9 @@ CLEANUP_SETTLE_S = 3600       # not soon after starting or a clock jump, in case
 # A live report arrives within moments of the device's last_seen. Replays don't, even when Z2M has
 # moved last_seen on since the last state it published (any message from the device does that).
 LIVE_S = 10
+# After a command, Z2M publishes the device's answer (new last_seen, old values) and then the new values
+# with the same last_seen. A report this soon after a live one with the same last_seen is live too.
+SAME_REPORT_S = 2
 # Z2M publishes a group's members as changed before they've answered, with their old last_seen. Such
 # a change is held this long for a live report to confirm it; otherwise it's saved as a baseline.
 CONFIRM_S = 60
@@ -107,6 +110,7 @@ class HistoryRecorder:
         self._transitions: dict[str, float] = {}                       # default transition per device
         self._last: dict[tuple[str, str], object] = {}                 # (subject, field) -> last saved value
         self._last_seen: dict[str, datetime] = {}
+        self._live_report: dict[str, tuple[datetime, float]] = {}      # last newer live one: (last_seen, monotonic)
         self._unconfirmed: dict[tuple[str, str], tuple[object, float]] = {}  # -> (value, first seen, monotonic)
         self._series: dict[tuple[str, str], Accumulator] = {}
         self._settings: dict[tuple[str, str], float] = {}              # last saved
@@ -149,6 +153,7 @@ class HistoryRecorder:
         self._listening_since = new
         # Otherwise a last_seen from when the clock was ahead would make every report look old.
         self._last_seen = {k: min(v, new) for k, v in self._last_seen.items()}
+        self._live_report.clear()
         self._series = {}
         for (ieee, prop, bucket), row in self._rows.items():
             if bucket == self._bucket and row.avg is not None:
@@ -390,6 +395,13 @@ class HistoryRecorder:
         live = newer and not retained and abs((now - seen).total_seconds()) <= LIVE_S
         if newer:
             self._last_seen[ieee] = min(seen, now + timedelta(seconds=LIVE_S))
+            if live:
+                self._live_report[ieee] = (seen, mono)
+            else:
+                self._live_report.pop(ieee, None)
+        elif not retained and ieee in self._live_report:
+            live_seen, live_mono = self._live_report[ieee]
+            live = seen == live_seen and mono - live_mono <= SAME_REPORT_S
 
         if not live:
             for field in fields.events:
@@ -426,7 +438,7 @@ class HistoryRecorder:
             self._change(ieee, field, value, now, "live" if known else "baseline", cause if known else UNKNOWN)
 
         action = state.get(ACTION)
-        if fields.action and isinstance(action, str) and action:
+        if newer and fields.action and isinstance(action, str) and action:  # newer: never the same press twice
             self._add_event(ieee, ACTION, action, self._last.get((ieee, ACTION)), now, "live")
             self._last[(ieee, ACTION)] = action
 
@@ -545,6 +557,7 @@ class HistoryRecorder:
     def _on_status(self, source: str, up: bool):
         """Bus hook. source: "mqtt" (the gateway's connection) or "z2m" (its bridge/state)."""
         self._check_clock()
+        self._live_report.clear()  # what comes next may be a replay
         if source == "mqtt":
             if up and not self._mqtt_up:
                 self._z2m_up = None  # its retained status is on its way
