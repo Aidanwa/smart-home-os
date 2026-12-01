@@ -34,11 +34,12 @@ Ideas considered but not built:
 - a leaving-home / bedtime check: push "3 lights and the space heater are still on" (presence triggers exist: "Everyone has left" → check → notify);
 - vacation mode: lights on and off at randomized times around sunset while away (build on the "Nobody is home" condition).
 
-### Sensor history (migration)
+### Sensor history
 
-Today only the latest state is kept (Redis twin), so nothing has history. A readings table, downsampled to one row per sensor every ~5 min to spare the SD card, with pruning. Unlocks charts on device cards (temperature, humidity, CO₂, power), an energy-use view, and the stale-sensor and rate-of-change triggers above. The biggest single unlock on this list.
-
-Presence history belongs here too: today only each person's current home/away is kept (Redis `gateway:presence`), so there's no "came home at 17:42" log. A `presence_events` row per arrival/departure would give the agent "when did I get home yesterday?" and patterns (usual arrival time) for routines.
+The gateway records readings, changes, gaps and causes (CLAUDE.md, "History"), but nothing shows them yet. Still to do:
+- **Read API and UI:** charts on device cards (temperature, humidity, power), an energy-use view and a timeline, following the access rules in CLAUDE.md. Also a button for `DELETE /api/history/presence/me`.
+- **Assistant access** ("when did I get home yesterday?"), off by default for each person.
+- **Alerts** built on it, plus the stale-sensor and rate-of-change triggers above.
 
 ### Notifications
 
@@ -96,6 +97,10 @@ Presence history belongs here too: today only each person's current home/away is
 Waiting on something outside the code:
 
 - Roku (ECP) playback triggers: put the stick's play/pause/app state in the twin as `roku:<serial>` so device triggers can dim lights on play and raise them on pause. Small: a poller, `ROKU_HOST` in `.env`, and a picker entry. No card, agent tool or routine action, because the stick can't control TV power or volume and its remote already covers navigation. **On hold because there's no TV room with lights set up yet.**
+- Fitness tracker **(migration)**: private to each person, with goals and reminders. Planned hardware is an Etekcity ESF-551 scale and a PineTime watch with InfiniLink on the iPhone. **On hold until they arrive.** Then:
+  1. Scale: with Aidan's OK, test that the Pi's Bluetooth gets weight and impedance on every weigh-in without hurting Wi-Fi or Zigbee. If it works, the proposal is a small separate service that sends readings over Mosquitto on its own topic, never under `zigbee2mqtt/`.
+  2. Watch: check for gaps over several days and nights, then test the path InfiniLink → Apple Health → iPhone Shortcut → hub, with a token that can only add fitness data.
+  3. Agree on the goals, reminders and who can see progress, then get the full plan approved before building.
 
 ## Decided against
 

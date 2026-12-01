@@ -68,7 +68,9 @@ class GatewayClient:
         expire = datetime.now(timezone.utc) + timedelta(minutes=5)
         payload = {
             "sub": str(user_id),
-            "exp": expire
+            "exp": expire,
+            # Lets the gateway's history say "assistant"; it never affects access.
+            "src": "agent"
         }
         token = jwt.encode(payload, JWT_SECRET_KEY, algorithm=ALGORITHM)
         

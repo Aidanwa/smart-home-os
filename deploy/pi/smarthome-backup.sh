@@ -1,6 +1,7 @@
 #!/bin/sh
 # Nightly backup of everything on this Pi that can't be rebuilt from GitHub:
-#   - smart-home-os postgres (pg_dump custom format)
+#   - smart-home-os postgres (pg_dump custom format), except the rows of history_readings: the 5-minute
+#     sensor detail. The empty table is still included, so a restore works.
 #   - smart-home-os .env (JWT_SECRET_KEY decrypts stored secrets!)
 #   - Zigbee2MQTT data dir (network key, paired devices) minus logs
 #   - /etc/mosquitto (broker config + password file)
@@ -33,7 +34,7 @@ mkdir -p "$DEST" "$STAGE/smarthome"
 chown "$OWNER:$OWNER" "$DEST"; chmod 700 "$DEST"
 
 # 1. Postgres (critical). Dump, then validate the archive is readable.
-if docker exec home_postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc home_os' > "$STAGE/smarthome/home_os.dump" \
+if docker exec home_postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc --exclude-table-data=history_readings home_os' > "$STAGE/smarthome/home_os.dump" \
    && docker exec -i home_postgres pg_restore --list < "$STAGE/smarthome/home_os.dump" > /dev/null; then
     :
 else

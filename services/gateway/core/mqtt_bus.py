@@ -12,6 +12,9 @@ from core.device_settings import summarize_settings
 
 logger = logging.getLogger(__name__)
 
+# Broadcast keys for listeners inside the gateway only; api/realtime.py leaves them out.
+INTERNAL_KEYS = frozenset({"retained"})
+
 # category: Z2M marks settings "config" and housekeeping "diagnostic"; the routine pickers hide those by default.
 _EXPOSE_KEYS = ("property", "type", "unit", "values", "value_on", "value_off", "value_min", "value_max", "category")
 
@@ -105,6 +108,11 @@ class AsyncMqttBus:
         # Websocket subscribers to push real time updates to the frontend
         self._subscribers: set[asyncio.Queue] = set()
 
+        # Zigbee2MQTT's own status (bridge/state); None until it has been received
+        self.z2m_online: Optional[bool] = None
+        # Called with ("mqtt" | "z2m", up) when that connection's status is reported (history recorder)
+        self._status_listeners: list[Callable[[str, bool], None]] = []
+
     async def start(self):
         self._listen_task = asyncio.create_task(self._listen_loop())
 
@@ -132,6 +140,7 @@ class AsyncMqttBus:
                 ) as client:
                     self.client = client
                     logger.info("Connected to MQTT Broker")
+                    self._report_status("mqtt", True)
                     await client.subscribe(f"{self.z2m_base}/#")
                     
                     async for message in client.messages:
@@ -154,6 +163,33 @@ class AsyncMqttBus:
             finally:
                 # Don't let routes publish into a dead client between reconnects.
                 self.client = None
+                self._report_status("mqtt", False)
+
+    def add_status_listener(self, fn: Callable[[str, bool], None]):
+        self._status_listeners.append(fn)
+
+    def remove_status_listener(self, fn: Callable[[str, bool], None]):
+        if fn in self._status_listeners:
+            self._status_listeners.remove(fn)
+
+    def _report_status(self, source: str, up: bool):
+        for fn in list(self._status_listeners):
+            try:
+                fn(source, up)
+            except Exception:
+                logger.exception("MQTT status listener failed; continuing")
+
+    def _on_bridge_state(self, raw: bytes):
+        """bridge/state is JSON ({"state": "online"}) or, from older versions, plain text."""
+        value = raw.decode(errors="replace").strip()
+        try:
+            parsed = json.loads(value)
+            value = parsed.get("state") if isinstance(parsed, dict) else parsed
+        except json.JSONDecodeError:
+            pass
+        if value in ("online", "offline"):
+            self.z2m_online = value == "online"
+            self._report_status("z2m", self.z2m_online)
 
     def subscribe(self) -> asyncio.Queue:
         """Returns a queue that receives all digital twin updates."""
@@ -174,6 +210,8 @@ class AsyncMqttBus:
 
     async def _process_message(self, message: aiomqtt.Message):
         topic = str(message.topic)
+        if topic == f"{self.z2m_base}/bridge/state":
+            self._on_bridge_state(message.payload)
         try:
             payload = json.loads(message.payload.decode())
         except (json.JSONDecodeError, UnicodeDecodeError):
@@ -294,7 +332,9 @@ class AsyncMqttBus:
                 await self.redis.hset("gateway:digital_twin", twin_key, json.dumps(payload))
 
                 # Broadcast to UI using the IEEE address so it maps perfectly
-                self.broadcast({"type": "device_update", "device": twin_key, "state": payload})
+                # (retained: the broker's stored copy, not a new report; see INTERNAL_KEYS)
+                self.broadcast({"type": "device_update", "device": twin_key, "state": payload,
+                                "retained": bool(message.retain)})
                 
                 # If we were waiting on a device state change via RPC, resolve it using the reference name!
                 if device_name in self._pending_rpcs:

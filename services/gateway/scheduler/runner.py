@@ -10,6 +10,7 @@ import uuid
 from datetime import datetime, timezone
 
 from core.mqtt_bus import AsyncMqttBus
+from core.origin import Origin, acting_as
 from scheduler import alerts, store
 from scheduler.actions import RunContext, StepFailed, finish_background, perform
 from scheduler.schema import RoutineSpec
@@ -28,6 +29,15 @@ async def execute(bus: AsyncMqttBus, routine_id: uuid.UUID, name: str, run_id: u
                   tz=None, trigger: dict | None = None) -> str:
     """Runs every action, persisting progress after each step. Returns the final status.
     `chain` is the routines that called this one (oldest first), for routine actions."""
+    # Set for every run: a routine called by another starts with a copy of the caller's.
+    with acting_as(Origin("routine", routine_id=str(routine_id), routine_name=name)):
+        return await _execute(bus, routine_id, name, run_id, spec, owner_id, is_stopping, chain, call_routine,
+                              tz, trigger)
+
+
+async def _execute(bus: AsyncMqttBus, routine_id: uuid.UUID, name: str, run_id: uuid.UUID,
+                   spec: RoutineSpec, owner_id, is_stopping, chain: tuple, call_routine,
+                   tz, trigger: dict | None) -> str:
     ctx = RunContext(bus=bus, owner_id=str(owner_id), routine_id=routine_id, routine_name=name,
                      chain=(*chain, routine_id), call_routine=call_routine, trigger=trigger)
     if tz is not None:

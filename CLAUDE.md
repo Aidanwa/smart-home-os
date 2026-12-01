@@ -7,10 +7,10 @@ Self-hosted smart home: Zigbee devices via Zigbee2MQTT, an LLM agent that contro
 The repo is public. Host-specific values are placeholders (`<pi-host>`, `<tailnet>`, `<pc-host>`, `<user>`, `<mqtt-user>`, `<pc-backup-dir>`); real values are in git-ignored `CLAUDE.local.md`. Never commit hostnames, usernames, local paths or credentials. Secrets go in `.env` or `user_secrets`.
 
 ```
-Browser ──HTTPS──► gateway :8000 (FastAPI + React SPA + routine scheduler + day curves)
+Browser ──HTTPS──► gateway :8000 (FastAPI + React SPA + routine scheduler + day curves + history)
                      │  /api/agent/* ── proxied (http/ws) ──► agent :8001 (LLM loop; calls back into gateway REST)
                      │  scheduler ── /internal/* (Spotify tools, "ask the agent") ──► agent
-                     ├─► postgres (users, prefs, secrets, rooms, home profile, routines, curves)
+                     ├─► postgres (users, prefs, secrets, rooms, home profile, routines, curves, history)
                      ├─► redis (digital twin of device state + caches)
                      └─► Mosquitto (:1884, auth) + Zigbee2MQTT: host systemd services, not in compose
 ```
@@ -44,7 +44,7 @@ No hot reload; Docker is the loop. Deploy: push from the PC, then on the Pi `cd 
 3. `docker compose run --rm -T --no-deps gateway sh -c "cd /app/shared && uv run --no-sync alembic upgrade head && uv run --no-sync alembic check"`. "No new upgrade operations detected" means the migration matches the models.
 4. `docker compose up -d gateway`.
 
-The current head is `a9d4e6b2c871`. `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
+The current head is `c6e2f9b4d815`. `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
 
 **Dependencies:** `uv add <pkg> --package gateway|agent|shared`; `npm install` in the frontend.
 
@@ -117,6 +117,21 @@ There are no tests.
   - its own commands are published directly, so they never count as manual changes.
 - `device_control`'s payload filter adds the curve's values to a plain `{"state":"ON"}`. A light that reports off → on gets them resent.
 - **Pausing:** warmth, brightness or a colour set through the hub (command hook), a report far from what the curve sent (a remote), or a report in a colour mode (`color_mode` xy/hs) pauses that light until it reports off. Pauses are in Redis `gateway:curve_paused`.
+
+## History (`services/gateway/history/`)
+
+Records what happens in the house. There's no UI, read API or assistant access yet (docs/todo.md); check it with SQL. Tables are `history_*` in `models.py`.
+- **Files:** `fields.py` (what to record), `calc.py` (arithmetic) and `causes.py` do no I/O. `recorder.py` takes reports in, `store.py` writes, `rollup.py` summarises and cleans up.
+- **It must never break the house.** It only runs where the scheduler holds its lock. Reports are handled in memory, and only background tasks and the deletion endpoint use the database. It stops before the scheduler, within 5 s.
+- **Never log values, movements or tokens.** Database errors quote the values being saved, so log them with `_log_error` (type and place only), never `logger.exception`.
+- **Live or replay:** a device report is live only if it isn't retained, its `last_seen` moved forward, **and** that's within 10 s of now. A moved `last_seen` isn't enough, because any Zigbee message moves it, so a replay after a Z2M restart can look new. Z2M also publishes group members as changed before they answer, with their old `last_seen`: such a change is held for 60 s until a live report confirms it, or saved as a baseline. Z2M never caches `action`. The broadcast's `retained` key is in `INTERNAL_KEYS`, so browsers don't get it.
+- **Events** are saved when a value changes (`action`: every live press). `origin` is `live`, or `baseline` for first seen or changed while nothing was listening. `contact` true means closed. Each event has a UUID, so retries don't duplicate.
+- **Readings:** 5-minute buckets, averaged by time and only written if something was reported. A value carries on for up to 2 h, never across a gap. Energy use is the sum of the meter's increases, and flags mark a reset or use after a gap. Settings (brightness, warmth) are saved only when they change and aren't summarised. `color_temp_startup` isn't tagged as a setting by Z2M, so `fields.py` skips it.
+- **Gaps** (`hub`, `zigbee`, or a device's IEEE) mean "unknown", not "unchanged". A battery device not answering a command isn't a gap, because it sleeps. The limits for "too long without a report" are in `fields.py`: a bulb can go 16 h. A gap found late moves `history_status.hourly_done_to`/`daily_done_to` back (at most 7 days), and those summaries are redone.
+- **Cause** (`app`, `assistant`, `shortcut` = any API token, `routine`, `unknown`) is a best guess by timing, not an audit log. Routes and routine runs set it with `acting_as` (`core/origin.py`); a new route that sends device, group or home/away commands needs it too (`Depends(get_origin)`). "assistant" comes from the signed `src` claim in the agent's cookies, which must never affect access. No match is `unknown`, never "wall switch".
+- **Kept** (constants in `rollup.py`): 5-minute readings 30 days; motion, presence and room occupancy events 90 days; other events 1 year, always keeping each subject and field's latest before the cutoff; summaries, gaps and names permanently. Cleanup runs after 03:45 in small batches. Never `VACUUM FULL`. Daily on-time totals are for lights and plugs only, never people, rooms or motion.
+- **People:** no usernames in these tables. `person_id` (who it's about) cascades when an account is deleted; `actor_id` (who did it) is set to null. `DELETE /api/history/presence/me` (browser session only) deletes your own home/away history, including unsaved events, then starts again from a new baseline. Every history write takes `store.write()`'s lock, so a late save can't bring rows back.
+- **A read API must** check current access for every item (`device_level`, `room_level`, `target_level`; household needs `can_see_household()`). First check that the device or room still exists: removed ones are admin-only, and a member's `all` grant covers any ID. Only admins and the actor may see the actor, and members only their own routines' names. A deleted person's home/away must not be recoverable from household history. Assistant access must be off by default for each person, because what it reads goes to OpenAI.
 
 ## Agent (`services/agent`)
 

@@ -18,6 +18,7 @@ import json
 import logging
 import uuid
 from datetime import datetime, timezone
+from typing import Callable
 
 from sqlalchemy import select
 
@@ -34,6 +35,28 @@ HOUSEHOLD_DEVICE = "presence:household"
 HOUSEHOLD_NAME = "Household"
 
 _lock = asyncio.Lock()
+
+# Called with (user id, home, since, source) on every change, for the history; home is None when
+# tracking stops. Must not block. Who made the change is core.origin.current().
+ChangeHook = Callable[[str, bool | None, str, str | None], None]
+_change_hooks: list[ChangeHook] = []
+
+
+def add_change_hook(fn: ChangeHook) -> None:
+    _change_hooks.append(fn)
+
+
+def remove_change_hook(fn: ChangeHook) -> None:
+    if fn in _change_hooks:
+        _change_hooks.remove(fn)
+
+
+def _changed(user_id: str, home: bool | None, since: str, source: str | None) -> None:
+    for fn in list(_change_hooks):
+        try:
+            fn(user_id, home, since, source)
+        except Exception as e:
+            logger.error(f"Presence change hook failed; continuing ({type(e).__name__})")
 
 
 def _now_iso() -> str:
@@ -113,6 +136,7 @@ async def set_presence(bus: AsyncMqttBus, user_id: uuid.UUID | str, home: bool, 
         state = {"home": home, "since": _now_iso(), "source": source}
         await bus.redis.hset(PRESENCE_KEY, uid, json.dumps(state))
         logger.info(f"Presence: {users[uid]} is {'home' if home else 'away'} ({source})")
+        _changed(uid, home, state["since"], source)
         bus.broadcast(_person_event(uid, users[uid], state))
         await _recompute_household(bus, users)
         return state
@@ -122,7 +146,8 @@ async def forget(bus: AsyncMqttBus, user_id: uuid.UUID | str):
     """Stop tracking someone: they no longer count towards the household summary."""
     uid = str(user_id)
     async with _lock:
-        await bus.redis.hdel(PRESENCE_KEY, uid)
+        if await bus.redis.hdel(PRESENCE_KEY, uid):
+            _changed(uid, None, _now_iso(), None)
         await _recompute_household(bus, await _active_users())
 
 

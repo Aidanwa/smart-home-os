@@ -103,7 +103,10 @@ To avoid slow builds on the Pi you can cross-build on the PC with `docker buildx
 
 ## 9. Backups
 
-- **Pi, 03:00 nightly:** `/usr/local/bin/smarthome-backup.sh` (root cron) writes `~/backups/smarthome-YYYY-MM-DD.tar.gz` and keeps 14 days. Its log is `/var/log/smarthome-backup.log`. Each bundle contains `smarthome/home_os.dump` (every table, including routines and their run history) + `.env`, `zigbee2mqtt/` (data dir, no logs), `mosquitto/`, and `pihole/` (Teleporter zip).
+- **Pi, 03:00 nightly:** `/usr/local/bin/smarthome-backup.sh` (root cron) writes `~/backups/smarthome-YYYY-MM-DD.tar.gz` and keeps 14 days. Its log is `/var/log/smarthome-backup.log`. Each bundle contains `smarthome/home_os.dump` (every table, including routines, their run history and the sensor history, but without the rows of `history_readings`) + `.env`, `zigbee2mqtt/` (data dir, no logs), `mosquitto/`, and `pihole/` (Teleporter zip).
+- **What a restore won't bring back:** the 5-minute sensor readings (the last 30 days of detail). `history_readings` is restored empty and fills up again. Events, gaps and hourly and daily summaries are restored. The time between the backup and the restore shows as a gap. Back up before a migration with a full `pg_dump`, not this script.
+- **Deleted home/away history** stays in older backups until they expire (14 days on the Pi, 30 on the PC). Restoring one brings it back.
+- **Before re-installing the script,** create `/etc/smarthome-os.conf` (see section 10, step 7), compare the installed copy (`diff /usr/local/bin/smarthome-backup.sh deploy/pi/smarthome-backup.sh`) and keep a copy of it. Running it by hand replaces that day's bundle.
 - **PC, at logon + 09:00:** the Task Scheduler task "SmartHome Backup Pull" runs `<pc-backup-dir>\pull-backups.ps1`, which copies new bundles and keeps 30 days. It logs to `pull.log` in the same folder.
 - **Docker cleanup, Sundays 03:30:** `/usr/local/bin/docker-prune.sh` removes dangling images and build cache unused for 7+ days. Its log is `/var/log/docker-prune.log`.
 - **Cert, 04:00 on the 1st:** `/usr/local/bin/renew-tailscale-cert.sh` restarts the gateway only if the cert changed. Its log is `/var/log/tailscale-cert-renew.log`.

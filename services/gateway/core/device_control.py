@@ -4,6 +4,7 @@ Raises plain exceptions; callers map them to HTTP codes or run-log results.
 """
 import json
 import logging
+import time
 from typing import Awaitable, Callable
 
 from core.mqtt_bus import AsyncMqttBus
@@ -40,6 +41,29 @@ def add_payload_filter(fn: PayloadFilter) -> None:
 def remove_payload_filter(fn: PayloadFilter) -> None:
     if fn in _payload_filters:
         _payload_filters.remove(fn)
+
+
+# Called with (IEEE addresses, the payload object the command hooks got, error, monotonic start time)
+# when a command fails for good, just before the error goes back to the caller. Must not block.
+FailureHook = Callable[[list[str], dict, Exception, float], None]
+_failure_hooks: list[FailureHook] = []
+
+
+def add_failure_hook(fn: FailureHook) -> None:
+    _failure_hooks.append(fn)
+
+
+def remove_failure_hook(fn: FailureHook) -> None:
+    if fn in _failure_hooks:
+        _failure_hooks.remove(fn)
+
+
+def _failed(ieees: list[str], payload: dict, error: Exception, started: float) -> None:
+    for fn in list(_failure_hooks):
+        try:
+            fn(ieees, payload, error, started)
+        except Exception:
+            logger.exception("Device failure hook failed; continuing")
 
 
 async def _filter(ieees: list[str], payload: dict) -> dict:
@@ -112,7 +136,15 @@ async def set_device(bus: AsyncMqttBus, device_id: str, payload: dict, verify_st
     friendly_name = await resolve_friendly_name(bus, device_id)
     ieee = bus._device_registry.get(friendly_name, device_id)
     await _notify([ieee], payload)
-    payload = await _filter([ieee], payload)
+    started = time.monotonic()
+    try:
+        return await _send_and_confirm(bus, friendly_name, await _filter([ieee], payload), verify_state)
+    except Exception as e:
+        _failed([ieee], payload, e, started)
+        raise
+
+
+async def _send_and_confirm(bus: AsyncMqttBus, friendly_name: str, payload: dict, verify_state: bool) -> dict:
     topic = f"{bus.z2m_base}/{friendly_name}/set"
     requested = payload.get("state") if verify_state else None
     if requested not in ("ON", "OFF"):
@@ -157,5 +189,10 @@ async def set_group(bus: AsyncMqttBus, group_name: str, payload: dict) -> None:
         raise MqttDisconnected("MQTT Bus is disconnected")
     members = await group_members(bus, group_name)
     await _notify(members, payload)
-    payload = await _filter(members, payload)
-    await bus.client.publish(f"{bus.z2m_base}/{group_name}/set", json.dumps(payload))
+    started = time.monotonic()
+    try:
+        filtered = await _filter(members, payload)
+        await bus.client.publish(f"{bus.z2m_base}/{group_name}/set", json.dumps(filtered))
+    except Exception as e:
+        _failed(members, payload, e, started)
+        raise

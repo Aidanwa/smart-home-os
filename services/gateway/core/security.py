@@ -30,6 +30,14 @@ def decode_access_token(token: str) -> str | None:
         return payload.get("sub")
     except jwt.PyJWTError:
         return None
+
+def token_source(token: str) -> str | None:
+    """The signed `src` claim ("agent" in the cookies the agent makes), or None. For the history
+    only: it must never affect access."""
+    try:
+        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM]).get("src")
+    except jwt.PyJWTError:
+        return None
     
 
     

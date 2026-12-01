@@ -5,7 +5,8 @@ from sqlalchemy.future import select
 
 from shared.database.core import get_db, AsyncSessionLocal
 from shared.database.models import User
-from core.security import create_access_token, decode_access_token
+from core.origin import Origin
+from core.security import create_access_token, decode_access_token, token_source
 from core.api_tokens import bearer_from_header, resolve as resolve_api_token
 
 async def get_current_user(request: Request, db: AsyncSession = Depends(get_db)) -> User:
@@ -22,6 +23,17 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db))
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="API token not recognised (revoked?).")
             return await _active_user(db, user_uuid)
     return await get_session_user(request, db)
+
+
+async def get_origin(request: Request, user: User = Depends(get_current_user)) -> Origin:
+    """Who is making this request and how, for the history only (core/origin.py). Like
+    get_current_user, the cookie wins over an API token. "shortcut" means any API token."""
+    cookie = request.cookies.get("access_token")
+    if cookie:
+        cause = "assistant" if token_source(cookie) == "agent" else "app"
+    else:
+        cause = "shortcut"
+    return Origin(cause, actor_id=str(user.id))
 
 
 async def agent_cookie_for(request: Request) -> str | None:

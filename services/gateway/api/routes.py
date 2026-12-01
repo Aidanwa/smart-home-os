@@ -13,6 +13,8 @@ from shared.database.core import get_db
 
 from core.mqtt_bus import AsyncMqttBus
 from core import device_control
+from core.origin import Origin, acting_as
+from api.auth import get_origin
 from core.device_caps import caps_for as device_caps_for, unsupported
 from api.dependencies import get_mqtt_bus
 from api.models import (
@@ -128,6 +130,7 @@ async def set_device_state(
     request: DeviceSetRequest, 
     bus=Depends(get_mqtt_bus),
     access: Access = Depends(get_access),
+    origin: Origin = Depends(get_origin),
 ):
     """
     Publish a state change to a device and await hardware confirmation.
@@ -151,7 +154,8 @@ async def set_device_state(
             await device_control.send_device(bus, device_id, payload)
             return {"status": "sent", "device": device_id}
         # Awaits the device's next state publish; ON/OFF requests are checked against it.
-        result = await device_control.set_device(bus, device_id, payload)
+        with acting_as(origin):
+            result = await device_control.set_device(bus, device_id, payload)
 
         return {
             "status": "success",
@@ -509,6 +513,7 @@ async def set_group_state(
     request: DeviceSetRequest, 
     bus=Depends(get_mqtt_bus),
     access: Access = Depends(get_access),
+    origin: Origin = Depends(get_origin),
 ):
     """
     Broadcast a state change to a Zigbee group.
@@ -528,7 +533,8 @@ async def set_group_state(
 
     try:
         # Direct publish. No RPC await.
-        await device_control.set_group(bus, friendly_name, payload)
+        with acting_as(origin):
+            await device_control.set_group(bus, friendly_name, payload)
 
         return {
             "status": "command_sent",

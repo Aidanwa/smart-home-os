@@ -13,6 +13,7 @@ from sqlalchemy import select
 from shared.database.core import AsyncSessionLocal
 from shared.database.models import Routine, User
 from core.access import Access, VIEW, load_access
+from core.mqtt_bus import INTERNAL_KEYS
 
 logger = logging.getLogger(__name__)
 
@@ -93,7 +94,7 @@ async def filtered_stream(websocket: WebSocket, user: User, keepalive_s: float, 
                 continue
             out = await _visible(access, msg, owners)
             if out is not None:
-                await websocket.send_json(out)
+                await websocket.send_json({k: v for k, v in out.items() if k not in INTERNAL_KEYS})
     except WebSocketDisconnect:
         pass
     except asyncio.CancelledError:

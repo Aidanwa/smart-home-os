@@ -1,7 +1,8 @@
 # SQLAlchemy Tables
 import uuid
-from datetime import datetime
-from sqlalchemy import String, Boolean, DateTime, Numeric, ForeignKey, UniqueConstraint, Integer, Index, Text, text, true, false
+from datetime import date, datetime
+from sqlalchemy import (String, Boolean, BigInteger, Date, DateTime, Double, Numeric, ForeignKey, UniqueConstraint, Integer,
+                        Index, SmallInteger, Text, text, true, false)
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
@@ -241,3 +242,143 @@ class UserDeviceAccess(Base):
     user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     scope: Mapped[str] = mapped_column(String(100), primary_key=True)
     level: Mapped[str] = mapped_column(String(8), nullable=False)  # "view" | "control"
+
+
+# ---------------------------------------------------------------- history (gateway history/ package)
+# Times are UTC. Values are device-native (°C, mired, kWh, brightness 0-254; `contact` true = closed).
+# How long each table is kept: services/gateway/history/rollup.py.
+
+class HistorySeries(Base):
+    """One numeric property of one device. kind: gauge | counter (running kWh total) | setting
+    (brightness, warmth) | hourly (linkquality) | daily (battery, battery voltage)."""
+    __tablename__ = "history_series"
+    __table_args__ = (UniqueConstraint("ieee", "property", name="uq_history_series_ieee_property"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    ieee: Mapped[str] = mapped_column(String(64), nullable=False)
+    property: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    unit: Mapped[str | None] = mapped_column(String(16))
+
+
+class HistoryReading(Base):
+    """A 5-minute bucket that had at least one new report. avg is weighted by time; covered_s is how
+    much of the bucket is known. Settings only have `last`, and only when it changed."""
+    __tablename__ = "history_readings"
+    __table_args__ = (Index("ix_history_readings_bucket_brin", "bucket_start", postgresql_using="brin"),)
+
+    series_id: Mapped[int] = mapped_column(ForeignKey("history_series.id"), primary_key=True)
+    bucket_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    avg: Mapped[float | None] = mapped_column(Double)
+    min: Mapped[float | None] = mapped_column(Double)
+    max: Mapped[float | None] = mapped_column(Double)
+    last: Mapped[float] = mapped_column(Double, nullable=False)
+    covered_s: Mapped[int] = mapped_column(SmallInteger, server_default="0", nullable=False)
+
+
+class HistoryHourly(Base):
+    """Hourly summary of gauges and counters, plus the last linkquality. delta: energy used (kWh).
+    flags: 1 = the meter went down (reset), 2 = use from before a gap is counted here (after_gap)."""
+    __tablename__ = "history_hourly"
+
+    series_id: Mapped[int] = mapped_column(ForeignKey("history_series.id"), primary_key=True)
+    hour: Mapped[datetime] = mapped_column(DateTime(timezone=True), primary_key=True)
+    avg: Mapped[float | None] = mapped_column(Double)
+    min: Mapped[float | None] = mapped_column(Double)
+    max: Mapped[float | None] = mapped_column(Double)
+    last: Mapped[float] = mapped_column(Double, nullable=False)
+    covered_s: Mapped[int] = mapped_column(SmallInteger, server_default="0", nullable=False)
+    delta: Mapped[float | None] = mapped_column(Double)
+    flags: Mapped[int] = mapped_column(SmallInteger, server_default="0", nullable=False)
+
+
+class HistoryDailyValue(Base):
+    """The last value of a slow reading (battery) on a home-timezone day."""
+    __tablename__ = "history_daily_values"
+
+    series_id: Mapped[int] = mapped_column(ForeignKey("history_series.id"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    last: Mapped[float] = mapped_column(Double, nullable=False)
+
+
+class HistoryEvent(Base):
+    """A change (or a button press). subject: an IEEE address, "room:<id>" or "presence:<user id>".
+    origin: live | baseline (first seen, or changed while nothing was listening; `at` is when it was
+    noticed). cause is a best guess by timing, not an audit log: app | assistant | shortcut (any API
+    token) | routine | unknown. value/prev are JSON; no previous value is JSON null.
+    person_id (home/away only) is who it's about, actor_id who did it. Never store usernames here."""
+    __tablename__ = "history_events"
+    __table_args__ = (
+        Index("ix_history_events_subject_field_at", "subject", "field", "at"),
+        Index("ix_history_events_at", "at"),
+        Index("ix_history_events_person_id", "person_id"),
+        Index("ix_history_events_actor_id", "actor_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    event_uuid: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), unique=True, nullable=False)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    subject: Mapped[str] = mapped_column(String(64), nullable=False)
+    person_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    field: Mapped[str] = mapped_column(String(64), nullable=False)
+    value: Mapped[object] = mapped_column(JSONB, nullable=False)
+    prev: Mapped[object] = mapped_column(JSONB, nullable=False)
+    origin: Mapped[str] = mapped_column(String(16), nullable=False)
+    cause: Mapped[str] = mapped_column(String(16), server_default="unknown", nullable=False)
+    source: Mapped[str | None] = mapped_column(String(20))  # home/away: what the caller said it was
+    actor_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    routine_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))  # no FK: outlives the routine
+    routine_name: Mapped[str | None] = mapped_column(String(100))
+
+
+class HistoryGap(Base):
+    """A time nothing is known for. scope: "hub" | "zigbee" | an IEEE address. ended_at null = still
+    open (one per scope). Gaps in a scope never overlap."""
+    __tablename__ = "history_gaps"
+    __table_args__ = (
+        Index("ix_history_gaps_scope_started", "scope", "started_at"),
+        Index("uq_history_gaps_open", "scope", unique=True, postgresql_where=text("ended_at IS NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scope: Mapped[str] = mapped_column(String(64), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reason: Mapped[str] = mapped_column(String(32), nullable=False)
+
+
+class HistoryDeviceDaily(Base):
+    """How long a light or plug was on during a home-timezone day (23-25 h). Lights and plugs only:
+    never people, rooms, motion or presence."""
+    __tablename__ = "history_device_daily"
+
+    ieee: Mapped[str] = mapped_column(String(64), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    on_s: Mapped[int] = mapped_column(Integer, nullable=False)
+    unknown_s: Mapped[int] = mapped_column(Integer, nullable=False)
+    changes: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class HistorySubject(Base):
+    """Last known name of a device or room in the history (never people), and when it was removed."""
+    __tablename__ = "history_subjects"
+
+    subject: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    on_time: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)  # gets daily totals
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HistoryStatus(Base):
+    """The recorder's own bookkeeping (one row, id 1)."""
+    __tablename__ = "history_status"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    last_alive: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))  # clean stop; null while running
+    # Summaries are finished up to here. Late data or a gap found later moves them back.
+    hourly_done_to: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    daily_done_to: Mapped[date] = mapped_column(Date, nullable=False)
+    # Days before this are never rebuilt (moved up when the home timezone changes).
+    daily_floor: Mapped[date] = mapped_column(Date, nullable=False)
+    timezone: Mapped[str] = mapped_column(String(50), nullable=False)
