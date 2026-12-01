@@ -1,5 +1,7 @@
+import json
 import logging
 import os
+import re
 from typing import List, Dict, Any, Optional, AsyncGenerator
 from httpcore import stream
 from openai import AsyncOpenAI
@@ -7,6 +9,40 @@ from openai import AsyncOpenAI
 from .base import BaseLLMProvider
 
 logger = logging.getLogger(__name__)
+
+# Built-in tool calls (searches and opened pages) allowed in one response.
+MAX_WEB_CALLS = 5
+
+
+def _web_call_args(item: Any) -> str:
+    """What a web_search_call did, as JSON for the chat's tool chip."""
+    action = getattr(item, "action", None)
+    kind = getattr(action, "type", None)
+    if kind == "search":
+        queries = getattr(action, "queries", None) or [getattr(action, "query", None)]
+        return json.dumps({"action": kind, "queries": [q for q in queries if q]})
+    if kind:
+        return json.dumps({"action": kind, "url": getattr(action, "url", None)})
+    return "{}"
+
+
+def _missing_sources(item: Any) -> str:
+    """A Markdown list of a message's cited pages that its text doesn't already link to. OpenAI
+    requires clickable sources, and the model doesn't always write the links itself."""
+    text, cited = "", {}
+    for part in getattr(item, "content", None) or []:
+        text += getattr(part, "text", None) or ""
+        for a in getattr(part, "annotations", None) or []:
+            if getattr(a, "type", None) == "url_citation" and a.url.startswith(("https://", "http://")):
+                cited.setdefault(a.url, a.title or "")
+    links = []
+    for url, title in cited.items():
+        if url not in text:
+            label = re.sub(r"[\[\]\\\s]+", " ", title).strip() or "Source"
+            safe_url = re.sub(r"[<>\s]", "", url)
+            links.append(f"[{label}](<{safe_url}>)")
+    return "\n\nSources: " + ", ".join(links) if links else ""
+
 
 class OpenAIProvider(BaseLLMProvider):
     """
@@ -22,6 +58,7 @@ class OpenAIProvider(BaseLLMProvider):
         self, 
         messages: List[Dict[str, Any]], 
         tools: Optional[List[Dict[str, Any]]] = None,
+        web_search: bool = False,
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """
         Streams the response using the Responses API.
@@ -54,6 +91,9 @@ class OpenAIProvider(BaseLLMProvider):
                     "parameters": tool.get("parameters", {}),
                 })
 
+        if web_search:
+            formatted_tools.append({"type": "web_search", "search_context_size": "low"})
+
         # Build the payload
         kwargs = {
             "model": self.model,
@@ -65,6 +105,10 @@ class OpenAIProvider(BaseLLMProvider):
 
         if formatted_tools:
             kwargs["tools"] = formatted_tools
+        if web_search:
+            kwargs["max_tool_calls"] = MAX_WEB_CALLS  # built-in tools only, not our functions
+            # Needed to send a search back to the model with store=False (see replay below)
+            kwargs["include"] = ["reasoning.encrypted_content"]
 
         logger.debug(f"Initiating streaming response with model {self.model}.")
         try:
@@ -74,6 +118,8 @@ class OpenAIProvider(BaseLLMProvider):
             # We need to accumulate tool calls because they stream in chunks
             accumulated_tool_calls = {}
             final_response_id = None
+            output_items = []
+            searched = False
 
             async for chunk in stream:
                 # 1. Grab the response ID (It arrives on the initial 'response.created' event)
@@ -100,6 +146,21 @@ class OpenAIProvider(BaseLLMProvider):
                             "name": chunk.item.name,
                             "arguments": ""
                         }
+                    elif hasattr(chunk, 'item') and chunk.item.type == "web_search_call":
+                        searched = True
+                        yield {"type": "web_search", "call_id": chunk.item.id, "arguments": "{}", "status": "pending"}
+
+                elif chunk.type == "response.output_item.done":
+                    output_items.append(chunk.item)
+                    if chunk.item.type == "web_search_call":
+                        yield {
+                            "type": "web_search", "call_id": chunk.item.id, "arguments": _web_call_args(chunk.item),
+                            "status": "completed", "ok": chunk.item.status != "failed",
+                        }
+                    elif chunk.item.type == "message":
+                        sources = _missing_sources(chunk.item)
+                        if sources:
+                            yield {"type": "text_chunk", "content": sources}
 
                 elif chunk.type == "response.function_call_arguments.delta":
                     tc_id = chunk.item_id
@@ -108,10 +169,19 @@ class OpenAIProvider(BaseLLMProvider):
 
             # Once the stream ends, yield the final tool calls if any exist
             if accumulated_tool_calls:
+                # After a search, send back everything the model produced, in order, so it still has
+                # the results once our tools have run. Our calls keep the IDs their outputs use.
+                replay = None
+                if searched:
+                    replay = [
+                        accumulated_tool_calls.get(item.id) or item.model_dump(mode="json", exclude_none=True)
+                        for item in output_items
+                    ]
                 yield {
                     "type": "tool_calls",
                     "response_id": final_response_id,
-                    "message": list(accumulated_tool_calls.values())
+                    "message": list(accumulated_tool_calls.values()),
+                    "replay": replay,
                 }
             else:
                 # If no tools were called, signal completion

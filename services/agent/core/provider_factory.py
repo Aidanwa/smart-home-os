@@ -3,15 +3,29 @@
 It abstracts away the logic of determining which provider to use and how to fetch the necessary API keys"""
 import os
 import logging
+import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+from shared.database.core import AsyncSessionLocal
 from shared.database.models import UserPreference, UserSecret
 from providers.openai import OpenAIProvider
 from providers.base import BaseLLMProvider
 from shared.security import decrypt_secret
 
 logger = logging.getLogger(__name__)
+
+async def web_search_enabled(user_id: str) -> bool:
+    """Has this user turned on web search (Settings → Agent)? Off by default."""
+    try:
+        async with AsyncSessionLocal() as session:
+            settings = await session.scalar(
+                select(UserPreference.agent_settings).where(UserPreference.user_id == uuid.UUID(user_id)))
+        return (settings or {}).get("web_search") is True
+    except Exception as e:
+        logger.warning(f"Couldn't read the web search setting: {e}")
+        return False
+
 
 async def build_llm_provider(user_id: str, db: AsyncSession) -> BaseLLMProvider:
     """

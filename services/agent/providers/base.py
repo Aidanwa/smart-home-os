@@ -11,7 +11,7 @@ class BaseLLMProvider(ABC):
         self, 
         messages: List[Dict[str, Any]], 
         tools: Optional[List[Dict[str, Any]]] = None,
-        previous_response_id: Optional[str] = None
+        web_search: bool = False,
     ) -> AsyncGenerator[Dict[str, Any], None]:
         """
         Streams the response from the LLM.
@@ -19,7 +19,10 @@ class BaseLLMProvider(ABC):
         Yields:
             Dicts representing either text chunks or completed tool calls:
             - {"type": "text_chunk", "content": "..."}
-            - {"type": "tool_calls", "response_id": "...", "tool_calls": [...]}
+            - {"type": "web_search", "call_id": "...", "arguments": "{...}", "status": "pending"|"completed", "ok": bool}
+              (the provider runs the search itself; this only reports it)
+            - {"type": "tool_calls", "response_id": "...", "message": [...], "replay": [...] or None}
+              (replay: what to send back instead of message for the rest of this request)
             - {"type": "done", "response_id": "..."}
         """
         pass

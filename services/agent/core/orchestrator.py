@@ -3,6 +3,7 @@ import logging
 import json
 from typing import Callable, List, Dict, Any, AsyncGenerator, Tuple
 from core.memory import MemoryManager
+from core.provider_factory import web_search_enabled
 from tools.weather_service import WeatherService
 from tools.gateway_api import GatewayClient
 from tools.spotify_service import SpotifyService
@@ -37,6 +38,12 @@ logger = logging.getLogger(__name__)
 # Tools whose calls change Spotify playback, so the cached "now playing" context must be refetched.
 SPOTIFY_STATE_TOOLS = {"spot_play", "spot_ctrl", "spot_queue"}
 
+WEB_SEARCH_NOTE = (
+    "\n\nWeb search is on. Use it for current or outside information, not for this home's devices, weather or "
+    "music. Cite web information with inline Markdown links. Never put names, street addresses, coordinates "
+    "or who's home in a search."
+)
+
 class SmartHomeOrchestrator:
     def __init__(
         self,
@@ -50,7 +57,9 @@ class SmartHomeOrchestrator:
         ephemeral: bool = False,
         prompt_suffix: str = "",
         excluded_tools: frozenset = frozenset(),
+        allow_web_search: bool = False,
     ):
+        # allow_web_search: offer it if the user has turned it on (chat, not routine runs).
         # ephemeral: don't read or write the user's chat history (routine runs).
         # prompt_suffix: appended to the system prompt. excluded_tools: never offered or run.
         self.llm = llm_provider
@@ -65,6 +74,8 @@ class SmartHomeOrchestrator:
         self.ephemeral = ephemeral
         self.prompt_suffix = prompt_suffix
         self.max_iterations = 5
+        self.allow_web_search = allow_web_search
+        self.web_search = False  # set for each request from the user's setting
 
         # --- System-Level Caches ---
         self._system_weather_cache: str | None = None
@@ -142,7 +153,7 @@ class SmartHomeOrchestrator:
             weatherinfo=current_weather,
             spotifyinfo=current_spotify,
             timeinfo=time_str,
-        ) + self.prompt_suffix
+        ) + (WEB_SEARCH_NOTE if self.web_search else "") + self.prompt_suffix
 
         return instructions, current_weather, current_spotify
 
@@ -195,6 +206,9 @@ class SmartHomeOrchestrator:
             progress["text"] = ""
 
     async def _process_intent_stream(self, user_id: str, user_text: str, progress: Dict[str, Any]) -> AsyncGenerator[Dict[str, Any], None]:
+        # Read for every message: one orchestrator serves a whole chat connection.
+        self.web_search = self.allow_web_search and await web_search_enabled(user_id)
+
         # 1. First Run: Pass None for caches to force a full fetch of all contexts
         instructions, cached_weather, cached_spotify = await self._build_system_prompt(
             user_id=user_id,
@@ -208,7 +222,9 @@ class SmartHomeOrchestrator:
             self.tools_schema = self._tools_for(await self.spotify.check_credentials(user_id))
         logger.debug(f"Tools schema for user {user_id}: {[tool['name'] for tool in self.tools_schema]}")
         # 2. Retrieve Pruned History
-        history = [] if self.ephemeral else self.memory.get_history(user_id)
+        # "tool_call" items (web searches) are only there for the chat to show.
+        history = [] if self.ephemeral else [
+            m for m in self.memory.get_history(user_id) if m.get("type") != "tool_call"]
 
         # Start message array with System, then History, then the New Query
         current_messages = [{"role": "system", "content": instructions}]
@@ -224,7 +240,8 @@ class SmartHomeOrchestrator:
 
             stream = self.llm.generate_stream(
                 messages=current_messages,
-                tools=self.tools_schema
+                tools=self.tools_schema,
+                web_search=self.web_search,
             )
 
             accumulated_text = ""
@@ -235,6 +252,13 @@ class SmartHomeOrchestrator:
                     accumulated_text += chunk["content"]
                     progress["text"] = accumulated_text
                     yield chunk
+
+                elif chunk["type"] == "web_search":
+                    event = {**chunk, "type": "tool_call", "name": "web_search"}
+                    if chunk["status"] == "completed":
+                        event["error"] = None if chunk["ok"] else "The web search failed."
+                        self._remember(user_id, event)
+                    yield event
 
                 elif chunk["type"] == "error":
                     yield {"type": "text_chunk", "content": f"\n[Error: {chunk['content']}]"}
@@ -253,7 +277,7 @@ class SmartHomeOrchestrator:
                 elif chunk["type"] == "tool_calls":
                     tool_calls = chunk.get("message", [])
 
-                    current_messages.extend(tool_calls)
+                    current_messages.extend(chunk.get("replay") or tool_calls)
                     progress["text"] = ""  # text before tool calls isn't kept in history either
                     for msg in tool_calls:
                         self._remember(user_id, msg)

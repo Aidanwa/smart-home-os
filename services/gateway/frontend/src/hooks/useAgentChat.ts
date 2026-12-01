@@ -145,7 +145,7 @@ function useAgentChatState(enabled: boolean, visible: boolean) {
                     const m = next[i];
                     const same = p.call_id ? m.callId === p.call_id : m.toolName === p.name;
                     if (m.sender === 'tool' && m.status === 'pending' && same) {
-                      next[i] = { ...m, status: 'completed', ok: p.ok as boolean | undefined, error: p.error as string | null | undefined };
+                      next[i] = { ...m, status: 'completed', toolArgs: (p.arguments as string | undefined) ?? m.toolArgs, ok: p.ok as boolean | undefined, error: p.error as string | null | undefined };
                       break;
                     }
                   }

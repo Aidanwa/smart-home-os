@@ -129,6 +129,7 @@ async def get_orchestrator(db: AsyncSession = Depends(get_db)):
             weather_service=weather_service,
             spotify_service=spotify_service,
             system_prompt_tmpl=SYSTEM_PROMPT,
-            tool_map=TOOL_REGISTRY
+            tool_map=TOOL_REGISTRY,
+            allow_web_search=True,
         )
     return build

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { Bot, KeyRound, Server } from 'lucide-react';
+import { Bot, Globe, KeyRound, Server } from 'lucide-react';
 import { toast } from 'sonner';
 import { request } from '../../lib/api';
 
@@ -18,6 +18,7 @@ export function AgentSettings() {
   const [provider, setProvider] = useState('openai');
   const [model, setModel] = useState('gpt-5-mini');
   const [useSystemKey, setUseSystemKey] = useState(true);
+  const [webSearch, setWebSearch] = useState(false);
   const [hasCustomKey, setHasCustomKey] = useState(false);
   const [apiKey, setApiKey] = useState('');
   
@@ -37,6 +38,8 @@ export function AgentSettings() {
           if (agentPrefs.model) setModel(agentPrefs.model);
           if (agentPrefs.use_system_api_key !== undefined) setUseSystemKey(agentPrefs.use_system_api_key);
           
+          setWebSearch(agentPrefs.web_search === true);
+
           // Read explicitly from the JSONB data
           if (agentPrefs.has_custom_api_key !== undefined) setHasCustomKey(agentPrefs.has_custom_api_key);
         }
@@ -91,6 +94,7 @@ export function AgentSettings() {
             model,
             use_system_api_key: useSystemKey,
             has_custom_api_key: willHaveCustomKey,
+            web_search: webSearch,
           }
         })
       }));
@@ -143,6 +147,26 @@ export function AgentSettings() {
               ))}
             </select>
           </div>
+        </div>
+
+        <div className="p-4 bg-neutral-950 border border-neutral-800 rounded-xl flex items-center gap-3">
+          <div className="w-8 h-8 shrink-0 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center">
+            <Globe size={14} className="text-neutral-400" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-sm font-medium text-neutral-200">Web search</h3>
+            <p className="text-xs text-neutral-500">Lets the assistant search the web in chat and Siri, but not in routines. OpenAI charges about 1¢ per search, plus tokens.</p>
+          </div>
+          <label className="relative inline-flex items-center cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              className="sr-only peer"
+              aria-label="Web search"
+              checked={webSearch}
+              onChange={() => setWebSearch(!webSearch)}
+            />
+            <div className="w-9 h-5 bg-neutral-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-neutral-300 after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-500"></div>
+          </label>
         </div>
 
         {/* Authentication Context Section */}

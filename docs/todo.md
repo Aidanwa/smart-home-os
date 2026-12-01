@@ -15,6 +15,7 @@ User-made labels for grouping routines beyond the built-in "when it runs" and "r
 Built, but nobody has seen it work for real yet:
 
 - **Notifications, the untested parts.** Confirmed so far: turning them on in the iPhone app, the test send, the Notify action, and Ask the agent replies. Not yet seen: the routine failed/missed/partial alerts, tapping one to open that routine's history, and one-time reminders made by the agent ("remind me at 6 to take the bins out").
+- **Web search in the agent** (OpenAI's built-in tool, Settings → Agent). Only checked against a simulated stream, with no real OpenAI calls. Not yet seen: each model offered in Settings searching, source links and the search chips in chat, a Siri answer without links, and a request that searches and then uses another tool ("look up a good warmth for reading and set the lamp to it"), which sends the search back to OpenAI with `store=False`.
 
 ## Testing
 
@@ -57,8 +58,6 @@ The gateway records readings, changes, gaps and causes (CLAUDE.md, "History"), b
 ### Assistant (agent)
 
 - More LLM providers: Claude, Gemini, local Ollama (only OpenAI exists; `core/provider_factory.py`).
-- A web search tool.
-- Use the user's location, e.g. from their IP.
 - Token tracking with cost analytics, and prices shown next to each model in Settings.
 - Better prompting in general.
 

@@ -181,7 +181,7 @@ class WeatherService:
             if home and home.weather_grid and home.weather_grid.get("gridId"):
                 return None, None, (home.weather_grid["gridId"], home.weather_grid["gridX"], home.weather_grid["gridY"])
             else:
-                raise ValueError("Home profile is not configured yet. Prompt the user to update their physical address in settings, or provide explicit 'lat,lon' coordinates.")
+                raise ValueError("Home profile is not configured yet. Ask the user to set their address in Settings → Home. Don't ask for their address or coordinates in chat.")
 
         if "," in location:
             lat_s, lon_s = location.split(",", 1)
@@ -256,4 +256,5 @@ class WeatherService:
 
         except Exception as e:
             logger.error(f"WeatherTool error: {e}", exc_info=True)
-            return {"status": "error", "message": str(e)}
+            # Not str(e): HTTP errors quote the URL, which has the home's NWS grid square, and this goes to the model.
+            return {"status": "error", "message": "Couldn't get the forecast from weather.gov (it only covers the US)."}

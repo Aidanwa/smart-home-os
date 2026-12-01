@@ -4,6 +4,7 @@ import logging
 import json
 import jwt
 import os
+import re
 from http.cookies import SimpleCookie
 from fastapi import (
     APIRouter, WebSocket, WebSocketDisconnect, Depends, 
@@ -23,6 +24,16 @@ router = APIRouter(prefix="/api/agent", tags=["Agentic Chat"])
 
 from shared.security import JWT_SECRET_KEY  # raises at startup if unset
 ALGORITHM = "HS256"
+
+_MD_LINK = r"\[([^\[\]]*)\]\((?:<[^<>]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)\)"
+
+
+def _without_links(text: str) -> str:
+    """A reply for Siri to read out: no source links (the app's chat history keeps them)."""
+    text = re.sub(r"\n\nSources: \[[^\n]*", "", text)
+    text = re.sub(rf"\s*\({_MD_LINK}(?:[,;]?\s*{_MD_LINK})*\)", "", text)
+    return re.sub(_MD_LINK, r"\1", text).strip()
+
 
 # Cryptographic Token Extraction Helper
 def extract_user_id_from_cookie(cookie_string: Optional[str]) -> str:
@@ -226,7 +237,7 @@ async def chat_sync(
         async for chunk in orchestrator.process_intent_stream(user_id, user_text):
             if chunk["type"] == "text_chunk":
                 full_response += chunk["content"]
-        return ChatResponse(response=full_response)
+        return ChatResponse(response=_without_links(full_response) if body.voice else full_response)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

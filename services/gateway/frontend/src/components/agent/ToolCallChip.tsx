@@ -60,6 +60,14 @@ function describeToolCall(name: string, rawArgs?: string): string {
       return 'Updated what it remembers';
     }
     case 'get_weather': return 'Checked the weather';
+    case 'web_search': {
+      // The query only arrives once the search is done.
+      if (a.action === 'open_page' || a.action === 'find_in_page') {
+        try { return `Read ${new URL(str(a.url)).hostname.replace(/^www\./, '')}`; } catch { return 'Read a web page'; }
+      }
+      const queries = Array.isArray(a.queries) ? a.queries.map(str).filter(Boolean) : [];
+      return queries.length ? `Searched the web for ${listNames(queries.map(q => `“${q}”`))}` : 'Web search';
+    }
     case 'rt_format': return 'Looked up the routine format';
     case 'rt_list': return 'Listed routines';
     case 'rt_save': {

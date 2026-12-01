@@ -138,6 +138,9 @@ Records what happens in the house. There's no UI, read API or assistant access y
 - A per-request `SmartHomeOrchestrator` with a per-user provider. Only OpenAI is implemented (Responses API, `store=False`).
 - To call the gateway it mints a 5-minute user JWT. The loop runs up to 5 iterations; the system prompt is rebuilt each time from devices (`_HIDDEN_ATTRIBUTES` keeps settings out), rooms, day-curve status, home profile, weather, Spotify and memory facts.
 - Chat history is in-process (1 h) and lost on restart. Long-term facts are in `user_preferences.agent_settings.user_memory`.
+- **Web search** is OpenAI's built-in `web_search` tool in the main chat call, not a `TOOL_REGISTRY` tool. Each person turns it on in Settings → Agent (`agent_settings.web_search`, off by default, read for every message). Chat and Siri can use it, but routine runs can't (`allow_web_search`). At most `MAX_WEB_CALLS` searches and opened pages per response.
+  - OpenAI requires clickable sources: the provider adds a "Sources:" line for cited pages the reply doesn't link to. Siri replies (`voice: true`) have links removed; the chat history keeps them.
+  - When a response searches and also calls our tools, its full output (`replay`, including encrypted reasoning) is sent back for the rest of that request only. Searches stay in chat history as display-only `tool_call` items, which are never sent to the model.
 - **Adding a tool:**
   1. Add its schema in `tools/schema.py`.
   2. Register it in `TOOL_REGISTRY` (`api/dependencies.py`).
