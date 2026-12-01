@@ -15,7 +15,7 @@ User-made labels for grouping routines beyond the built-in "when it runs" and "r
 Built, but nobody has seen it work for real yet:
 
 - **Notifications, the untested parts.** Confirmed so far: turning them on in the iPhone app, the test send, the Notify action, and Ask the agent replies. Not yet seen: the routine failed/missed/partial alerts, tapping one to open that routine's history, and one-time reminders made by the agent ("remind me at 6 to take the bins out").
-- **Web search in the agent** (OpenAI's built-in tool, Settings → Agent). Only checked against a simulated stream, with no real OpenAI calls. Not yet seen: each model offered in Settings searching, source links and the search chips in chat, a Siri answer without links, and a request that searches and then uses another tool ("look up a good warmth for reading and set the lamp to it"), which sends the search back to OpenAI with `store=False`.
+- **Web search in the agent** (OpenAI's built-in tool, Settings → Agent). Confirmed 2026-11-30 with real OpenAI calls on all three models in Settings, using a fake lamp tool: searching, links in plain search replies, and searching then calling a tool and finishing the reply. Not yet seen: the toggle and search chips in the app, a real device action after a search, and a Siri answer without links. **Known gap:** a reply after a search and then a tool call can have no source links (seen on gpt-5.4-mini), because the citations only come with text written in the same response as the search. OpenAI requires links, so keep the sources from the search and add them to the final reply.
 
 ## Testing
 
@@ -63,9 +63,31 @@ The gateway records readings, changes, gaps and causes (CLAUDE.md, "History"), b
 
 ### Voice
 
-- Edge devices around the house: always-listening wake word, with spoken replies (STT and TTS).
-- Faster voice input over a WebSocket instead of one upload per recording.
-- Cheapest edge device for the wake-word idea: a Pi Zero 2 W with a mic running openWakeWord, sending audio to the existing Whisper endpoint (ESP32-S3 boards expect Home Assistant's protocol).
+**Parked (2026-11-30).** Don't run more voice tests, or any live OpenAI test, unless Aidan asks. The goal is a cheap speaker in several rooms, with a reliable wake word and spoken replies. Nothing is built, and no speaker has been tested. Prices and firmware notes are from 2026-11-30, so recheck them.
+
+- **Pi 4 speed, using computer-generated test clips (about 3 s each, 16 clips per condition).** Errors are wrong words for clear / noise / echo + noise, and include formatting such as "6.30" for "six thirty". Real voices and real mics weren't tested. The app was nearly idle, and Zigbee2MQTT didn't restart.
+  - Whisper `tiny.en` (used now): 2.3–2.7 s, 1% / 4% / 6%, 345 MB. It sometimes changed the meaning ("dimmer" became "different").
+  - `base.en`: 4.5–4.6 s, 3% / 3% / 2%, 463 MB. `small.en`: 14–15 s, 955 MB, no errors, but only 4 clips per condition. Both are too slow.
+  - Piper TTS (1.8.0, GPL-3.0): the first audio was ready in 0.3–0.8 s, using about 265 MB. Each second of speech took 0.36 s to make with `en_US-lessac-medium` and 0.26 s with `en_US-amy-low`. Loading takes about 6 s, so keep it loaded. Not done: choose a voice, check its license, and time the FLAC conversion.
+  - Total: about 3.4–4.3 s, including an assumed 0.8 s to notice the end of speech, plus the assistant and network. The assistant's delay **wasn't measured** because OpenAI had no credits.
+- **Make replies faster first** (goal: 3–4 s in total). Try speech-to-text made for short commands (goal: under 1 s), handle simple device commands without the LLM, and start speaking once the first sentence is ready. Cloud speech-to-text would send recordings off the network, so it needs Aidan's OK. Faster voice input over a WebSocket, instead of one upload per recording, would also help.
+- **Speakers, in the order to try them.** Buy one returnable unit first.
+  1. **Waveshare ESP32-S3-AUDIO-Board-EN** (no battery, $16–18 plus shipping). Owners report that it comes with a speaker, and one says a case too, but the package list doesn't mention either. Use [jyoushiki's firmware](https://github.com/jyoushiki/esphome-waveshare-esp32-s3-audio-va), which has echo cancellation and four wake words, and start with only "OK Nabu". Mute is software only. Owner reports are mixed (quiet mic, trouble with music, crashes on some firmware). The ready-made firmware has no API encryption, no update password was found, and its `start_va` action can turn on the mic. For daily use, build our own on the PC with a key and update password for each board and without that action.
+  2. **Home Assistant Voice Preview Edition** ($59–69; ameriDroid had it on preorder with no date). It has an XMOS audio chip, a physical mic mute and an encrypted API. Its wake word isn't perfect either. One reviewer, without giving a test method, reported missing under 5% at 3 m in a quiet room and 20–25% with a range hood on.
+  3. **Pi Zero 2 W** with a mic and speaker, running openWakeWord. This gives the most control and takes the most setup.
+  - **Not PineVoice** ($50) for wake words. It uses Wyoming, which is simpler to connect but has no login or encryption. No echo cancellation was found, one owner's wake word never worked, and reports conflict on whether retail units can be reflashed. It could still work as a push-to-talk speaker.
+- **Home Assistant probably isn't needed** for the first two. Both use ESPHome's native API (port 6053), which `aioesphomeapi` can use, and it can also set the Voice Preview Edition's encryption key. [voice-esp32-openclaw](https://github.com/darrenjrobinson/voice-esp32-openclaw) (MIT) does this on an ESP32-S3-BOX-3, but no example was found for either of these two. Only one voice client can connect to a speaker at a time. On the Waveshare and Voice Preview Edition, wake words start only once one connects, so they stop working if the hub is down.
+- **What we'd build:** a separate voice service with CPU and memory limits. It would:
+  - reconnect to speakers, notice the end of speech and limit recording length;
+  - handle STT and TTS, and reuse the agent's `voice=true` reply mode if it fits;
+  - serve replies as 48 kHz mono FLAC with a `Content-Length` (the example's speaker rejected chunked responses), using short-lived random links on a LAN-only port. Only the gateway publishes a port today, so this needs Aidan's OK;
+  - know each speaker's room, and choose one when several hear the wake word (owners report 2–4 answering at once);
+  - use a limited account with no access to fitness data or personal memory, and confirm sensitive actions. Keep speakers on a trusted network with no internet access.
+- **Before buying more,** suggested targets for one speaker:
+  - Wake word: at least 18 of 20 tries at 3, 6 and 10 ft in a quiet room, and 16 of 20 with music or TV on. Test music from the speaker itself and from another speaker separately, because echo cancellation only removes its own sound.
+  - At most one false alarm a day, over several days with normal TV use.
+  - 20 replies in a row without cutting out, freezing or setting off its own wake word.
+  - Reconnects after the Wi-Fi, hub or speaker restarts, and runs for several days without crashing. Then test two speakers together.
 
 ### Devices and Zigbee
 
