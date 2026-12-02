@@ -382,3 +382,170 @@ class HistoryStatus(Base):
     # Days before this are never rebuilt (moved up when the home timezone changes).
     daily_floor: Mapped[date] = mapped_column(Date, nullable=False)
     timezone: Mapped[str] = mapped_column(String(50), nullable=False)
+
+
+# ---------------------------------------------------------------- health (gateway health/ package)
+# Private to each person: only their own routes read it (never admins), and the assistant only when
+# that person turns it on. Values are in one unit per metric (health/metrics.py): kg, m, mg, minutes.
+# Times are UTC; local_date is the day it counts towards, in the time zone it was logged in.
+# Every row is deleted with its account.
+
+class HealthProfile(Base):
+    """Whether health is on for this person (Settings → Account; off by default), what the scale's
+    body composition formula needs, scale matching, and goals."""
+    __tablename__ = "health_profiles"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    height_cm: Mapped[float | None] = mapped_column(Double)
+    birth_date: Mapped[date | None] = mapped_column(Date)
+    sex: Mapped[str | None] = mapped_column(String(8))  # "male" | "female" (the formula's two options)
+    uses_scale: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    scale_margin_kg: Mapped[float] = mapped_column(Double, default=3.0, server_default="3", nullable=False)
+    start_weight_kg: Mapped[float | None] = mapped_column(Double)  # seeds matching before any weigh-in
+    goals: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}", nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class HealthScaleReading(Base):
+    """One weigh-in exactly as the scale sent it. id comes from the scale service, so a resend is
+    the same row. user_id null = unclaimed (deleted after 7 days). declined_by: user ids who said
+    "not me", so it isn't offered to them again."""
+    __tablename__ = "health_scale_readings"
+    __table_args__ = (Index("ix_health_scale_readings_user_measured", "user_id", "measured_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    measured_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    weight_kg: Mapped[float] = mapped_column(Double, nullable=False)
+    impedance: Mapped[int | None] = mapped_column(Integer)
+    model: Mapped[str | None] = mapped_column(String(32))
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    assigned_by: Mapped[str | None] = mapped_column(String(8))  # "auto" | "claim"
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    declined_by: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)
+
+
+class HealthSample(Base):
+    """One reading of a metric (health/metrics.py): a weight, a day's steps, a coffee, a mood score.
+    dedupe_key: resending the same key replaces the value (an iPhone Shortcut resending a day's
+    steps). weighin_id: calculated from that weigh-in, removed with it. deleted_at: soft delete,
+    purged after 30 days."""
+    __tablename__ = "health_samples"
+    __table_args__ = (
+        Index("ix_health_samples_user_metric_start", "user_id", "metric", "start_at"),
+        Index("ix_health_samples_user_date", "user_id", "local_date"),
+        Index("uq_health_samples_user_key", "user_id", "dedupe_key", unique=True,
+              postgresql_where=text("dedupe_key IS NOT NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    metric: Mapped[str] = mapped_column(String(32), nullable=False)
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    value: Mapped[float] = mapped_column(Double, nullable=False)
+    label: Mapped[str | None] = mapped_column(String(50))
+    source: Mapped[str] = mapped_column(String(16), nullable=False)  # scale | shortcut | app | assistant | derived
+    local_date: Mapped[date] = mapped_column(Date, nullable=False)
+    tz: Mapped[str] = mapped_column(String(50), nullable=False)
+    dedupe_key: Mapped[str | None] = mapped_column(String(128))
+    weighin_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("health_scale_readings.id", ondelete="CASCADE"), index=True)
+    formula: Mapped[str | None] = mapped_column(String(32))  # body composition: which calculation made it
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class HealthExercise(Base):
+    """One person's exercise list. The defaults (health/exercises.py) are copied in on first use,
+    so each person can rename, recategorise or hide them. kind: strength | cardio."""
+    __tablename__ = "health_exercises"
+    __table_args__ = (UniqueConstraint("user_id", "name", name="uq_health_exercises_user_name"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    category: Mapped[str | None] = mapped_column(String(16))  # push | pull | legs | core | full_body | cardio
+    equipment: Mapped[str | None] = mapped_column(String(16))
+    primary_muscles: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)
+    secondary_muscles: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)
+    builtin_key: Mapped[str | None] = mapped_column(String(48))
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class HealthWorkout(Base):
+    """A training session: its exercises are HealthWorkoutEntry rows."""
+    __tablename__ = "health_workouts"
+    __table_args__ = (Index("ix_health_workouts_user_started", "user_id", "started_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    local_date: Mapped[date] = mapped_column(Date, nullable=False)
+    tz: Mapped[str] = mapped_column(String(50), nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class HealthWorkoutEntry(Base):
+    """One exercise in a workout. effort: 1-10 for the exercise as a whole. Cardio has distance and
+    duration (pace is worked out from them); strength has HealthSet rows."""
+    __tablename__ = "health_workout_entries"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    workout_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("health_workouts.id", ondelete="CASCADE"), nullable=False, index=True)
+    exercise_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("health_exercises.id", ondelete="RESTRICT"), nullable=False, index=True)
+    position: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    effort: Mapped[int | None] = mapped_column(SmallInteger)
+    distance_m: Mapped[float | None] = mapped_column(Double)
+    duration_s: Mapped[int | None] = mapped_column(Integer)
+    notes: Mapped[str | None] = mapped_column(Text)
+
+
+class HealthSet(Base):
+    """One set of a strength exercise."""
+    __tablename__ = "health_sets"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    entry_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("health_workout_entries.id", ondelete="CASCADE"), nullable=False, index=True)
+    position: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    reps: Mapped[int | None] = mapped_column(SmallInteger)
+    weight_kg: Mapped[float | None] = mapped_column(Double)
+    effort: Mapped[int | None] = mapped_column(SmallInteger)
+
+
+class HealthJournal(Base):
+    """One journal entry per person per day. The text is encrypted (health/crypto.py); the word
+    count is kept readable so reminders and recaps can tell whether the day's page was written."""
+    __tablename__ = "health_journal"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    local_date: Mapped[date] = mapped_column(Date, primary_key=True)
+    body_enc: Mapped[str] = mapped_column(Text, nullable=False)
+    word_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+
+class HealthPhoto(Base):
+    """A progress photo. The image is an encrypted file (health/photos.py) named file_name; the
+    database has no image data. angle: front | side | back | other."""
+    __tablename__ = "health_photos"
+    __table_args__ = (Index("ix_health_photos_user_taken", "user_id", "taken_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    taken_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    local_date: Mapped[date] = mapped_column(Date, nullable=False)
+    angle: Mapped[str | None] = mapped_column(String(8))
+    weighin_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("health_scale_readings.id", ondelete="SET NULL"))
+    content_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    file_name: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

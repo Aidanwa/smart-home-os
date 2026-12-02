@@ -112,6 +112,9 @@ class AsyncMqttBus:
         self.z2m_online: Optional[bool] = None
         # Called with ("mqtt" | "z2m", up) when that connection's status is reported (history recorder)
         self._status_listeners: list[Callable[[str, bool], None]] = []
+        # Non-Zigbee topics (exact names) -> a handler given the raw payload, e.g. the scale's
+        # weigh-ins (health/service.py). Must not block: start a task for slow work.
+        self._topic_handlers: Dict[str, Callable[[bytes], None]] = {}
 
     async def start(self):
         self._listen_task = asyncio.create_task(self._listen_loop())
@@ -142,11 +145,17 @@ class AsyncMqttBus:
                     logger.info("Connected to MQTT Broker")
                     self._report_status("mqtt", True)
                     await client.subscribe(f"{self.z2m_base}/#")
+                    for topic in list(self._topic_handlers):
+                        await client.subscribe(topic, qos=1)
                     
                     async for message in client.messages:
                         # A single bad message (or a transient Redis error) must never
                         # kill the listener, or the twin silently goes stale forever.
                         try:
+                            handler = self._topic_handlers.get(str(message.topic))
+                            if handler is not None:
+                                handler(message.payload)
+                                continue
                             await self._process_message(message)
                         except Exception:
                             logger.exception(f"Failed to process MQTT message on topic '{message.topic}'")
@@ -164,6 +173,35 @@ class AsyncMqttBus:
                 # Don't let routes publish into a dead client between reconnects.
                 self.client = None
                 self._report_status("mqtt", False)
+
+    def add_topic_handler(self, topic: str, fn: Callable[[bytes], None]):
+        """Receive a non-Zigbee topic (exact name, QoS 1). Subscribed now if connected, and on every
+        reconnect."""
+        self._topic_handlers[topic] = fn
+        if self.client is not None:
+            asyncio.create_task(self._subscribe_quietly(topic))
+
+    def remove_topic_handler(self, topic: str):
+        self._topic_handlers.pop(topic, None)
+
+    async def _subscribe_quietly(self, topic: str):
+        try:
+            if self.client is not None:
+                await self.client.subscribe(topic, qos=1)
+        except Exception as e:
+            logger.warning(f"Couldn't subscribe to {topic} yet; it's retried on reconnect ({type(e).__name__})")
+
+    async def publish(self, topic: str, payload: dict, qos: int = 0) -> bool:
+        """Publish JSON; False if not connected (the caller decides whether that matters)."""
+        client = self.client
+        if client is None:
+            return False
+        try:
+            await client.publish(topic, json.dumps(payload), qos=qos)
+            return True
+        except Exception as e:
+            logger.warning(f"Couldn't publish to {topic} ({type(e).__name__})")
+            return False
 
     def add_status_listener(self, fn: Callable[[str, bool], None]):
         self._status_listeners.append(fn)

@@ -1,0 +1,921 @@
+"""Health API (/api/health): each person's own data only.
+
+Privacy rules (CLAUDE.md, Health):
+- Every query is for the logged-in person. No route takes a user id, and admins get nothing extra.
+- Reading needs the browser session, or the assistant when that person turned on
+  agent_settings.health_access (journal text also needs health_journal_access). API tokens can't
+  read anything here.
+- Health is off for everyone until they turn it on (Settings → Account, PUT /enabled, browser only).
+  While it's off, everything here is refused except /enabled and deleting everything.
+- Adding readings (POST /samples) also accepts an API token, which can't read anything back.
+- Photos, the profile, scale claims and deleting everything are browser-only.
+- Never log values.
+"""
+import uuid
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from api.auth import get_current_user, get_session_user
+from core.security import token_source
+from health import outside, photos, scale
+from health.crypto import decrypt_text, encrypt_text
+from health.exercises import CATEGORIES, DEFAULTS, EQUIPMENT, KINDS, MUSCLES
+from health.metrics import GOALS, METRICS
+from health.store import (MEASURES, NewSample, add_samples, daily, day_bounds, get_profile, goals_of, local_day, measure,
+                          utcnow, validate, week_start, zone)
+from shared.database.core import get_db
+from shared.database.models import (HealthExercise, HealthJournal, HealthPhoto, HealthProfile, HealthSample,
+                                    HealthScaleReading, HealthSet, HealthWorkout, HealthWorkoutEntry, User,
+                                    UserPreference)
+
+router = APIRouter(prefix="/api/health", tags=["Health"])
+
+MAX_DAYS = 400
+
+
+# ---------------------------------------------------------------- who is asking
+
+@dataclass
+class Caller:
+    user: User
+    via: str  # app | assistant | shortcut
+
+    @property
+    def id(self) -> uuid.UUID:
+        return self.user.id
+
+
+async def _agent_settings(db: AsyncSession, user_id: uuid.UUID) -> dict:
+    return (await db.scalar(select(UserPreference.agent_settings).where(UserPreference.user_id == user_id))) or {}
+
+
+HEALTH_OFF = "Health is turned off for this account (Settings → Account)."
+
+
+async def health_on(db: AsyncSession, user_id: uuid.UUID) -> bool:
+    return bool(await db.scalar(select(HealthProfile.enabled).where(HealthProfile.user_id == user_id)))
+
+
+async def _require_on(db: AsyncSession, user: User) -> None:
+    if not await health_on(db, user.id):
+        raise HTTPException(403, HEALTH_OFF)
+
+
+async def _from_cookie(request: Request, db: AsyncSession, user: User) -> Caller:
+    await _require_on(db, user)
+    src = token_source(request.cookies.get("access_token", ""))
+    if src is None:
+        return Caller(user, "app")
+    if src != "agent":
+        raise HTTPException(403, "Only you can do this, in the app.")
+    if (await _agent_settings(db, user.id)).get("health_access") is not True:
+        raise HTTPException(403, "This person hasn't let the assistant use their health data (Settings → Agent).")
+    return Caller(user, "assistant")
+
+
+async def reader(request: Request, db: AsyncSession = Depends(get_db)) -> Caller:
+    """The browser session, or the assistant if allowed. Never an API token."""
+    return await _from_cookie(request, db, await get_session_user(request, db))
+
+
+async def browser(request: Request, db: AsyncSession = Depends(get_db)) -> User:
+    """The browser session only (not the assistant), whether or not health is on."""
+    user = await get_session_user(request, db)
+    if token_source(request.cookies.get("access_token", "")) is not None:
+        raise HTTPException(403, "Only you can do this, in the app.")
+    return user
+
+
+async def app_only(caller: Caller = Depends(reader)) -> Caller:
+    if caller.via != "app":
+        raise HTTPException(403, "Only you can do this, in the app.")
+    return caller
+
+
+async def logger_(request: Request, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> Caller:
+    """For adding readings: also an API token (a Shortcut)."""
+    if request.cookies.get("access_token"):
+        return await _from_cookie(request, db, user)
+    await _require_on(db, user)
+    return Caller(user, "shortcut")
+
+
+async def journal_reader(caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)) -> Caller:
+    if caller.via == "assistant" and (await _agent_settings(db, caller.id)).get("health_journal_access") is not True:
+        raise HTTPException(403, "This person hasn't let the assistant read their journal (Settings → Agent).")
+    return caller
+
+
+def _tz(request: Request):
+    return request.app.state.scheduler.tz
+
+
+def _iso(dt: datetime | None) -> str | None:
+    return dt.isoformat() if dt else None
+
+
+def _aware(dt: datetime | None, what: str) -> datetime | None:
+    if dt is not None and dt.tzinfo is None:
+        raise HTTPException(422, f"{what} needs a time zone offset (e.g. 2026-12-02T07:42:00-05:00)")
+    return dt
+
+
+def _range(days: int, request: Request, end: date | None = None) -> tuple[date, date]:
+    last = end or local_day(utcnow(), _tz(request))
+    return last - timedelta(days=days - 1), last
+
+
+# ---------------------------------------------------------------- on/off
+
+class EnabledIn(BaseModel):
+    enabled: bool
+
+
+@router.get("/enabled")
+async def read_enabled(user: User = Depends(browser), db: AsyncSession = Depends(get_db)):
+    return {"enabled": await health_on(db, user.id)}
+
+
+@router.put("/enabled")
+async def write_enabled(body: EnabledIn, user: User = Depends(browser), db: AsyncSession = Depends(get_db)):
+    """Turn health on or off for yourself. Turning it off keeps your data; nothing reads, adds to or
+    matches weigh-ins to it until it's back on."""
+    p = await get_profile(db, user.id)
+    if p is None:
+        p = HealthProfile(user_id=user.id)
+        db.add(p)
+    p.enabled = body.enabled
+    await db.commit()
+    return {"enabled": p.enabled}
+
+
+# ---------------------------------------------------------------- catalog
+
+@router.get("/metrics")
+async def list_metrics(caller: Caller = Depends(reader)):
+    """What can be recorded, in which unit, and what routine conditions and goals can use."""
+    return {
+        "metrics": [{"key": m.key, "unit": m.unit, "agg": m.agg, "min": m.lo, "max": m.hi, "manual": m.manual,
+                     "integer": m.integer, "needs_end": m.has_end} for m in METRICS.values()],
+        "goals": {k: {"min": lo, "max": hi} for k, (lo, hi) in GOALS.items()},
+        "measures": {k: {"goal": g} for k, g in MEASURES.items()},
+        "exercise_options": {"kinds": KINDS, "categories": CATEGORIES, "equipment": EQUIPMENT, "muscles": MUSCLES},
+    }
+
+
+# ---------------------------------------------------------------- profile
+
+class ProfileIn(BaseModel):
+    height_cm: float | None = Field(None, ge=50, le=250)
+    birth_date: date | None = None
+    sex: Literal["male", "female"] | None = None
+    uses_scale: bool = False
+    scale_margin_kg: float = Field(3.0, ge=0.5, le=15)
+    start_weight_kg: float | None = Field(None, ge=10, le=400)
+    goals: dict[str, float | None] = Field(default_factory=dict)
+
+    @field_validator("goals")
+    @classmethod
+    def _goals(cls, v):
+        out = {}
+        for k, val in v.items():
+            if k not in GOALS:
+                raise ValueError(f"unknown goal {k!r}")
+            if val is None:
+                continue
+            lo, hi = GOALS[k]
+            if not lo <= val <= hi:
+                raise ValueError(f"{k} must be between {lo} and {hi}")
+            out[k] = val
+        return out
+
+    @field_validator("birth_date")
+    @classmethod
+    def _birth(cls, v):
+        if v and not date(1900, 1, 1) <= v <= date.today():
+            raise ValueError("that birth date isn't possible")
+        return v
+
+
+def _profile_out(p: HealthProfile | None) -> dict:
+    if p is None:
+        return {"exists": False, "height_cm": None, "birth_date": None, "sex": None, "uses_scale": False,
+                "scale_margin_kg": 3.0, "start_weight_kg": None, "goals": goals_of(None)}
+    return {"exists": True, "height_cm": p.height_cm, "birth_date": p.birth_date.isoformat() if p.birth_date else None,
+            "sex": p.sex, "uses_scale": p.uses_scale, "scale_margin_kg": p.scale_margin_kg,
+            "start_weight_kg": p.start_weight_kg, "goals": goals_of(p)}
+
+
+@router.get("/profile")
+async def read_profile(caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+    return _profile_out(await get_profile(db, caller.id))
+
+
+@router.put("/profile")
+async def write_profile(body: ProfileIn, request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    """Replaces the profile. Changing height, birth date or sex recalculates body composition."""
+    p = await get_profile(db, caller.id)
+    before = (p.height_cm, p.birth_date, p.sex) if p else (None, None, None)
+    if p is None:
+        p = HealthProfile(user_id=caller.id)
+        db.add(p)
+    p.height_cm, p.birth_date, p.sex = body.height_cm, body.birth_date, body.sex
+    p.uses_scale, p.scale_margin_kg, p.start_weight_kg = body.uses_scale, body.scale_margin_kg, body.start_weight_kg
+    p.goals = body.goals
+    await db.flush()
+    redone = 0
+    if (p.height_cm, p.birth_date, p.sex) != before:
+        redone = await scale.recalculate(db, caller.id, _tz(request))
+    await db.commit()
+    return {**_profile_out(p), "weighins_recalculated": redone}
+
+
+# ---------------------------------------------------------------- samples
+
+class SampleIn(BaseModel):
+    metric: str = Field(min_length=1, max_length=32)
+    value: float
+    start: datetime | None = None  # default: now
+    end: datetime | None = None
+    label: str | None = Field(None, max_length=50)
+    # Resending the same key replaces the earlier value (e.g. "steps:2026-12-02").
+    key: str | None = Field(None, min_length=1, max_length=120, pattern=r"^[A-Za-z0-9_.:\-]+$")
+    tz: str | None = Field(None, max_length=50)  # IANA name; default: the home's
+
+
+class SamplesIn(BaseModel):
+    samples: list[SampleIn] = Field(min_length=1, max_length=500)
+
+
+def _sample_out(s: HealthSample) -> dict:
+    return {"id": s.id, "metric": s.metric, "value": s.value, "unit": METRICS[s.metric].unit if s.metric in METRICS else None,
+            "start": _iso(s.start_at), "end": _iso(s.end_at), "label": s.label, "source": s.source,
+            "date": s.local_date.isoformat(), "key": s.dedupe_key, "weighin_id": str(s.weighin_id) if s.weighin_id else None,
+            "deleted": s.deleted_at is not None}
+
+
+@router.post("/samples")
+async def post_samples(body: SamplesIn, request: Request, caller: Caller = Depends(logger_), db: AsyncSession = Depends(get_db)):
+    """Add readings. The whole batch is refused if any one is invalid (nothing is saved)."""
+    now = utcnow()
+    items, problems = [], []
+    for i, s in enumerate(body.samples, 1):
+        item = NewSample(s.metric, s.value, _aware(s.start, "start") or now, _aware(s.end, "end"),
+                         s.label.strip() if s.label else None, s.key, s.tz)
+        reason = validate(item, caller.via)
+        if reason is None:
+            try:
+                zone(s.tz, _tz(request))
+            except ValueError as e:
+                reason = str(e)
+        if reason:
+            problems.append(f"#{i}: {reason}")
+        items.append(item)
+    if problems:
+        raise HTTPException(422, "; ".join(problems[:10]))
+    result = await add_samples(db, caller.id, items, caller.via, _tz(request))
+    await db.commit()
+    return result
+
+
+# One day's activity totals from the iPhone Health app, flat so a Shortcut can send it as one
+# dictionary in whatever units the phone uses (docs/iphone-shortcuts.md, "Health data").
+_UNITS = {
+    "walking_distance": {"m": 1, "km": 1000, "mi": 1609.344, "ft": 0.3048, "yd": 0.9144},
+    "walking_speed": {"m/s": 1, "mph": 0.44704, "mi/hr": 0.44704, "mi/h": 0.44704,
+                      "km/h": 1 / 3.6, "km/hr": 1 / 3.6, "kph": 1 / 3.6},
+    "step_length": {"m": 1, "cm": 0.01, "in": 0.0254, "ft": 0.3048},
+}
+_DAY_METRICS = ("steps", "walking_distance", "flights", "walking_speed", "step_length")
+
+
+class DayIn(BaseModel):
+    day: date | None = None  # default: today, at home
+    steps: float | None = None
+    walking_distance: float | None = None
+    distance_unit: str = "m"
+    flights: float | None = None
+    walking_speed: float | None = None
+    speed_unit: str = "m/s"
+    step_length: float | None = None
+    length_unit: str = "m"
+
+    @field_validator("steps", "walking_distance", "flights", "walking_speed", "step_length", mode="before")
+    @classmethod
+    def _blank(cls, v):
+        # Shortcuts sends "" when the Health app had nothing; a number may arrive as text with commas.
+        if isinstance(v, str):
+            v = v.replace(",", "").strip()
+            return v or None
+        return v
+
+
+@router.post("/day")
+async def post_day(body: DayIn, request: Request, caller: Caller = Depends(logger_), db: AsyncSession = Depends(get_db)):
+    """Set one day's totals (steps, walking distance, flights, average walking speed and step length).
+    Sending the same day again replaces them. Missing or blank values are left alone."""
+    tz = _tz(request)
+    day = body.day or local_day(utcnow(), tz)
+    if not (local_day(utcnow(), tz) - timedelta(days=30) <= day <= local_day(utcnow(), tz)):
+        raise HTTPException(422, "day must be within the last 30 days")
+    start, end = day_bounds(day, tz)
+    unit_of = {"walking_distance": body.distance_unit, "walking_speed": body.speed_unit, "step_length": body.length_unit}
+    items, problems = [], []
+    for metric in _DAY_METRICS:
+        value = getattr(body, metric)
+        if value is None:
+            continue
+        if metric in _UNITS:
+            unit = unit_of[metric].strip().lower().replace(" ", "")
+            factor = _UNITS[metric].get(unit)
+            if factor is None:
+                problems.append(f"{metric}: unknown unit {unit_of[metric]!r} (use one of {', '.join(_UNITS[metric])})")
+                continue
+            value = value * factor
+        if METRICS[metric].integer:
+            value = round(value)
+        item = NewSample(metric, value, start, end, None, f"{metric}:{day.isoformat()}", tz.key)
+        reason = validate(item, caller.via)
+        if reason:
+            problems.append(f"{metric}: {reason}")
+        items.append(item)
+    if problems:
+        raise HTTPException(422, "; ".join(problems))
+    if not items:
+        return {"day": day.isoformat(), "saved": 0}
+    result = await add_samples(db, caller.id, items, caller.via, tz)
+    await db.commit()
+    return {"day": day.isoformat(), **result}
+
+
+@router.get("/samples")
+async def get_samples(caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+                      metric: str | None = None, start: datetime | None = None, end: datetime | None = None,
+                      limit: int = Query(200, ge=1, le=2000), include_deleted: bool = False):
+    q = select(HealthSample).where(HealthSample.user_id == caller.id)
+    if metric:
+        q = q.where(HealthSample.metric.in_(metric.split(",")))
+    if start:
+        q = q.where(HealthSample.start_at >= _aware(start, "start"))
+    if end:
+        q = q.where(HealthSample.start_at < _aware(end, "end"))
+    if not include_deleted:
+        q = q.where(HealthSample.deleted_at.is_(None))
+    rows = (await db.scalars(q.order_by(HealthSample.start_at.desc()).limit(limit))).all()
+    return [_sample_out(s) for s in rows]
+
+
+async def _own_sample(db: AsyncSession, caller: Caller, sample_id: int) -> HealthSample:
+    s = await db.get(HealthSample, sample_id)
+    if s is None or s.user_id != caller.id:
+        raise HTTPException(404, "Reading not found.")
+    return s
+
+
+@router.delete("/samples/{sample_id}")
+async def delete_sample(sample_id: int, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+    """Soft delete: it can be restored for 30 days. Readings from a weigh-in go with "Not me"."""
+    s = await _own_sample(db, caller, sample_id)
+    s.deleted_at = s.deleted_at or utcnow()
+    await db.commit()
+    return _sample_out(s)
+
+
+@router.post("/samples/{sample_id}/restore")
+async def restore_sample(sample_id: int, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+    s = await _own_sample(db, caller, sample_id)
+    s.deleted_at = None
+    await db.commit()
+    return _sample_out(s)
+
+
+@router.get("/daily")
+async def get_daily(request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+                    metrics: str = Query(..., description="comma-separated metric keys"),
+                    days: int = Query(30, ge=1, le=MAX_DAYS), end: date | None = None):
+    keys = [m for m in metrics.split(",") if m]
+    unknown = [m for m in keys if m not in METRICS]
+    if unknown:
+        raise HTTPException(422, f"Unknown metric(s): {', '.join(unknown)}")
+    first, last = _range(days, request, end)
+    data = await daily(db, caller.id, keys, first, last)
+    return {"from": first.isoformat(), "to": last.isoformat(),
+            "days": {d.isoformat(): v for d, v in sorted(data.items())}}
+
+
+# ---------------------------------------------------------------- scale
+
+@router.get("/scale/unclaimed")
+async def unclaimed(caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    """Unclaimed weigh-ins: times only, never weights (it could be someone else's)."""
+    p = await get_profile(db, caller.id)
+    if not p or not p.uses_scale:
+        return []
+    rows = (await db.scalars(select(HealthScaleReading).where(
+        HealthScaleReading.user_id.is_(None),
+        HealthScaleReading.received_at >= utcnow() - timedelta(days=scale.UNCLAIMED_DAYS))
+        .order_by(HealthScaleReading.measured_at.desc()))).all()
+    me = str(caller.id)
+    return [{"id": str(r.id), "measured_at": _iso(r.measured_at)} for r in rows if me not in (r.declined_by or [])]
+
+
+@router.get("/scale/weighins")
+async def my_weighins(request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+                      days: int = Query(90, ge=1, le=MAX_DAYS)):
+    rows = (await db.scalars(select(HealthScaleReading).where(
+        HealthScaleReading.user_id == caller.id,
+        HealthScaleReading.measured_at >= utcnow() - timedelta(days=days))
+        .order_by(HealthScaleReading.measured_at.desc()))).all()
+    return [{"id": str(r.id), "measured_at": _iso(r.measured_at), "weight_kg": r.weight_kg,
+             "has_impedance": r.impedance is not None, "assigned_by": r.assigned_by} for r in rows]
+
+
+@router.post("/scale/{reading_id}/claim")
+async def claim(reading_id: uuid.UUID, request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    p = await get_profile(db, caller.id)
+    if not p or not p.uses_scale:
+        raise HTTPException(400, "Turn on \"I use the scale\" in your health profile first.")
+    # Only an unclaimed one, claimed in one statement so two people can't both get it.
+    res = await db.execute(update(HealthScaleReading).where(
+        HealthScaleReading.id == reading_id, HealthScaleReading.user_id.is_(None))
+        .values(user_id=caller.id, assigned_by="claim", assigned_at=utcnow()))
+    if res.rowcount == 0:
+        await db.rollback()
+        raise HTTPException(409, "That weigh-in isn't unclaimed any more.")
+    reading = await db.get(HealthScaleReading, reading_id)
+    await db.refresh(reading)
+    await scale.write_samples(db, reading, _tz(request))
+    await db.commit()
+    return {"id": str(reading.id), "measured_at": _iso(reading.measured_at), "weight_kg": reading.weight_kg}
+
+
+@router.post("/scale/{reading_id}/not-me")
+async def not_me(reading_id: uuid.UUID, request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    """Give a weigh-in back: it becomes unclaimed (and isn't offered to you again), and the readings
+    worked out from it are deleted."""
+    reading = await db.get(HealthScaleReading, reading_id)
+    if reading is None or reading.user_id != caller.id:
+        raise HTTPException(404, "Weigh-in not found.")
+    reading.declined_by = list({*(reading.declined_by or []), str(caller.id)})
+    await scale.assign(db, reading, None, None, _tz(request))
+    await db.commit()
+    return {"status": "unclaimed"}
+
+
+# ---------------------------------------------------------------- exercises
+
+class ExerciseIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    kind: Literal["strength", "cardio"] = "strength"
+    category: Literal["push", "pull", "legs", "core", "full_body", "cardio"] | None = None
+    equipment: Literal["barbell", "dumbbell", "machine", "cable", "bodyweight", "kettlebell", "band", "other"] | None = None
+    primary_muscles: list[str] = Field(default_factory=list, max_length=10)
+    secondary_muscles: list[str] = Field(default_factory=list, max_length=10)
+    hidden: bool = False
+
+    @field_validator("primary_muscles", "secondary_muscles")
+    @classmethod
+    def _muscles(cls, v):
+        bad = [m for m in v if m not in MUSCLES]
+        if bad:
+            raise ValueError(f"unknown muscle(s): {', '.join(bad)} (use: {', '.join(MUSCLES)})")
+        return list(dict.fromkeys(v))
+
+
+def _exercise_out(e: HealthExercise) -> dict:
+    return {"id": str(e.id), "name": e.name, "kind": e.kind, "category": e.category, "equipment": e.equipment,
+            "primary_muscles": e.primary_muscles, "secondary_muscles": e.secondary_muscles, "hidden": e.hidden,
+            "builtin": e.builtin_key is not None}
+
+
+async def _exercises(db: AsyncSession, user_id: uuid.UUID) -> list[HealthExercise]:
+    """This person's list, with the defaults copied in the first time."""
+    rows = (await db.scalars(select(HealthExercise).where(HealthExercise.user_id == user_id))).all()
+    if rows:
+        return list(rows)
+    rows = [HealthExercise(user_id=user_id, builtin_key=k, name=n, kind=kind, category=cat, equipment=eq,
+                           primary_muscles=pm, secondary_muscles=sm) for k, n, kind, cat, eq, pm, sm in DEFAULTS]
+    db.add_all(rows)
+    await db.flush()  # the caller commits
+    return rows
+
+
+@router.get("/exercises")
+async def list_exercises(caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db), include_hidden: bool = False):
+    rows = await _exercises(db, caller.id)
+    await db.commit()
+    return [_exercise_out(e) for e in sorted(rows, key=lambda e: (e.kind, e.category or "", e.name.lower()))
+            if include_hidden or not e.hidden]
+
+
+async def _name_free(db: AsyncSession, user_id: uuid.UUID, name: str, skip: uuid.UUID | None = None):
+    q = select(HealthExercise.id).where(HealthExercise.user_id == user_id, func.lower(HealthExercise.name) == name.lower())
+    found = await db.scalar(q)
+    if found and found != skip:
+        raise HTTPException(409, f"You already have an exercise called {name!r}.")
+
+
+@router.post("/exercises", status_code=201)
+async def add_exercise(body: ExerciseIn, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+    await _exercises(db, caller.id)
+    name = body.name.strip()
+    await _name_free(db, caller.id, name)
+    e = HealthExercise(user_id=caller.id, **{**body.model_dump(), "name": name})
+    db.add(e)
+    await db.commit()
+    return _exercise_out(e)
+
+
+async def _own_exercise(db: AsyncSession, caller: Caller, exercise_id: uuid.UUID) -> HealthExercise:
+    e = await db.get(HealthExercise, exercise_id)
+    if e is None or e.user_id != caller.id:
+        raise HTTPException(404, "Exercise not found.")
+    return e
+
+
+@router.put("/exercises/{exercise_id}")
+async def edit_exercise(exercise_id: uuid.UUID, body: ExerciseIn, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+    e = await _own_exercise(db, caller, exercise_id)
+    name = body.name.strip()
+    await _name_free(db, caller.id, name, skip=e.id)
+    for k, v in {**body.model_dump(), "name": name}.items():
+        setattr(e, k, v)
+    await db.commit()
+    return _exercise_out(e)
+
+
+@router.delete("/exercises/{exercise_id}", status_code=204)
+async def delete_exercise(exercise_id: uuid.UUID, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+    e = await _own_exercise(db, caller, exercise_id)
+    used = await db.scalar(select(func.count()).select_from(HealthWorkoutEntry).where(HealthWorkoutEntry.exercise_id == e.id))
+    if used:
+        raise HTTPException(409, "That exercise is in your workouts; hide it instead.")
+    await db.delete(e)
+    await db.commit()
+
+
+# ---------------------------------------------------------------- workouts
+
+class SetIn(BaseModel):
+    reps: int | None = Field(None, ge=0, le=1000)
+    weight_kg: float | None = Field(None, ge=0, le=1000)
+    effort: int | None = Field(None, ge=1, le=10)
+
+
+class SchemeIn(BaseModel):
+    """Shorthand: 3x10 at one weight becomes three sets."""
+    sets: int = Field(ge=1, le=20)
+    reps: int = Field(ge=0, le=1000)
+    weight_kg: float | None = Field(None, ge=0, le=1000)
+
+
+class EntryIn(BaseModel):
+    exercise_id: uuid.UUID | None = None
+    exercise: str | None = Field(None, min_length=1, max_length=100)  # a name from your list
+    # Only when `exercise` isn't in your list yet: it's added with these.
+    new_kind: Literal["strength", "cardio"] | None = None
+    new_category: Literal["push", "pull", "legs", "core", "full_body", "cardio"] | None = None
+    effort: int | None = Field(None, ge=1, le=10)
+    sets: list[SetIn] = Field(default_factory=list, max_length=50)
+    scheme: SchemeIn | None = None
+    distance_m: float | None = Field(None, ge=0, le=1_000_000)
+    duration_s: int | None = Field(None, ge=0, le=86_400)
+    notes: str | None = Field(None, max_length=1000)
+
+
+class WorkoutIn(BaseModel):
+    started_at: datetime | None = None  # default: now
+    ended_at: datetime | None = None
+    tz: str | None = Field(None, max_length=50)
+    notes: str | None = Field(None, max_length=5000)
+    entries: list[EntryIn] = Field(min_length=1, max_length=50)
+
+
+async def _resolve_exercise(db: AsyncSession, caller: Caller, entry: EntryIn, mine: list[HealthExercise]) -> HealthExercise:
+    if entry.exercise_id:
+        for e in mine:
+            if e.id == entry.exercise_id:
+                return e
+        raise HTTPException(422, "Unknown exercise id.")
+    if not entry.exercise:
+        raise HTTPException(422, "Each exercise needs exercise_id or exercise (a name).")
+    name = entry.exercise.strip()
+    for e in mine:
+        if e.name.lower() == name.lower():
+            return e
+    if entry.new_kind is None:
+        raise HTTPException(422, f"{name!r} isn't in your exercise list. Pick one from it, or give new_kind (and "
+                                 "new_category) to add it.")
+    e = HealthExercise(user_id=caller.id, name=name, kind=entry.new_kind,
+                       category=entry.new_category or ("cardio" if entry.new_kind == "cardio" else None))
+    db.add(e)
+    await db.flush()
+    mine.append(e)
+    return e
+
+
+async def _fill_workout(db: AsyncSession, caller: Caller, w: HealthWorkout, body: WorkoutIn, request: Request) -> None:
+    try:
+        tz = zone(body.tz, _tz(request))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    w.started_at = _aware(body.started_at, "started_at") or utcnow()
+    w.ended_at = _aware(body.ended_at, "ended_at")
+    if w.ended_at and w.ended_at < w.started_at:
+        raise HTTPException(422, "The workout ends before it starts.")
+    w.local_date, w.tz, w.notes = local_day(w.started_at, tz), tz.key, body.notes
+    await db.flush()
+    await db.execute(delete(HealthWorkoutEntry).where(HealthWorkoutEntry.workout_id == w.id))
+    mine = await _exercises(db, caller.id)
+    for pos, entry in enumerate(body.entries):
+        ex = await _resolve_exercise(db, caller, entry, mine)
+        row = HealthWorkoutEntry(workout_id=w.id, exercise_id=ex.id, position=pos, effort=entry.effort,
+                                 distance_m=entry.distance_m, duration_s=entry.duration_s, notes=entry.notes)
+        db.add(row)
+        await db.flush()
+        sets = entry.sets or ([SetIn(reps=entry.scheme.reps, weight_kg=entry.scheme.weight_kg)] * entry.scheme.sets
+                              if entry.scheme else [])
+        db.add_all([HealthSet(entry_id=row.id, position=i, reps=s.reps, weight_kg=s.weight_kg, effort=s.effort)
+                    for i, s in enumerate(sets)])
+
+
+async def _workouts_out(db: AsyncSession, workouts: list[HealthWorkout]) -> list[dict]:
+    if not workouts:
+        return []
+    ids = [w.id for w in workouts]
+    entries = (await db.execute(select(HealthWorkoutEntry, HealthExercise).join(
+        HealthExercise, HealthExercise.id == HealthWorkoutEntry.exercise_id)
+        .where(HealthWorkoutEntry.workout_id.in_(ids)).order_by(HealthWorkoutEntry.position))).all()
+    sets = (await db.scalars(select(HealthSet).where(HealthSet.entry_id.in_([e.id for e, _ in entries]))
+                             .order_by(HealthSet.position))).all()
+    by_entry: dict[uuid.UUID, list] = {}
+    for s in sets:
+        by_entry.setdefault(s.entry_id, []).append({"reps": s.reps, "weight_kg": s.weight_kg, "effort": s.effort})
+    by_workout: dict[uuid.UUID, list] = {}
+    for e, ex in entries:
+        pace = round(e.duration_s / (e.distance_m / 1000), 1) if e.distance_m and e.duration_s else None
+        by_workout.setdefault(e.workout_id, []).append({
+            "id": str(e.id), "exercise_id": str(ex.id), "exercise": ex.name, "kind": ex.kind, "category": ex.category,
+            "primary_muscles": ex.primary_muscles, "effort": e.effort, "sets": by_entry.get(e.id, []),
+            "distance_m": e.distance_m, "duration_s": e.duration_s, "pace_s_per_km": pace, "notes": e.notes,
+        })
+    return [{"id": str(w.id), "started_at": _iso(w.started_at), "ended_at": _iso(w.ended_at),
+             "date": w.local_date.isoformat(), "notes": w.notes, "source": w.source,
+             "entries": by_workout.get(w.id, [])} for w in workouts]
+
+
+@router.get("/workouts")
+async def list_workouts(request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+                        days: int = Query(30, ge=1, le=MAX_DAYS)):
+    first, _ = _range(days, request)
+    rows = (await db.scalars(select(HealthWorkout).where(HealthWorkout.user_id == caller.id, HealthWorkout.local_date >= first)
+                             .order_by(HealthWorkout.started_at.desc()))).all()
+    return await _workouts_out(db, list(rows))
+
+
+async def _own_workout(db: AsyncSession, caller: Caller, workout_id: uuid.UUID) -> HealthWorkout:
+    w = await db.get(HealthWorkout, workout_id)
+    if w is None or w.user_id != caller.id:
+        raise HTTPException(404, "Workout not found.")
+    return w
+
+
+@router.post("/workouts", status_code=201)
+async def add_workout(body: WorkoutIn, request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+    w = HealthWorkout(user_id=caller.id, source=caller.via, started_at=utcnow(), local_date=date.today(), tz="UTC")
+    db.add(w)
+    await _fill_workout(db, caller, w, body, request)
+    await db.commit()
+    return (await _workouts_out(db, [w]))[0]
+
+
+@router.get("/workouts/{workout_id}")
+async def get_workout(workout_id: uuid.UUID, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+    return (await _workouts_out(db, [await _own_workout(db, caller, workout_id)]))[0]
+
+
+@router.put("/workouts/{workout_id}")
+async def replace_workout(workout_id: uuid.UUID, body: WorkoutIn, request: Request, caller: Caller = Depends(reader),
+                          db: AsyncSession = Depends(get_db)):
+    w = await _own_workout(db, caller, workout_id)
+    await _fill_workout(db, caller, w, body, request)
+    await db.commit()
+    return (await _workouts_out(db, [w]))[0]
+
+
+@router.delete("/workouts/{workout_id}", status_code=204)
+async def delete_workout(workout_id: uuid.UUID, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+    await db.delete(await _own_workout(db, caller, workout_id))
+    await db.commit()
+
+
+# ---------------------------------------------------------------- journal
+
+class JournalIn(BaseModel):
+    text: str = Field(max_length=100_000)
+
+
+def _words(text: str) -> int:
+    return len(text.split())
+
+
+@router.get("/journal")
+async def journal_days(request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+                       days: int = Query(30, ge=1, le=MAX_DAYS)):
+    """Which days have an entry, and how long. No text."""
+    first, _ = _range(days, request)
+    rows = (await db.execute(select(HealthJournal.local_date, HealthJournal.word_count, HealthJournal.updated_at).where(
+        HealthJournal.user_id == caller.id, HealthJournal.local_date >= first).order_by(HealthJournal.local_date.desc()))).all()
+    return [{"date": d.isoformat(), "words": n, "updated_at": _iso(u)} for d, n, u in rows]
+
+
+@router.get("/journal/{day}")
+async def read_journal(day: date, caller: Caller = Depends(journal_reader), db: AsyncSession = Depends(get_db)):
+    row = await db.get(HealthJournal, (caller.id, day))
+    if row is None:
+        raise HTTPException(404, "No entry that day.")
+    return {"date": day.isoformat(), "text": decrypt_text(row.body_enc), "words": row.word_count,
+            "updated_at": _iso(row.updated_at)}
+
+
+@router.put("/journal/{day}")
+async def write_journal(day: date, body: JournalIn, request: Request, caller: Caller = Depends(journal_reader),
+                        db: AsyncSession = Depends(get_db)):
+    """Replace that day's entry (empty text deletes it). Days in the future can't be written."""
+    if day > local_day(utcnow(), _tz(request)) + timedelta(days=1):
+        raise HTTPException(422, "That day hasn't happened yet.")
+    row = await db.get(HealthJournal, (caller.id, day))
+    if not body.text.strip():
+        if row is not None:
+            await db.delete(row)
+            await db.commit()
+        return {"date": day.isoformat(), "words": 0}
+    if row is None:
+        row = HealthJournal(user_id=caller.id, local_date=day, body_enc="", word_count=0)
+        db.add(row)
+    row.body_enc, row.word_count = encrypt_text(body.text), _words(body.text)
+    await db.commit()
+    return {"date": day.isoformat(), "words": row.word_count}
+
+
+@router.delete("/journal/{day}", status_code=204)
+async def delete_journal(day: date, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    await db.execute(delete(HealthJournal).where(HealthJournal.user_id == caller.id, HealthJournal.local_date == day))
+    await db.commit()
+
+
+# ---------------------------------------------------------------- photos (browser only)
+
+def _photo_out(p: HealthPhoto) -> dict:
+    return {"id": str(p.id), "taken_at": _iso(p.taken_at), "date": p.local_date.isoformat(), "angle": p.angle,
+            "weighin_id": str(p.weighin_id) if p.weighin_id else None, "size_bytes": p.size_bytes}
+
+
+@router.get("/photos")
+async def list_photos(caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    rows = (await db.scalars(select(HealthPhoto).where(HealthPhoto.user_id == caller.id)
+                             .order_by(HealthPhoto.taken_at.desc()))).all()
+    return [_photo_out(p) for p in rows]
+
+
+@router.post("/photos", status_code=201)
+async def upload_photo(request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db),
+                       angle: Literal["front", "side", "back", "other"] | None = None,
+                       taken_at: datetime | None = None, weighin_id: uuid.UUID | None = None):
+    """The body is the image itself (JPEG or PNG, Content-Type image/...). Metadata such as
+    location is removed before it's saved."""
+    data = b""
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > photos.MAX_BYTES:
+            raise HTTPException(413, f"Photos can be up to {photos.MAX_BYTES // (1024 * 1024)} MB.")
+    try:
+        clean, kind = photos.clean(data)
+    except photos.PhotoError as e:
+        raise HTTPException(422, str(e))
+    if weighin_id is not None:
+        r = await db.get(HealthScaleReading, weighin_id)
+        if r is None or r.user_id != caller.id:
+            raise HTTPException(404, "Weigh-in not found.")
+    at = _aware(taken_at, "taken_at") or utcnow()
+    name = photos.save(clean)
+    try:
+        p = HealthPhoto(user_id=caller.id, taken_at=at, local_date=local_day(at, _tz(request)), angle=angle,
+                        weighin_id=weighin_id, content_type=kind, size_bytes=len(clean), file_name=name)
+        db.add(p)
+        await db.commit()
+    except Exception:
+        photos.remove(name)
+        raise
+    return _photo_out(p)
+
+
+@router.get("/photos/{photo_id}/image")
+async def photo_image(photo_id: uuid.UUID, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    p = await db.get(HealthPhoto, photo_id)
+    if p is None or p.user_id != caller.id:
+        raise HTTPException(404, "Photo not found.")
+    try:
+        data = photos.load(p.file_name)
+    except FileNotFoundError:
+        raise HTTPException(404, "The photo's file is missing.")
+    return Response(content=data, media_type=p.content_type, headers={"Cache-Control": "private, no-store"})
+
+
+@router.delete("/photos/{photo_id}", status_code=204)
+async def delete_photo(photo_id: uuid.UUID, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    p = await db.get(HealthPhoto, photo_id)
+    if p is None or p.user_id != caller.id:
+        raise HTTPException(404, "Photo not found.")
+    name = p.file_name
+    await db.delete(p)
+    await db.commit()
+    photos.remove(name)
+
+
+# ---------------------------------------------------------------- summary (the assistant, recaps)
+
+@router.get("/summary")
+async def summary(request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+                  days: int = Query(7, ge=1, le=90)):
+    """A compact overview for the assistant: daily values, weight trend, workouts, journal word
+    counts (never text), goals and today's progress. Weights in kg, distances in m."""
+    tz = _tz(request)
+    now = utcnow()
+    first, last = _range(days, request)
+    keys = [k for k in METRICS if k not in ("bmi", "fat_free_mass", "subcutaneous_fat", "protein", "metabolic_age", "bmr")]
+    data = await daily(db, caller.id, keys, first, last)
+    today_outside = await outside.minutes_away(db, caller.id, last, tz, now)
+    if today_outside is not None:
+        data.setdefault(last, {})["time_outside"] = today_outside
+    weights = (await db.execute(select(HealthSample.start_at, HealthSample.value).where(
+        HealthSample.user_id == caller.id, HealthSample.metric == "weight", HealthSample.deleted_at.is_(None),
+        HealthSample.start_at >= now - timedelta(days=max(days, 14) * 2)).order_by(HealthSample.start_at))).all()
+
+    def avg(since: datetime, until: datetime):
+        vals = [v for t, v in weights if since <= t < until]
+        return round(sum(vals) / len(vals), 2) if vals else None
+
+    span = timedelta(days=7)
+    workouts = (await db.scalars(select(HealthWorkout).where(
+        HealthWorkout.user_id == caller.id, HealthWorkout.local_date >= first).order_by(HealthWorkout.started_at))).all()
+    brief = []
+    for w in await _workouts_out(db, list(workouts)):
+        items = []
+        for e in w["entries"]:
+            part = {"exercise": e["exercise"], "category": e["category"]}
+            if e["sets"]:
+                part["sets"] = [[s["reps"], s["weight_kg"]] for s in e["sets"]]
+            for k in ("effort", "distance_m", "duration_s", "pace_s_per_km"):
+                if e[k] is not None:
+                    part[k] = e[k]
+            items.append(part)
+        brief.append({"date": w["date"], "exercises": items, **({"notes": w["notes"]} if w["notes"] else {})})
+    journal = (await db.execute(select(HealthJournal.local_date, HealthJournal.word_count).where(
+        HealthJournal.user_id == caller.id, HealthJournal.local_date >= first))).all()
+    profile = await get_profile(db, caller.id)
+    today = {name: await measure(db, caller.id, name, now, tz) for name in MEASURES}
+    return {
+        "from": first.isoformat(), "to": last.isoformat(), "timezone": tz.key,
+        "units": {k: METRICS[k].unit for k in keys},
+        "daily": {d.isoformat(): v for d, v in sorted(data.items())},
+        "weight": {"latest_kg": weights[-1][1] if weights else None, "latest_at": _iso(weights[-1][0]) if weights else None,
+                   "avg_last_7_days_kg": avg(now - span, now + timedelta(minutes=1)),
+                   "avg_previous_7_days_kg": avg(now - 2 * span, now - span)},
+        "workouts": brief,
+        "workouts_this_week": today["workouts_this_week"],
+        "journal_words": {d.isoformat(): n for d, n in sorted(journal)},
+        "goals": goals_of(profile),
+        "today": today,
+        "week_starts": week_start(last).isoformat(),
+    }
+
+
+# ---------------------------------------------------------------- everything
+
+@router.delete("/me")
+async def delete_everything(user: User = Depends(browser), db: AsyncSession = Depends(get_db)):
+    """Delete all of your health data: readings, weigh-ins, workouts, exercises, journal, photos and
+    profile. Can't be undone. Works while health is off; whether it's on stays as it was."""
+    uid = user.id
+    was_on = await health_on(db, uid)
+    names = (await db.scalars(select(HealthPhoto.file_name).where(HealthPhoto.user_id == uid))).all()
+    entry_ids = select(HealthWorkoutEntry.id).join(HealthWorkout).where(HealthWorkout.user_id == uid)
+    await db.execute(delete(HealthSet).where(HealthSet.entry_id.in_(entry_ids)))
+    await db.execute(delete(HealthWorkoutEntry).where(HealthWorkoutEntry.workout_id.in_(
+        select(HealthWorkout.id).where(HealthWorkout.user_id == uid))))
+    for model in (HealthWorkout, HealthExercise, HealthSample, HealthPhoto, HealthJournal, HealthScaleReading, HealthProfile):
+        await db.execute(delete(model).where(model.user_id == uid))
+    if was_on:
+        db.add(HealthProfile(user_id=uid, enabled=True))
+    await db.commit()
+    for n in names:
+        photos.remove(n)
+    return {"status": "deleted"}
+

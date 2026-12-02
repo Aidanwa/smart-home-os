@@ -35,6 +35,8 @@ services:
         condition: service_healthy
     volumes:
       - ./certs:/app/certs:ro
+      # Progress photos, encrypted (services/gateway/health/photos.py)
+      - ./volumes/health_photos:/app/data/health_photos
     # Lets MQTT_HOST=host.docker.internal reach a broker running on this same machine
     # (the Pi). Harmless on Docker Desktop.
     extra_hosts:
@@ -80,6 +82,42 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+
+  # ----------------------------------------
+  # 2b. Smart scale (Bluetooth -> MQTT), scale/README.md
+  # ----------------------------------------
+  # Off until the scale is set up: start it with `docker compose --profile scale up -d scale`.
+  # It talks to the host's Bluetooth through BlueZ's D-Bus socket (no host network, no privileges)
+  # and to Mosquitto like the gateway does.
+  scale:
+    profiles: ["scale"]
+    build:
+      context: .
+      dockerfile: ./scale/Dockerfile
+    container_name: home_scale
+    restart: unless-stopped
+    environment:
+      SCALE_ADDRESS: ${SCALE_ADDRESS:-}
+      SCALE_MQTT_HOST: host.docker.internal
+      SCALE_MQTT_PORT: ${MQTT_PORT:-1884}
+      SCALE_MQTT_USERNAME: ${SCALE_MQTT_USERNAME:-}
+      SCALE_MQTT_PASSWORD: ${SCALE_MQTT_PASSWORD:-}
+      SCALE_DISPLAY_UNIT: ${SCALE_DISPLAY_UNIT:-}
+      SCALE_SCAN_MODE: ${SCALE_SCAN_MODE:-active}
+    volumes:
+      - /run/dbus/system_bus_socket:/run/dbus/system_bus_socket
+      - ./volumes/scale:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+    deploy:
+      resources:
+        limits:
+          memory: 128M
 
   # ----------------------------------------
   # 3. Short-term Memory (Digital Twin)

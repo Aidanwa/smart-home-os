@@ -118,10 +118,12 @@ The gateway records readings, changes, gaps and causes (CLAUDE.md, "History"), b
 Waiting on something outside the code:
 
 - Roku (ECP) playback triggers: put the stick's play/pause/app state in the twin as `roku:<serial>` so device triggers can dim lights on play and raise them on pause. Small: a poller, `ROKU_HOST` in `.env`, and a picker entry. No card, agent tool or routine action, because the stick can't control TV power or volume and its remote already covers navigation. **On hold because there's no TV room with lights set up yet.**
-- Fitness tracker **(migration)**: private to each person, with goals and reminders. Planned hardware is an Etekcity ESF-551 scale and a PineTime watch with InfiniLink on the iPhone. **On hold until they arrive.** Then:
-  1. Scale: with Aidan's OK, test that the Pi's Bluetooth gets weight and impedance on every weigh-in without hurting Wi-Fi or Zigbee. If it works, the proposal is a small separate service that sends readings over Mosquitto on its own topic, never under `zigbee2mqtt/`.
-  2. Watch: check for gaps over several days and nights, then test the path InfiniLink → Apple Health → iPhone Shortcut → hub, with a token that can only add fitness data.
-  3. Agree on the goals, reminders and who can see progress, then get the full plan approved before building.
+- Health (CLAUDE.md, Health). The backend and the scale service are written but not deployed. No watch for now (dropped 2026-12-02); sleep has a metric but nothing fills it yet.
+  1. **Migration `b8d4f1e6a3c7`** on the Pi, with Aidan's OK (a full gateway and agent rebuild: the Dockerfiles didn't change, but `shared/` did).
+  2. **Scale, when it arrives:** [scale/README.md](../scale/README.md), including the Bluetooth test with Aidan's OK.
+  3. **The health screen** (discuss the plan first): profile and "I use the scale", unclaimed weigh-ins and "Not me", quick logs (coffee, drink, check-in), workout entry ("Flat bench barbell press – 3×10 – 8/10"), the daily journal page, progress photos (shrink to about 1 MB before upload), charts, and delete-everything. Also Settings → Agent switches for `health_access` / `health_journal_access`. Settings → Account → Health turns the screen on (`useHealthEnabled` in `lib/health.ts`).
+  4. iPhone Shortcuts for steps and walking metrics ([docs/iphone-shortcuts.md](iphone-shortcuts.md), section 6), untested.
+  5. Back up `volumes/health_photos` (the nightly bundle doesn't include it yet).
 
 ## Decided against
 

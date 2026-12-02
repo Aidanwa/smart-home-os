@@ -54,7 +54,8 @@ async def agent_cookie_for(request: Request) -> str | None:
             await _active_user(db, user_uuid)
         except HTTPException:
             return None
-    return f"access_token={create_access_token(str(user_uuid), minutes=5)}"
+    # src="token": the agent then keeps this chat apart and offers no health reading (core/security.py).
+    return f"access_token={create_access_token(str(user_uuid), minutes=5, src='token')}"
 
 
 async def get_session_user(request: Request, db: AsyncSession = Depends(get_db)) -> User:

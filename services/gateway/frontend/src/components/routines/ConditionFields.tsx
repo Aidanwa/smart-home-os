@@ -1,5 +1,6 @@
 import { Trash2 } from 'lucide-react';
 import type { AttributeMap, ConditionOp, LeafCondition, PersonOption, RoomOption, TempUnit } from './types';
+import { describeHealthCondition } from './types';
 import { CurrentReading, DeviceAttributePicker, OpSelect, ValueInput } from './DeviceFields';
 import { defaultComparison, findInfo, opsFor } from './fieldLogic';
 import { DayChips, MinutesField, OccupiedChoice, PresenceChoice, RoomPicker, WhoPicker } from './TriggerFields';
@@ -7,6 +8,7 @@ import { card, chip, iconBtn, input } from './styles';
 
 const TITLES: Record<LeafCondition['type'], string> = {
   time_window: 'Between times', days: 'On days', device: 'Device reading', sun: 'Sun', room: 'Room occupancy', presence: 'Home / away',
+  health: 'My health',
 };
 
 export function ConditionRow({ condition, onChange, onRemove, attributes, tempUnit, rooms = [], people = [], householdVisible = true }: {
@@ -47,6 +49,14 @@ function Fields({ condition: c, onChange, attributes, tempUnit, rooms, people, h
         <PresenceChoice who={c.who} state={c.state} people={people} asCondition onChange={state => onChange({ ...c, state })} />
         <MinutesField text="And has been for at least" seconds={c.for_s} onChange={for_s => onChange({ ...c, for_s })} />
       </>
+    );
+  }
+  if (c.type === 'health') {
+    return (
+      <p className="text-sm text-neutral-300">
+        {describeHealthCondition(c)}
+        <span className="block text-xs text-neutral-600 mt-1">Ask the assistant to change it. Only you can see your own health data.</span>
+      </p>
     );
   }
   if (c.type === 'time_window') {

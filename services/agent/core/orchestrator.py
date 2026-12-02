@@ -3,7 +3,7 @@ import logging
 import json
 from typing import Callable, List, Dict, Any, AsyncGenerator, Tuple
 from core.memory import MemoryManager
-from core.provider_factory import web_search_enabled
+from core.provider_factory import health_access, web_search_enabled
 from tools.weather_service import WeatherService
 from tools.gateway_api import GatewayClient
 from tools.spotify_service import SpotifyService
@@ -44,6 +44,10 @@ WEB_SEARCH_NOTE = (
     "or who's home in a search."
 )
 
+# Never offered to a request made with an API token (for_token): they read health data back.
+TOKEN_HIDDEN_TOOLS = frozenset({"health_get", "health_journal"})
+
+
 class SmartHomeOrchestrator:
     def __init__(
         self,
@@ -69,6 +73,7 @@ class SmartHomeOrchestrator:
         self.spotify = spotify_service
         self.system_prompt_tmpl = system_prompt_tmpl
         self.tools_schema = []
+        self._has_spotify, self._health = False, (False, False)  # what tools_schema was built for
         self.tool_map = {k: v for k, v in tool_map.items() if k not in excluded_tools}
         self.excluded_tools = excluded_tools
         self.ephemeral = ephemeral
@@ -76,6 +81,7 @@ class SmartHomeOrchestrator:
         self.max_iterations = 5
         self.allow_web_search = allow_web_search
         self.web_search = False  # set for each request from the user's setting
+        self.via_token = False   # see for_token()
 
         # --- System-Level Caches ---
         self._system_weather_cache: str | None = None
@@ -157,12 +163,27 @@ class SmartHomeOrchestrator:
 
         return instructions, current_weather, current_spotify
 
-    def _tools_for(self, has_spotify: bool) -> list:
-        return [t for t in get_agent_tools(has_spotify=has_spotify) if t["name"] not in self.excluded_tools]
+    def _tools_for(self, has_spotify: bool, health: tuple[bool, bool] = (False, False)) -> list:
+        self._has_spotify, self._health = has_spotify, health
+        return [t for t in get_agent_tools(has_spotify=has_spotify, health=health[0], journal=health[1])
+                if t["name"] not in self.excluded_tools]
+
+    def for_token(self):
+        """This request came with a personal API token (an iPhone Shortcut, Siri), not the browser:
+        it gets its own chat history, so it can't see what was said in the app, and no tool that reads
+        health data (it can still log a coffee or a workout, if the person allows the assistant)."""
+        self.via_token = True
+        self.excluded_tools = frozenset(self.excluded_tools | TOKEN_HIDDEN_TOOLS)
+        self.tool_map = {k: v for k, v in self.tool_map.items() if k not in self.excluded_tools}
+        self.tools_schema = []
+        return self
+
+    def history_key(self, user_id: str) -> str:
+        return f"{user_id}:token" if self.via_token else user_id
 
     def _remember(self, user_id: str, message: dict):
         if not self.ephemeral:
-            self.memory.add_message(user_id, message)
+            self.memory.add_message(self.history_key(user_id), message)
 
     async def initialize_session(self, user_id: str) -> dict:
         """
@@ -181,7 +202,7 @@ class SmartHomeOrchestrator:
 
         # 2. Pre-check Spotify credentials so the tools schema is ready instantly
         has_spotify = await self.spotify.check_credentials(user_id)
-        self.tools_schema = self._tools_for(has_spotify)
+        self.tools_schema = self._tools_for(has_spotify, await health_access(user_id))
 
         return {"status": "success", "message": "Agent caches initialized."}
 
@@ -218,13 +239,17 @@ class SmartHomeOrchestrator:
 
         # Conditionally build the tools schema based on the user's ID
         # should already do this in initialize_session onconnect function
+        # Health access is read for every message, so turning it off takes effect at once.
+        health = await health_access(user_id)
         if not self.tools_schema:
-            self.tools_schema = self._tools_for(await self.spotify.check_credentials(user_id))
+            self.tools_schema = self._tools_for(await self.spotify.check_credentials(user_id), health)
+        elif health != self._health:
+            self.tools_schema = self._tools_for(self._has_spotify, health)
         logger.debug(f"Tools schema for user {user_id}: {[tool['name'] for tool in self.tools_schema]}")
         # 2. Retrieve Pruned History
         # "tool_call" items (web searches) are only there for the chat to show.
         history = [] if self.ephemeral else [
-            m for m in self.memory.get_history(user_id) if m.get("type") != "tool_call"]
+            m for m in self.memory.get_history(self.history_key(user_id)) if m.get("type") != "tool_call"]
 
         # Start message array with System, then History, then the New Query
         current_messages = [{"role": "system", "content": instructions}]
@@ -271,7 +296,7 @@ class SmartHomeOrchestrator:
                         self._remember(user_id, assistant_msg)
 
                         logger.info(f"SYSTEM PROMPT:\n{current_messages[0]['content']}\n")
-                        self.memory.pretty_print_history(user_id)
+                        self.memory.pretty_print_history(self.history_key(user_id))
                     return
 
                 elif chunk["type"] == "tool_calls":

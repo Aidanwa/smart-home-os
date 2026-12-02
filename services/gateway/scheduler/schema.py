@@ -1,7 +1,8 @@
 """Pydantic shapes for routines. The single source of truth for what a stored routine may contain.
 
 Kept flat and plain-worded so the agent can write them (tools/routines_api.py). See the Routines section of CLAUDE.md.
-Triggers: time, sun, device, room. Conditions: time_window, days, device, sun, room, and an 'any' group (OR);
+Triggers: time, sun, device, room. Conditions: time_window, days, device, sun, room, presence, health (the
+owner's own), and an 'any' group (OR);
 the routine's condition list itself is AND. Actions: device, group, delay, fade, spotify_play,
 spotify_ctrl, agent, notify, routine (Spotify and agent actions go through the agent as the
 routine's owner; see agent_client.py; notify is a web push, core/push.py; routine starts another
@@ -212,7 +213,29 @@ class PresenceCondition(_Strict):
     for_s: int | None = Field(None, ge=1, le=86400)
 
 
-LeafCondition = Annotated[Union[TimeWindowCondition, DaysCondition, DeviceCondition, SunCondition, RoomCondition, PresenceCondition], Field(discriminator="type")]
+HealthMeasure = Literal["journal_words_today", "checkins_today", "workouts_this_week", "outside_minutes_today",
+                        "steps_today", "caffeine_mg_today", "alcohol_drinks_today", "weighins_today"]
+# Measures that can be compared to the owner's own goal (value null). Mirrors health/store.py MEASURES.
+HEALTH_GOALS = {"journal_words_today": "journal_words", "workouts_this_week": "workouts_per_week",
+                "outside_minutes_today": "outside_minutes", "steps_today": "steps"}
+
+
+class HealthCondition(_Strict):
+    """A measure of the routine owner's own health data (never anyone else's), e.g. fewer journal
+    words today than their goal. value null = the owner's goal for that measure."""
+    type: Literal["health"]
+    measure: HealthMeasure
+    op: Literal["gt", "gte", "lt", "lte", "eq", "ne"]
+    value: float | None = Field(None, ge=0, le=1_000_000)
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.value is None and self.measure not in HEALTH_GOALS:
+            raise ValueError(f"{self.measure} has no goal to compare to; give a value")
+        return self
+
+
+LeafCondition = Annotated[Union[TimeWindowCondition, DaysCondition, DeviceCondition, SunCondition, RoomCondition, PresenceCondition, HealthCondition], Field(discriminator="type")]
 
 
 class AnyCondition(_Strict):
@@ -221,7 +244,7 @@ class AnyCondition(_Strict):
     conditions: list[LeafCondition] = Field(min_length=1, max_length=20)
 
 
-Condition = Annotated[Union[TimeWindowCondition, DaysCondition, DeviceCondition, SunCondition, RoomCondition, PresenceCondition, AnyCondition], Field(discriminator="type")]
+Condition = Annotated[Union[TimeWindowCondition, DaysCondition, DeviceCondition, SunCondition, RoomCondition, PresenceCondition, HealthCondition, AnyCondition], Field(discriminator="type")]
 
 
 def leaf_conditions(conditions: list) -> list:

@@ -60,6 +60,26 @@ def extract_user_id_from_cookie(cookie_string: Optional[str]) -> str:
         logger.warning("Session context expired or signature mismatch.")
         raise HTTPException(status_code=401, detail="Session context expired or signature mismatch.")
 
+
+def _via_token(cookie_string: Optional[str]) -> bool:
+    """Did the gateway's proxy make this login for a personal API token (src "token")? Call only
+    after extract_user_id_from_cookie has checked the cookie."""
+    cookie = SimpleCookie()
+    cookie.load(cookie_string or "")
+    try:
+        return jwt.decode(cookie["access_token"].value, JWT_SECRET_KEY, algorithms=[ALGORITHM]).get("src") == "token"
+    except (KeyError, jwt.PyJWTError):
+        return False
+
+
+async def _session(orchestrator_factory, cookie_header: Optional[str]) -> tuple[str, SmartHomeOrchestrator]:
+    """The user and their orchestrator, kept apart from the app's chat if this came with a token."""
+    user_id = extract_user_id_from_cookie(cookie_header)
+    orchestrator: SmartHomeOrchestrator = await orchestrator_factory(user_id)
+    if _via_token(cookie_header):
+        orchestrator.for_token()
+    return user_id, orchestrator
+
 @router.websocket("/chat/stream")
 async def chat_stream(
     websocket: WebSocket, 
@@ -73,11 +93,7 @@ async def chat_stream(
     
     try:
         # Extract cookie from raw headers to ensure multi-browser/proxy safety
-        cookie_header = websocket.headers.get("cookie")
-        user_id = extract_user_id_from_cookie(cookie_header)
-        
-        # Build the custom session orchestrator using DB preferences
-        orchestrator = await orchestrator_factory(user_id)
+        user_id, orchestrator = await _session(orchestrator_factory, websocket.headers.get("cookie"))
         
     except HTTPException as e:
         await websocket.send_text(f"\n[Auth Error: {e.detail}]")
@@ -184,10 +200,9 @@ async def get_user_chat_history(
     request: Request,
     orchestrator_factory = Depends(get_orchestrator)
 ):
-    user_id = extract_user_id_from_cookie(request.headers.get("cookie"))
+    user_id, orchestrator = await _session(orchestrator_factory, request.headers.get("cookie"))
     try:
-        orchestrator: SmartHomeOrchestrator = await orchestrator_factory(user_id)
-        history = orchestrator.memory.get_history(user_id)
+        history = orchestrator.memory.get_history(orchestrator.history_key(user_id))
         # Mark each tool call with how it went, so reopened chats show failures too.
         outcomes = {
             m.get("call_id"): tool_outcome(m.get("output") or "")
@@ -208,10 +223,9 @@ async def delete_user_chat_history(
     request: Request,
     orchestrator_factory = Depends(get_orchestrator)
 ):
-    user_id = extract_user_id_from_cookie(request.headers.get("cookie"))
+    user_id, orchestrator = await _session(orchestrator_factory, request.headers.get("cookie"))
     try:
-        orchestrator: SmartHomeOrchestrator = await orchestrator_factory(user_id)
-        orchestrator.memory.delete_history(user_id)
+        orchestrator.memory.delete_history(orchestrator.history_key(user_id))
         return {"user_id": user_id, "messages": []}
     except Exception as e:
         raise HTTPException(status_code=500, detail="Failed to delete historical timeline.")
@@ -222,22 +236,23 @@ async def chat_sync(
     body: ChatRequest,
     orchestrator_factory = Depends(get_orchestrator)
 ):
-    """One whole reply as JSON (the iPhone Shortcut uses this). Shares the chat history with the
-    web chat."""
-    user_id = extract_user_id_from_cookie(request.headers.get("cookie"))
+    """One whole reply as JSON (the iPhone Shortcut uses this). With an API token it has its own chat
+    history, apart from the app's (SmartHomeOrchestrator.for_token)."""
     user_text = body.text.strip()
     if not user_text:
         raise HTTPException(status_code=422, detail="Say something to the house.")
 
     full_response = ""
     try:
-        orchestrator: SmartHomeOrchestrator = await orchestrator_factory(user_id)
+        user_id, orchestrator = await _session(orchestrator_factory, request.headers.get("cookie"))
         if body.voice:
             orchestrator.prompt_suffix = VOICE_REPLY_NOTE
         async for chunk in orchestrator.process_intent_stream(user_id, user_text):
             if chunk["type"] == "text_chunk":
                 full_response += chunk["content"]
         return ChatResponse(response=_without_links(full_response) if body.voice else full_response)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -248,13 +263,13 @@ async def initialize_chat(
     orchestrator_factory = Depends(get_orchestrator)
 ):
     """Pre-fetches weather and home info to reduce first-message latency."""
-    user_id = extract_user_id_from_cookie(request.headers.get("cookie"))
     try:
-        orchestrator: SmartHomeOrchestrator = await orchestrator_factory(user_id)
+        user_id, orchestrator = await _session(orchestrator_factory, request.headers.get("cookie"))
         background_tasks.add_task(orchestrator.spotify.cache_user_playlists, user_id=user_id)
         background_tasks.add_task(orchestrator.initialize_session,user_id=user_id)
         return
-        
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     

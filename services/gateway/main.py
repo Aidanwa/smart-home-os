@@ -29,6 +29,7 @@ from api.presence_routes import router as presence_router
 from api.auth import agent_cookie_for, get_ws_authenticated_user
 from api.admin_routes import router as admin_router
 from api.history_routes import router as history_router
+from api.health_routes import router as health_router
 from core.access import Access, get_access, load_access
 from shared.database.core import AsyncSessionLocal
 
@@ -38,6 +39,7 @@ from scheduler.engine import Scheduler
 from core.rooms import RoomOccupancy
 from curves.controller import CurveController
 from history.recorder import HistoryRecorder
+from health.service import HealthService
 from core import push
 
 # Configure the logging format and level
@@ -95,10 +97,16 @@ async def lifespan(app: FastAPI):
     app.state.history = history
     await history.start()
 
+    # 7. Health: weigh-ins from the scale service, and housekeeping (only where the scheduler holds its lock)
+    health = HealthService(bus, scheduler)
+    app.state.health = health
+    await health.start()
+
     yield  # --- The API is now running and accepting requests ---
 
     # Shutdown
     logger.info("Shutting down Gateway...")
+    await health.stop()
     await curves.stop()
     await history.stop()  # before the scheduler lets go of its lock
     await scheduler.stop()
@@ -148,6 +156,7 @@ def create_app() -> FastAPI:
     app.include_router(presence_router)
     app.include_router(admin_router)
     app.include_router(history_router)
+    app.include_router(health_router)
 
     # ----------------------------------------------------------------------
     # UNIFIED WILD-CARD REVERSE PROXY PIPELINE (The Agent Container Boundary)

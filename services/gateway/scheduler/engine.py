@@ -357,7 +357,7 @@ class Scheduler:
             return CallResult(r.name, reason=reason)
 
         if check_conditions and r.spec.conditions:
-            reason = await failing_condition(r.spec.conditions, self.bus, now, self.tz, self.loc)
+            reason = await failing_condition(r.spec.conditions, self.bus, now, self.tz, self.loc, r.owner_id)
             if reason:
                 logger.info(f"Routine '{r.name}' skipped: {reason}")
                 await skipped(reason)

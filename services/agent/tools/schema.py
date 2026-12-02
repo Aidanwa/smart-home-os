@@ -1,9 +1,10 @@
 from typing import List, Dict, Any
 
-def get_agent_tools(has_spotify: bool = False) -> List[Dict[str, Any]]:
+def get_agent_tools(has_spotify: bool = False, health: bool = False, journal: bool = False) -> List[Dict[str, Any]]:
     """
     Returns the dynamic list of tools available to the LLM agent.
-    Conditionally injects Spotify tools if the user has linked their account.
+    Conditionally injects Spotify tools if the user has linked their account, and the health tools
+    if they turned on health access for the assistant (journal: journal access too).
     """
     # Base Tools (Always available)
     tools = [
@@ -304,4 +305,78 @@ def get_agent_tools(has_spotify: bool = False) -> List[Dict[str, Any]]:
         ]
         tools.extend(spotify_tools)
 
+    if health:
+        tools.extend(health_tools(journal))
+
+    return tools
+
+
+def health_tools(journal: bool) -> List[Dict[str, Any]]:
+    from tools.health_api import WORKOUT_FORMAT
+    metrics = ["weight", "steps", "caffeine", "alcohol", "mood", "energy", "stress", "screen_time", "sleep"]
+    tools = [
+        {
+            "name": "health_get",
+            "description": "The user's own health overview: daily values (steps, caffeine mg, alcohol drinks, mood/energy/stress 1-5, "
+                           "screen time and time outside in minutes), weight trend (kg), workouts, journal word counts, goals and "
+                           "today's progress. For questions about their fitness, habits or a recap.",
+            "parameters": {
+                "type": "object",
+                "properties": {"days": {"type": ["integer", "null"], "description": "How many days back, 1-90 (default 7)."}},
+                "required": ["days"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "health_log",
+            "description": "Record the user's readings: caffeine (mg; coffee about 95, espresso 65, tea 45), alcohol (standard "
+                           "drinks), mood/energy/stress (1-5, ask if unclear), weight (kg), screen_time (minutes), steps.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "entries": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "metric": {"type": "string", "enum": metrics},
+                                "value": {"type": "number"},
+                                "label": {"type": ["string", "null"], "description": "What it was, e.g. 'coffee', 'beer'."},
+                                "time": {"type": ["string", "null"], "description": "ISO 8601 with offset, or null for now."},
+                            },
+                            "required": ["metric", "value", "label", "time"],
+                            "additionalProperties": False,
+                        },
+                    },
+                },
+                "required": ["entries"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "health_workout",
+            "description": "Log a workout the user did. " + WORKOUT_FORMAT,
+            "parameters": {
+                "type": "object",
+                "properties": {"workout": {"type": "string", "description": "The workout as a JSON object string."}},
+                "required": ["workout"],
+                "additionalProperties": False,
+            },
+        },
+    ]
+    if journal:
+        tools.append({
+            "name": "health_journal",
+            "description": "Read the user's journal entry for a day (append null), or add their words to the end of it. "
+                           "Write exactly what they said.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "date": {"type": "string", "description": "YYYY-MM-DD, the user's local date."},
+                    "append": {"type": ["string", "null"]},
+                },
+                "required": ["date", "append"],
+                "additionalProperties": False,
+            },
+        })
     return tools

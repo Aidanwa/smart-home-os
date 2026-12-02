@@ -14,7 +14,7 @@ from shared.database.core import get_db
 from shared.database.models import User, UserPreference, UserSecret, LogicalZone, DevicePlacement
 from api.auth import get_current_user, get_session_user
 from core.access import Access, get_access, require_perm
-from core.security import hash_password, verify_password, create_access_token
+from core.security import hash_password, verify_password, create_access_token, token_source
 from shared.security import encrypt_secret
 
 logger = logging.getLogger(__name__)
@@ -223,8 +223,17 @@ async def get_preferences(current_user: User = Depends(get_current_user), db: As
     prefs = result.scalar_one_or_none()
     return prefs or {"ui_settings": {}, "agent_settings": {}}
 
+# Who may read your health data through the assistant: only you, in the browser, can change these
+# (not an API token, and not the assistant itself). api/health_routes.py enforces them.
+BROWSER_ONLY_AGENT_SETTINGS = ("health_access", "health_journal_access")
+
+
 @platform_router.put("/preferences")
-async def update_preferences(request: PreferenceUpdateRequest, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def update_preferences(request: PreferenceUpdateRequest, http: Request, current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    if request.agent_settings and any(k in request.agent_settings for k in BROWSER_ONLY_AGENT_SETTINGS):
+        cookie = http.cookies.get("access_token")
+        if not cookie or token_source(cookie) is not None:
+            raise HTTPException(status_code=403, detail="Health access for the assistant can only be changed in the app.")
     result = await db.execute(select(UserPreference).where(UserPreference.user_id == current_user.id))
     prefs = result.scalar_one()
     

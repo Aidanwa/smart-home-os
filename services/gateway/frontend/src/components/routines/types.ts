@@ -77,7 +77,24 @@ export type LeafCondition =
   /** for_s: has been occupied/empty for at least this long. */
   | { type: 'room'; room: string; state: 'occupied' | 'empty'; for_s: number | null }
   /** for_s: has been home/away for at least this long. */
-  | { type: 'presence'; who: PresenceWho; state: 'home' | 'away'; for_s: number | null };
+  | { type: 'presence'; who: PresenceWho; state: 'home' | 'away'; for_s: number | null }
+  /** The routine owner's own health data (scheduler/schema.py HealthCondition). value null = their goal.
+   *  Not editable here yet (the assistant writes them); the editor shows and keeps them. */
+  | { type: 'health'; measure: HealthMeasure; op: ConditionOp; value: number | null };
+
+export type HealthMeasure = 'journal_words_today' | 'checkins_today' | 'workouts_this_week' | 'outside_minutes_today'
+  | 'steps_today' | 'caffeine_mg_today' | 'alcohol_drinks_today' | 'weighins_today';
+
+const HEALTH_MEASURE_TEXT: Record<HealthMeasure, string> = {
+  journal_words_today: 'journal words today', checkins_today: 'check-ins today', workouts_this_week: 'workouts this week',
+  outside_minutes_today: 'minutes outside today', steps_today: 'steps today', caffeine_mg_today: 'caffeine today (mg)',
+  alcohol_drinks_today: 'drinks today', weighins_today: 'weigh-ins today',
+};
+
+/** "journal words today is less than your goal" */
+export function describeHealthCondition(c: { measure: HealthMeasure; op: ConditionOp; value: number | null }): string {
+  return `My ${HEALTH_MEASURE_TEXT[c.measure] ?? c.measure} ${c.op === 'eq' || c.op === 'ne' ? '' : 'is '}${OP_TEXT[c.op] ?? c.op} ${c.value === null ? 'my goal' : c.value}`;
+}
 
 /** The routine's list is AND; an 'any' group inside it is OR. */
 export type Condition = LeafCondition | { type: 'any'; conditions: LeafCondition[] };

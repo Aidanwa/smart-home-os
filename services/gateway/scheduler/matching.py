@@ -7,7 +7,8 @@ from core.mqtt_bus import AsyncMqttBus
 from core import presence
 from core.presence import PRESENCE_PREFIX
 from core.rooms import ROOM_PREFIX, room_state
-from scheduler.schema import DAYS, AnyCondition, DaysCondition, DeviceCondition, PresenceCondition, RoomCondition, SunCondition, TimeWindowCondition
+from scheduler.schema import (DAYS, HEALTH_GOALS, AnyCondition, DaysCondition, DeviceCondition, HealthCondition, PresenceCondition,
+                              RoomCondition, SunCondition, TimeWindowCondition)
 from scheduler.timing import Location, local_hhmm, sun_is_up
 
 
@@ -60,20 +61,22 @@ def _minutes(seconds: float) -> str:
     return f"{m} min" if m < 120 else f"{m / 60:.1f} h"
 
 
-async def failing_condition(conditions: list, bus: AsyncMqttBus, now: datetime, tz: ZoneInfo, loc: Location) -> str | None:
-    """None if every condition passes, else a readable reason for the first one that doesn't."""
+async def failing_condition(conditions: list, bus: AsyncMqttBus, now: datetime, tz: ZoneInfo, loc: Location,
+                            owner_id=None) -> str | None:
+    """None if every condition passes, else a readable reason for the first one that doesn't.
+    owner_id: the routine's owner, whose own data health conditions read."""
     for i, c in enumerate(conditions, 1):
-        reason = await _check(c, bus, now, tz, loc)
+        reason = await _check(c, bus, now, tz, loc, owner_id)
         if reason:
             return f"Condition {i} not met: {reason}"
     return None
 
 
-async def _check(c, bus, now, tz, loc) -> str | None:
+async def _check(c, bus, now, tz, loc, owner_id=None) -> str | None:
     if isinstance(c, AnyCondition):
         reasons = []
         for sub in c.conditions:
-            reason = await _check(sub, bus, now, tz, loc)
+            reason = await _check(sub, bus, now, tz, loc, owner_id)
             if reason is None:
                 return None
             reasons.append(reason)
@@ -129,4 +132,26 @@ async def _check(c, bus, now, tz, loc) -> str | None:
             if held < c.for_s:
                 return f"only {what or f'{name} {c.state}'} for {_minutes(held)}"
         return None
+    if isinstance(c, HealthCondition):
+        return await _check_health(c, now, tz, owner_id)
     return f"unknown condition type {getattr(c, 'type', '?')}"
+
+
+async def _check_health(c: HealthCondition, now: datetime, tz: ZoneInfo, owner_id) -> str | None:
+    """The reason never includes the value or the goal: an admin can see any routine's runs."""
+    if owner_id is None:
+        return "health conditions need the routine's owner"
+    from shared.database.core import AsyncSessionLocal
+    from health.store import get_profile, goals_of, measure
+    from shared.database.models import HealthProfile
+    from sqlalchemy import select
+    async with AsyncSessionLocal() as db:
+        if not await db.scalar(select(HealthProfile.enabled).where(HealthProfile.user_id == owner_id)):
+            return "health is off for the routine's owner"
+        target = c.value
+        if target is None:
+            target = goals_of(await get_profile(db, owner_id)).get(HEALTH_GOALS[c.measure])
+            if target is None:
+                return "the owner hasn't set a goal for it"
+        actual = await measure(db, owner_id, c.measure, now, tz)
+    return None if compare(c.op, actual, target) else "a health condition wasn't met"

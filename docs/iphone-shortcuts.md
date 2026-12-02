@@ -8,7 +8,7 @@ The hub is only reachable on the tailnet, so the phone needs Tailscale connected
 
 Settings → Connections → API tokens → name it (e.g. "iPhone Shortcuts") → **Create token**, then copy it. It starts with `shos_` and is shown only once; if you lose it, revoke it and make another.
 
-A token acts as you. It can do anything you can in the app except change your account or manage tokens. One token can serve all your Shortcuts. Revoking it stops them all at once.
+A token acts as you. It can do anything you can in the app except change your account, manage tokens, or read your health data (not even by asking the assistant: see section 2). One token can serve all your Shortcuts. Revoking it stops them all at once.
 
 ## 2. "Ask the house" (talk to the agent)
 
@@ -23,7 +23,7 @@ New Shortcut, named **Ask the house** (Siri runs a Shortcut by its name):
 3. **Get Dictionary Value**: `response` from *Contents of URL*.
 4. **Speak Text**: *Dictionary Value*. (Or **Show Result**, which Siri also reads aloud.)
 
-"Hey Siri, ask the house" then asks what you want to say. With `voice: true` the agent answers in one or two plain sentences. Chat history is shared with the app's chat for an hour, so a follow-up ("and the kitchen too") works.
+"Hey Siri, ask the house" then asks what you want to say. With `voice: true` the agent answers in one or two plain sentences. Shortcuts have their own chat history for an hour, so a follow-up ("and the kitchen too") works, but it's kept apart from the app's chat: a token can't see what you said in the app. For the same reason, a token's chat can't read your health data back; if you've let the assistant use your health data, Siri can still log a coffee or a workout.
 
 A reply that uses several tools can take several seconds; the hub waits up to 90 s.
 
@@ -71,8 +71,77 @@ Shortcuts → Automation can run any of the above with no tap, e.g.:
 
 Set each to **Run Immediately** where iOS offers it. Location (Arrive/Leave) automations are the ones most likely to ask for confirmation; test before relying on one.
 
+## 6. Health data
+
+Health data is private to you. Tokens can **add** readings but never read them back, not even through the assistant; reading needs the app.
+
+**First:** turn on Settings → Account → **Health**. While it's off the hub refuses health data (403 "Health is turned off for this account").
+
+Time outside needs nothing extra: it comes from the Arrive/Leave automations in section 4. Weigh-ins come from the scale (`scale/README.md`).
+
+### Activity from the Health app
+
+One Shortcut sends each day's steps, walking distance, flights climbed, walking speed and step length. It sends today and yesterday every time, so a run that happens while the phone is locked (when iOS won't let Shortcuts read Health) is made up by the next one. Sending a day again replaces its totals.
+
+New Shortcut, named **Send health to the house**:
+
+1. **Repeat** 2 times. Inside the repeat:
+   1. **Calculate**: *Repeat Index* − 1. (0 = today, 1 = yesterday.)
+   2. **Adjust Date**: Subtract *Calculation Result* days from *Current Date*.
+   3. **Adjust Date**: Get Start of Day of *Adjusted Date*. Rename the result (tap it → Rename) to **Day start**.
+   4. **Adjust Date**: Add 1 day to *Day start*. Rename it **Day end**.
+   5. **Find Health Samples** where Type is **Steps** and Start Date is between *Day start* and *Day end*. Turn Limit off.
+   6. **Calculate Statistics**: Sum of *Health Samples*. Rename it **Steps**.
+   7. Repeat steps 5 and 6 for:
+      - **Walking + Running Distance** → Sum → **Distance**
+      - **Flights Climbed** → Sum → **Flights**
+      - **Walking Speed** → Average → **Speed**
+      - **Walking Step Length** → Average → **Step length**
+   8. **Format Date**: *Day start*, Date Format Custom, `yyyy-MM-dd`, no time.
+   9. **Get Contents of URL**:
+      - URL: `https://<pi-host>.<tailnet>.ts.net:8000/api/health/day`
+      - Method: POST, header `Authorization` = `Bearer shos_…`
+      - Request Body: JSON, with these fields:
+
+        | Key | Type | Value |
+        |---|---|---|
+        | `day` | Text | *Formatted Date* |
+        | `steps` | Number | *Steps* |
+        | `walking_distance` | Number | *Distance* |
+        | `distance_unit` | Text | `mi` (or `km`) |
+        | `flights` | Number | *Flights* |
+        | `walking_speed` | Number | *Speed* |
+        | `speed_unit` | Text | `mph` (or `km/h`) |
+        | `step_length` | Number | *Step length* |
+        | `length_unit` | Text | `in` (or `cm`) |
+
+   The units must match what the Health app shows for each (Health → Browse → Activity / Mobility). The hub converts them.
+2. End Repeat.
+
+Run it once by hand. The reply is `{"day": …, "added": …, "replaced": …}`; a 422 says which value it didn't accept. A day with nothing recorded sends blanks, which the hub skips.
+
+Then two automations (Shortcuts → Automation → New), each running **Send health to the house** with **Run Immediately** on and **Notify When Run** off:
+- **Alarm** → "Is Stopped" (any alarm): yesterday's last steps arrive in the morning.
+- **Time of Day** → 9:00 PM, daily.
+
+### Quick logs
+
+For a widget, the Action Button or Back Tap. Each is one **Get Contents of URL**, POST `https://<pi-host>.<tailnet>.ts.net:8000/api/health/samples` with the token header and a JSON body:
+
+| Shortcut | JSON body |
+|---|---|
+| Coffee | `samples` = a list with one dictionary: `metric` = `caffeine`, `value` = `95` (Number, mg), `label` = `coffee` |
+| A drink | the same with `metric` = `alcohol`, `value` = `1` (standard drinks), `label` = e.g. `beer` |
+| Check-in | three dictionaries in `samples`, `mood`, `energy` and `stress`, each with a `value` from 1 to 5. Use **Choose from Menu** (1–5) three times, before the request. |
+| Screen time | `metric` = `screen_time`, `value` = the day's total in minutes, `key` = `screen_time:` + the date as `yyyy-MM-dd`. Shortcuts can't read Screen Time, so use **Ask for Input** and type the number from Settings → Screen Time. A 10 PM Time of Day automation can start it; it will wait for you to type. |
+
+In Get Contents of URL, `samples` is an **Array** field whose items are **Dictionary**. Or build the body with a **Text** action holding the JSON, then **Get Dictionary from Input**, and pass that as the request body (File).
+
+The general form is `{"samples": [{"metric": "...", "value": 123, "start": "<ISO time>", "label": "...", "key": "..."}]}`. Only `metric` and `value` are required; `start` defaults to now, and a `key` makes a resend replace the earlier value. Units are kg, metres, m/s, mg and minutes. `GET /api/health/metrics` (in the app) lists every metric.
+
 ## Troubleshooting
 
 - **401 "API token not recognised"**: the token was revoked or mistyped. Check there's exactly one space after `Bearer`.
+- **403 "Health is turned off for this account"**: turn it on in Settings → Account.
 - **The request hangs or can't connect**: Tailscale isn't connected on the phone.
 - **"Agent orchestration container unreachable"**: the agent is restarting (normal for ~40 s after a deploy).

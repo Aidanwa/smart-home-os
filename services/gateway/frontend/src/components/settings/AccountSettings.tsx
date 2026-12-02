@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { request } from '../../lib/api';
 import { setTempUnit, useTempUnit } from '../../lib/tempUnit';
 import { setCardStyle, useCardStyle } from '../../lib/cardStyle';
+import { setHealthEnabled, useHealthEnabled } from '../../lib/health';
 
 /** Per-user display unit: device cards, the routine editor, device settings, the assistant and
  *  notifications with live values all follow it. Devices themselves always report °C. */
@@ -44,6 +45,31 @@ function CardStyleCard() {
         {([['tile', 'Quiet tiles'], ['full', 'Full cards']] as const).map(([value, label]) => (
           <button key={value} type="button" role="radio" aria-checked={style === value} onClick={() => style !== value && setCardStyle(value)}
             className={`min-h-10 px-4 py-2 text-xs font-medium rounded-lg transition-colors ${style === value
+              ? 'bg-blue-600 text-white' : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** Per-user switch for the health features (lib/health). Off by default. */
+function HealthCard() {
+  const on = useHealthEnabled();
+  return (
+    <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <h2 className="text-base font-medium text-neutral-200">Health</h2>
+        <p className="text-xs text-neutral-500 mt-0.5">
+          Weigh-ins, steps, workouts, journal and more, private to you. Turning it off keeps what’s saved, but nothing new is added.
+        </p>
+      </div>
+      <div className="flex gap-2 self-start sm:self-center sm:shrink-0" role="radiogroup" aria-label="Health">
+        {([[true, 'On'], [false, 'Off']] as const).map(([value, label]) => (
+          <button key={label} type="button" role="radio" aria-checked={on === value} disabled={on === null}
+            onClick={() => on !== value && setHealthEnabled(value)}
+            className={`min-w-14 min-h-10 px-4 py-2 text-xs font-medium rounded-lg transition-colors disabled:opacity-50 ${on === value
               ? 'bg-blue-600 text-white' : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'}`}>
             {label}
           </button>
@@ -170,6 +196,8 @@ export function AccountSettings() {
       <UnitsCard />
 
       <CardStyleCard />
+
+      <HealthCard />
 
       {/* Disconnect Session */}
       <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">

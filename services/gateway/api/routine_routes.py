@@ -21,7 +21,7 @@ from api.auth import get_current_user
 from core.access import CONTROL, VIEW, Access, get_access, require_perm
 from scheduler.engine import Scheduler
 from scheduler import agent_client, templates
-from scheduler.schema import (AgentAction, DeviceAction, DeviceCondition, DeviceTrigger, FadeAction, GroupAction, NotifyAction,
+from scheduler.schema import (AgentAction, DeviceAction, DeviceCondition, DeviceTrigger, FadeAction, GroupAction, HealthCondition, NotifyAction,
                               PresenceCondition, PresenceTrigger, RoomCondition, RoomTrigger, RoutineAction, RoutineSpec,
                               SpotifyCtrlAction, SpotifyPlayAction, is_one_time, leaf_conditions)
 from core import presence, push
@@ -181,6 +181,26 @@ def _apply(r: Routine, spec: RoutineSpec):
     for field in ("name", "description", "enabled", "mode", "grace_minutes", "delete_when_done", "triggers",
                   "conditions", "actions"):
         setattr(r, field, data[field])
+
+
+def _health_conditions(conditions: list) -> list[str]:
+    """The health conditions in stored (JSON) conditions, normalised for comparing."""
+    out = []
+    for c in conditions or []:
+        for leaf in (c.get("conditions", []) if c.get("type") == "any" else [c]):
+            if leaf.get("type") == "health":
+                out.append(json.dumps(HealthCondition.model_validate(leaf).model_dump(mode="json"), sort_keys=True))
+    return sorted(out)
+
+
+def _check_health_owner(r: Routine, spec: RoutineSpec, access: Access):
+    """Health conditions read the owner's own data, so only the owner may add or change them (an
+    admin editing someone else's routine could otherwise probe their health data)."""
+    if r.owner_user_id == access.user_id:
+        return
+    new = _health_conditions(spec.model_dump(mode="json")["conditions"])
+    if new != _health_conditions(r.conditions):
+        raise HTTPException(status_code=403, detail="Only the routine's owner can add or change its health conditions.")
 
 
 def _require_location_for_sun(spec: RoutineSpec, sched: Scheduler):
@@ -502,6 +522,7 @@ async def update_routine(routine_id: uuid.UUID, spec: RoutineSpec, request: Requ
                          user=Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps),
                          access: Access = Depends(require_perm("routines"))):
     r = await _get_or_404(db, routine_id, access)
+    _check_health_owner(r, spec, access)
     _require_location_for_sun(spec, sched)
     await _check_calls(db, spec, routine_id, access)
     _actions_in(spec, maps)

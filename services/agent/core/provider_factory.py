@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from shared.database.core import AsyncSessionLocal
-from shared.database.models import UserPreference, UserSecret
+from shared.database.models import HealthProfile, UserPreference, UserSecret
 from providers.openai import OpenAIProvider
 from providers.base import BaseLLMProvider
 from shared.security import decrypt_secret
@@ -25,6 +25,22 @@ async def web_search_enabled(user_id: str) -> bool:
     except Exception as e:
         logger.warning(f"Couldn't read the web search setting: {e}")
         return False
+
+
+async def health_access(user_id: str) -> tuple[bool, bool]:
+    """(health data, journal text): what this user lets the assistant use (Settings → Agent), and only
+    while health is on for them (Settings → Account). Off by default. The gateway enforces the same."""
+    try:
+        async with AsyncSessionLocal() as session:
+            uid = uuid.UUID(user_id)
+            settings = await session.scalar(
+                select(UserPreference.agent_settings).where(UserPreference.user_id == uid)) or {}
+            on = await session.scalar(select(HealthProfile.enabled).where(HealthProfile.user_id == uid))
+        health = on is True and settings.get("health_access") is True
+        return health, health and settings.get("health_journal_access") is True
+    except Exception as e:
+        logger.warning(f"Couldn't read the health access setting: {e}")
+        return False, False
 
 
 async def build_llm_provider(user_id: str, db: AsyncSession) -> BaseLLMProvider:
