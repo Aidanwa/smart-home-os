@@ -26,9 +26,11 @@ import { useSystemHealth } from './hooks/useSystemHealth';
 import { SettingsView } from './components/settings/SettingsView';
 import { RoomsView } from './components/rooms/RoomsView';
 import { RoutinesView } from './components/routines/RoutinesView';
+import { HealthView } from './components/health/HealthView';
+import { useHealthEnabled } from './lib/health';
 import { useRoutineAlerts } from './hooks/useRoutines';
 
-const TABS = ['home', 'agent', 'rooms', 'routines', 'settings'] as const;
+const TABS = ['home', 'agent', 'rooms', 'routines', 'health', 'settings'] as const;
 type Tab = typeof TABS[number];
 
 /** The tab lives in the URL hash (#routines), so refresh, Back and links work. Spotify's
@@ -70,7 +72,9 @@ function AuthenticatedDashboard() {
   
   const [urlTab, setTabState] = useState<Tab>(tabFromUrl);
   // Tabs a member's account can't use are hidden, and a link to one lands on Home.
-  const hiddenTabs: Tab[] = [...(can('assistant') ? [] : ['agent' as const]), ...(can('routines') ? [] : ['routines' as const])];
+  const healthOn = useHealthEnabled();  // Settings → Account → Health adds the tab
+  const hiddenTabs: Tab[] = [...(can('assistant') ? [] : ['agent' as const]), ...(can('routines') ? [] : ['routines' as const]),
+    ...(healthOn ? [] : ['health' as const])];
   const activeTab: Tab = hiddenTabs.includes(urlTab) ? 'home' : urlTab;
   useEffect(() => {
     const onHash = () => setTabState(tabFromUrl());
@@ -275,6 +279,8 @@ function AuthenticatedDashboard() {
         {activeTab === 'rooms' && <RoomsView devices={devices} toggleDevice={toggleDevice} />}
 
         {activeTab === 'routines' && <RoutinesView devices={devices} />}
+
+        {activeTab === 'health' && <HealthView />}
 
         {activeTab === 'settings' && (
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-10">

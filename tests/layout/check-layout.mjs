@@ -24,6 +24,7 @@ const VIEWPORTS = [
   { name: 'desktop', width: 1280, height: 800, mobile: false },
 ];
 const TABS = ['Home', 'Agent', 'Rooms', 'Routines', 'Settings'];
+const HEALTH_PARTS = ['', 'workouts', 'workouts/new', 'journal', 'trends', 'photos', 'settings'];
 
 const profile = join(out, 'chrome-profile');
 const chrome = spawn(CHROME, [
@@ -135,6 +136,22 @@ try {
       check(where, await evaluate(MEASURE), vp, tab);
       const shot = await send('Page.captureScreenshot', { format: 'png' });
       writeFileSync(join(out, `${vp.name}-${tab.toLowerCase()}.png`), Buffer.from(shot.result.data, 'base64'));
+    }
+
+    // Health, if the test user has it on (Settings → Account): every section, by link. Only opens
+    // views; never logs anything (the workout logger keeps no draft until something is typed).
+    const hasHealth = await evaluate(`[...document.querySelectorAll('nav button')].some((b) => b.innerText.trim().includes('Health'))`);
+    if (hasHealth) {
+      for (const part of HEALTH_PARTS) {
+        const where = `${vp.name}/Health${part ? '-' + part.replace('/', '-') : ''}`;
+        await evaluate(`window.location.hash = ${JSON.stringify(part ? `health/${part}` : 'health')}`);
+        await sleep(1500);
+        check(where, await evaluate(MEASURE), vp, 'Health');
+        const shot = await send('Page.captureScreenshot', { format: 'png' });
+        writeFileSync(join(out, `${vp.name}-health${part ? '-' + part.replace('/', '-') : ''}.png`), Buffer.from(shot.result.data, 'base64'));
+      }
+      await evaluate(`window.location.hash = 'settings'`);
+      await sleep(800);
     }
 
     // Settings → Admin (the test user is an admin), with the first account expanded so the

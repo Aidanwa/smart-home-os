@@ -1,0 +1,182 @@
+import { useEffect, useState } from 'react';
+import { kgTo, mTo, round, useUnits } from '../../lib/units';
+import { addDays, CATEGORY_TEXT, getJSON, type Profile, type Workout } from './api';
+import { BarChart, ChartCard, LineChart } from './charts';
+import { movingAverage, SERIES, type Point } from './chartUtil';
+
+const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']] as const;
+const METRICS = ['weight', 'body_fat', 'muscle_mass', 'steps', 'walking_distance', 'flights', 'caffeine', 'alcohol',
+  'mood', 'energy', 'stress', 'time_outside', 'screen_time'];
+
+type Daily = Record<string, Record<string, number>>;
+type Grain = 'day' | 'week' | 'month';
+
+function monday(iso: string) {
+  const [y, m, d] = iso.split('-').map(Number);
+  return addDays(iso, -((new Date(y, m - 1, d).getDay() + 6) % 7));
+}
+
+/** Days → points at the range's grain. 'avg' averages the days that have a value; 'perDay' is the
+ *  bucket's total divided by its days (so a week of steps reads as steps per day). */
+function series(daily: Daily, days: string[], metric: string, grain: Grain, agg: 'avg' | 'perDay', map = (v: number) => v): Point[] {
+  if (grain === 'day') return days.map(d => ({ date: d, value: daily[d]?.[metric] === undefined ? null : map(daily[d][metric]) }));
+  const key = (d: string) => (grain === 'week' ? monday(d) : `${d.slice(0, 7)}-01`);
+  const buckets = new Map<string, { sum: number; n: number; days: number }>();
+  for (const d of days) {
+    const b = buckets.get(key(d)) ?? { sum: 0, n: 0, days: 0 };
+    b.days++;
+    const v = daily[d]?.[metric];
+    if (v !== undefined) { b.sum += v; b.n++; }
+    buckets.set(key(d), b);
+  }
+  return [...buckets.entries()].map(([date, b]) => ({
+    date, value: b.n === 0 ? null : map(agg === 'avg' ? b.sum / b.n : b.sum / b.days),
+  }));
+}
+
+export function TrendsView({ today, profile }: { today: string; profile: Profile | null }) {
+  const units = useUnits();
+  const [range, setRange] = useState<number>(30);
+  const [daily, setDaily] = useState<Daily | null>(null);
+  const [workouts, setWorkouts] = useState<Workout[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const [d, w] = await Promise.all([
+        getJSON<{ days: Daily }>(`/api/health/daily?metrics=${METRICS.join(',')}&days=${range}&end=${today}`, 'load your trends'),
+        getJSON<Workout[]>(`/api/health/workouts?days=${range}`, 'load your workouts'),
+      ]);
+      if (!alive) return;
+      if (d) setDaily(d.days);
+      if (w) setWorkouts(w);
+      setLoading(false);
+    })();
+    return () => { alive = false; };
+  }, [range, today]);
+
+  const days = Array.from({ length: range }, (_, i) => addDays(today, i - range + 1));
+  const grain: Grain = range <= 30 ? 'day' : range <= 90 ? 'week' : 'month';
+  const per = grain === 'day' ? 'per day' : grain === 'week' ? 'per day, weekly average' : 'per day, monthly average';
+  const goals = profile?.goals ?? {};
+  const d = daily ?? {};
+  const has = (m: string) => days.some(x => d[x]?.[m] !== undefined);
+  const table = (pts: Point[], fmt: (v: number) => string, head = 'Value') => ({
+    head: [grain === 'day' ? 'Day' : grain === 'week' ? 'Week of' : 'Month', head],
+    rows: pts.filter(p => p.value !== null).map(p => [p.date, fmt(p.value!)]).reverse(),
+  });
+
+  const weightDays = series(d, days, 'weight', 'day', 'avg', v => kgTo(v, units.weight));
+  const weightAvg = movingAverage(weightDays, 7);
+  const fatPts = series(d, days, 'body_fat', range <= 30 ? 'week' : 'month', 'avg');
+  const steps = series(d, days, 'steps', grain, 'perDay');
+  const outside = series(d, days, 'time_outside', grain, 'perDay');
+  const caffeine = series(d, days, 'caffeine', grain, 'perDay');
+  const alcohol = series(d, days, 'alcohol', grain, 'perDay');
+  const dist = series(d, days, 'walking_distance', grain, 'perDay', v => mTo(v, units.distance));
+  const moodGrain: Grain = range <= 30 ? 'day' : 'week';
+  const mood = ['mood', 'energy', 'stress'].map((m, i) => ({
+    name: m[0].toUpperCase() + m.slice(1), color: SERIES[i], points: series(d, days, m, moodGrain, 'avg'),
+  }));
+  const weekKeys = [...new Set(days.map(monday))];
+  const perWeek: Point[] = weekKeys.map(k => ({ date: k, value: workouts.filter(w => monday(w.date) === k).length }));
+  const byCat = new Map<string, number>();
+  for (const w of workouts) for (const e of w.entries) if (e.kind === 'strength') byCat.set(e.category ?? 'other', (byCat.get(e.category ?? 'other') ?? 0) + e.sets.length);
+  const catMax = Math.max(1, ...byCat.values());
+  const caffTotal = days.reduce((a, x) => a + (d[x]?.caffeine ?? 0), 0);
+  const alcTotal = days.reduce((a, x) => a + (d[x]?.alcohol ?? 0), 0);
+
+  return (
+    <div className={`space-y-4 transition-opacity ${loading && daily ? 'opacity-60' : ''}`}>
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Range">
+        {RANGES.map(([n, label]) => (
+          <button key={n} type="button" role="radio" aria-checked={range === n} onClick={() => { if (n !== range) { setRange(n); setLoading(true); } }}
+            className={`min-h-9 px-3 rounded-lg text-xs font-medium ${range === n ? 'bg-neutral-100 text-neutral-900' : 'bg-neutral-900 border border-neutral-800 text-neutral-400 hover:text-neutral-200'}`}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {daily === null ? <div className="h-48 rounded-2xl bg-neutral-900/60 animate-pulse" /> : (
+        <>
+          {has('weight') && (
+            <ChartCard title={`Weight (${units.weight})`} subtitle="Dots are weigh-ins; the line is the 7-day average"
+              table={table(weightDays, v => `${round(v, 1)} ${units.weight}`)}>
+              <LineChart label="Weight" fmt={v => `${round(v, 1)} ${units.weight}`}
+                series={[{ name: '7-day average', color: SERIES[0], points: weightAvg }]} dots={{ color: '#a3a3a3', points: weightDays }} />
+            </ChartCard>
+          )}
+          {has('body_fat') && (
+            <ChartCard title="Body fat (%)" subtitle={`${range <= 30 ? 'Weekly' : 'Monthly'} average. The scale estimates it, so daily values jump around.`}
+              table={table(fatPts, v => `${round(v, 1)}%`)}>
+              <LineChart label="Body fat" fmt={v => `${round(v, 1)}%`} series={[{ name: 'Body fat', color: SERIES[0], points: fatPts }]} />
+            </ChartCard>
+          )}
+          {has('steps') && (
+            <ChartCard title="Steps" subtitle={`${per}${goals.steps ? ` · goal ${goals.steps.toLocaleString()}` : ''}`}
+              table={table(steps, v => Math.round(v).toLocaleString())}>
+              <BarChart label="Steps" points={steps} goal={goals.steps} fmt={v => Math.round(v).toLocaleString()} />
+            </ChartCard>
+          )}
+          {has('walking_distance') && (
+            <ChartCard title={`Walking distance (${units.distance})`} subtitle={per} table={table(dist, v => `${round(v, 2)} ${units.distance}`)}>
+              <BarChart label="Walking distance" points={dist} fmt={v => `${round(v, 2)} ${units.distance}`} />
+            </ChartCard>
+          )}
+          {has('time_outside') && (
+            <ChartCard title="Time outside (minutes)" subtitle={`${per}${goals.outside_minutes ? ` · goal ${goals.outside_minutes}` : ''}`}
+              table={table(outside, v => `${Math.round(v)} min`)}>
+              <BarChart label="Time outside" points={outside} goal={goals.outside_minutes} fmt={v => `${Math.round(v)} min`} />
+            </ChartCard>
+          )}
+          {has('caffeine') && (
+            <ChartCard title="Caffeine (mg)" subtitle={`${per} · ${Math.round(caffTotal / Math.max(1, Math.ceil(range / 7))).toLocaleString()} mg a week on average`}
+              table={table(caffeine, v => `${Math.round(v)} mg`)}>
+              <BarChart label="Caffeine" points={caffeine} fmt={v => `${Math.round(v)} mg`} />
+            </ChartCard>
+          )}
+          {has('alcohol') && (
+            <ChartCard title="Drinks" subtitle={`${per} · ${round(alcTotal / Math.max(1, Math.ceil(range / 7)), 1)} a week on average`}
+              table={table(alcohol, v => `${round(v, 1)}`)}>
+              <BarChart label="Drinks" points={alcohol} fmt={v => `${round(v, 1)} drinks`} />
+            </ChartCard>
+          )}
+          {(has('mood') || has('energy') || has('stress')) && (
+            <ChartCard title="Mood, energy and stress" subtitle={`1–5${moodGrain === 'week' ? ', weekly average' : ''}`}
+              legend={mood.map(s => ({ name: s.name, color: s.color }))}
+              table={{
+                head: [moodGrain === 'day' ? 'Day' : 'Week of', 'Mood', 'Energy', 'Stress'],
+                rows: mood[0].points.map((p, i) => [p.date, ...mood.map(s => (s.points[i].value === null ? '–' : round(s.points[i].value!, 1)))])
+                  .filter(r => r.slice(1).some(v => v !== '–')).reverse(),
+              }}>
+              <LineChart label="Mood, energy and stress" fmt={v => round(v, 1).toString()} domain={[1, 5]} series={mood} />
+            </ChartCard>
+          )}
+          {workouts.length > 0 && (
+            <ChartCard title="Workouts per week" subtitle={goals.workouts_per_week ? `goal ${goals.workouts_per_week}` : undefined}
+              table={table(perWeek, v => String(v), 'Workouts')}>
+              <BarChart label="Workouts per week" points={perWeek} goal={goals.workouts_per_week} fmt={v => `${v} workout${v === 1 ? '' : 's'}`} />
+              {byCat.size > 0 && (
+                <div className="mt-4">
+                  <p className="text-xs text-neutral-500 mb-2">Sets by body part</p>
+                  <ul className="space-y-1.5">
+                    {[...byCat.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => (
+                      <li key={c} className="grid grid-cols-[5.5rem_1fr_2.5rem] items-center gap-2 text-xs">
+                        <span className="text-neutral-400">{CATEGORY_TEXT[c] ?? c}</span>
+                        <span className="h-2 rounded-full bg-blue-950"><span className="block h-full rounded-full" style={{ width: `${(n / catMax) * 100}%`, background: SERIES[0] }} /></span>
+                        <span className="text-right text-neutral-300 tabular-nums">{n}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </ChartCard>
+          )}
+          {!METRICS.some(has) && workouts.length === 0 && (
+            <p className="text-sm text-neutral-500 text-center py-10">Nothing to chart yet. Trends fill in as you log.</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

@@ -16,6 +16,7 @@ import { newAction, newCondition, newTrigger } from './fieldLogic';
 import { card, iconBtn, input, label } from './styles';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '../ui/dialog';
+import { useHealthEnabled } from '../../lib/health';
 
 interface Props {
   initial: RoutineSpec;
@@ -56,6 +57,7 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
 
   // Controllable devices (anything reporting an on/off state), sorted by name.
   const caps = useLightCapsMap();
+  const healthOn = useHealthEnabled();  // "My health" conditions only for people with health on
   const deviceOptions = useMemo(
     () =>
       Object.entries(devices)
@@ -187,7 +189,8 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
           </div>
         ))}
         {cond.editable && <div className="flex flex-wrap gap-2">
-          {([['time_window', 'Between times'], ['days', 'Days'], ['sun', 'Dark / light'], ['room', 'Room'], ['presence', 'Home / away'], ['device', 'Device reading']] as const).map(([type, text]) => (
+          {([['time_window', 'Between times'], ['days', 'Days'], ['sun', 'Dark / light'], ['room', 'Room'], ['presence', 'Home / away'], ['device', 'Device reading'],
+            ...(healthOn ? [['health', 'My health']] as const : [])] as const).map(([type, text]) => (
             <button key={type} type="button" className={addBtn}
               onClick={() => setConditions(cond.mode, [...cond.leaves, newCondition(type, attributes, rooms)])}>
               <Plus size={14} /> {text}

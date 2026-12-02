@@ -404,6 +404,11 @@ class HealthProfile(Base):
     scale_margin_kg: Mapped[float] = mapped_column(Double, default=3.0, server_default="3", nullable=False)
     start_weight_kg: Mapped[float | None] = mapped_column(Double)  # seeds matching before any weigh-in
     goals: Mapped[dict] = mapped_column(JSONB, default=dict, server_default="{}", nullable=False)
+    # Quick-log drinks (health/drinks.py) and which goals count as daily tasks (health/tasks.py).
+    # null = the defaults there.
+    drinks: Mapped[list | None] = mapped_column(JSONB)
+    daily_tasks: Mapped[list | None] = mapped_column(JSONB)
+    tasks_from: Mapped[date | None] = mapped_column(Date)  # days before this aren't "missed"
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 

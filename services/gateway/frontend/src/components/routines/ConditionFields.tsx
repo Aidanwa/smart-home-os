@@ -1,6 +1,7 @@
 import { Trash2 } from 'lucide-react';
 import type { AttributeMap, ConditionOp, LeafCondition, PersonOption, RoomOption, TempUnit } from './types';
-import { describeHealthCondition } from './types';
+import { describeHealthCondition, HEALTH_MEASURE_GOAL, HEALTH_MEASURE_TEXT, OP_TEXT, type HealthMeasure } from './types';
+import { NumberField } from './NumberField';
 import { CurrentReading, DeviceAttributePicker, OpSelect, ValueInput } from './DeviceFields';
 import { defaultComparison, findInfo, opsFor } from './fieldLogic';
 import { DayChips, MinutesField, OccupiedChoice, PresenceChoice, RoomPicker, WhoPicker } from './TriggerFields';
@@ -52,11 +53,30 @@ function Fields({ condition: c, onChange, attributes, tempUnit, rooms, people, h
     );
   }
   if (c.type === 'health') {
+    const ops: ConditionOp[] = ['lt', 'lte', 'gte', 'gt', 'eq'];
+    const canGoal = !!HEALTH_MEASURE_GOAL[c.measure];
     return (
-      <p className="text-sm text-neutral-300">
-        {describeHealthCondition(c)}
-        <span className="block text-xs text-neutral-600 mt-1">You can remove it here; changing it comes with the health screen. Only you can see your own health data.</span>
-      </p>
+      <>
+        <select className={input} value={c.measure} aria-label="Measure"
+          onChange={e => { const measure = e.target.value as HealthMeasure; onChange({ ...c, measure, value: c.value === null && !HEALTH_MEASURE_GOAL[measure] ? 0 : c.value }); }}>
+          {(Object.keys(HEALTH_MEASURE_TEXT) as HealthMeasure[]).map(m => <option key={m} value={m}>My {HEALTH_MEASURE_TEXT[m]}</option>)}
+        </select>
+        <div className="grid grid-cols-2 gap-2">
+          <select className={input} value={c.op} aria-label="Comparison" onChange={e => onChange({ ...c, op: e.target.value as ConditionOp })}>
+            {ops.map(o => <option key={o} value={o}>{OP_TEXT[o]}</option>)}
+          </select>
+          {canGoal ? (
+            <select className={input} aria-label="Compared with" value={c.value === null ? 'goal' : 'number'}
+              onChange={e => onChange({ ...c, value: e.target.value === 'goal' ? null : 0 })}>
+              <option value="goal">my goal</option><option value="number">a number</option>
+            </select>
+          ) : null}
+        </div>
+        {c.value !== null && (
+          <NumberField value={c.value} min={0} max={1_000_000} className={input} ariaLabel="Value" onChange={value => onChange({ ...c, value })} />
+        )}
+        <p className="text-xs text-neutral-500">{describeHealthCondition(c)}. Uses only your own health data, which only you can see.</p>
+      </>
     );
   }
   if (c.type === 'time_window') {

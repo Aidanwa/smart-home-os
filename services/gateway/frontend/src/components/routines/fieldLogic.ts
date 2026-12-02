@@ -63,6 +63,7 @@ export function newCondition(type: LeafCondition['type'], attributes: AttributeM
   if (type === 'sun') return { type, state: 'down' };
   if (type === 'room') return { type, room: firstRoom(rooms)?.id ?? '', state: 'occupied', for_s: null };
   if (type === 'presence') return { type, who: 'anyone', state: 'away', for_s: null };
+  if (type === 'health') return { type, measure: 'journal_words_today', op: 'lt', value: null };
   const [device, info] = Object.entries(attributes).sort((a, b) => a[1].friendly_name.localeCompare(b[1].friendly_name))[0] ?? ['', undefined];
   const attribute = firstReading(info?.properties, true)?.property ?? '';
   const d = defaultComparison(findInfo(attributes, device, attribute), attribute, info?.current?.[attribute]);

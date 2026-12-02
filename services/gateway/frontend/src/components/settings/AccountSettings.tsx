@@ -6,6 +6,7 @@ import { request } from '../../lib/api';
 import { setTempUnit, useTempUnit } from '../../lib/tempUnit';
 import { setCardStyle, useCardStyle } from '../../lib/cardStyle';
 import { setHealthEnabled, useHealthEnabled } from '../../lib/health';
+import { setUnits, useUnits } from '../../lib/units';
 
 /** Per-user display unit: device cards, the routine editor, device settings, the assistant and
  *  notifications with live values all follow it. Devices themselves always report °C. */
@@ -25,6 +26,35 @@ function UnitsCard() {
             °{u}
           </button>
         ))}
+      </div>
+    </div>
+  );
+}
+
+/** Per-user weight and distance units (lib/units): the Health tab shows and takes these. */
+function WeightUnitsCard() {
+  const units = useUnits();
+  const choice = (key: 'weight' | 'distance', options: readonly (readonly [string, string])[], label: string) => (
+    <div className="flex gap-2" role="radiogroup" aria-label={label}>
+      {options.map(([value, text]) => (
+        <button key={value} type="button" role="radio" aria-checked={units[key] === value}
+          onClick={() => units[key] !== value && setUnits({ [key]: value } as Partial<typeof units>)}
+          className={`min-w-14 min-h-10 px-4 py-2 text-xs font-medium rounded-lg transition-colors ${units[key] === value
+            ? 'bg-blue-600 text-white' : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'}`}>
+          {text}
+        </button>
+      ))}
+    </div>
+  );
+  return (
+    <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div>
+        <h2 className="text-base font-medium text-neutral-200">Weight and distance</h2>
+        <p className="text-xs text-neutral-500 mt-0.5">How weights, lifts and distances are shown to you in Health.</p>
+      </div>
+      <div className="flex flex-wrap gap-3 self-start sm:self-center">
+        {choice('weight', [['lb', 'lb'], ['kg', 'kg']] as const, 'Weight unit')}
+        {choice('distance', [['mi', 'mi'], ['km', 'km']] as const, 'Distance unit')}
       </div>
     </div>
   );
@@ -62,7 +92,7 @@ function HealthCard() {
       <div>
         <h2 className="text-base font-medium text-neutral-200">Health</h2>
         <p className="text-xs text-neutral-500 mt-0.5">
-          Weigh-ins, steps, workouts, journal and more, private to you. Turning it off keeps what’s saved, but nothing new is added.
+          Adds the Health tab: weigh-ins, steps, workouts, journal and more, private to you. Turning it off keeps what’s saved, but nothing new is added.
         </p>
       </div>
       <div className="flex gap-2 self-start sm:self-center sm:shrink-0" role="radiogroup" aria-label="Health">
@@ -194,6 +224,8 @@ export function AccountSettings() {
       )}
 
       <UnitsCard />
+
+      <WeightUnitsCard />
 
       <CardStyleCard />
 

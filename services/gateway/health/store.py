@@ -82,8 +82,10 @@ def validate(s: NewSample, source: str) -> str | None:
 async def add_samples(db: AsyncSession, user_id: uuid.UUID, samples: list[NewSample], source: str,
                       home_tz: ZoneInfo) -> dict:
     """Save validated samples. One with a key replaces the value already saved under that key (and
-    keeps it deleted if it was). Returns {"added", "replaced"}; the caller commits."""
+    keeps it deleted if it was). Returns {"added", "replaced", "ids"} (ids in the order given, so the
+    app can offer Undo); the caller commits."""
     added = replaced = 0
+    ids: list[int] = []
     for s in samples:
         tz = zone(s.tz, home_tz)
         row = {
@@ -92,7 +94,7 @@ async def add_samples(db: AsyncSession, user_id: uuid.UUID, samples: list[NewSam
             "dedupe_key": s.key,
         }
         if s.key is None:
-            await db.execute(pg_insert(HealthSample).values(**row))
+            ids.append((await db.execute(pg_insert(HealthSample).values(**row).returning(HealthSample.id))).scalar_one())
             added += 1
             continue
         stmt = pg_insert(HealthSample).values(**row)
@@ -100,12 +102,14 @@ async def add_samples(db: AsyncSession, user_id: uuid.UUID, samples: list[NewSam
             index_elements=["user_id", "dedupe_key"], index_where=HealthSample.dedupe_key.isnot(None),
             set_={k: stmt.excluded[k] for k in ("metric", "start_at", "end_at", "value", "label", "source",
                                                 "local_date", "tz")} | {"updated_at": func.now()},
-        ).returning(literal_column("(xmax = 0)"))  # true when this inserted a new row
-        if (await db.execute(stmt)).scalar_one():
+        ).returning(HealthSample.id, literal_column("(xmax = 0)"))  # true when this inserted a new row
+        sid, inserted = (await db.execute(stmt)).one()
+        ids.append(sid)
+        if inserted:
             added += 1
         else:
             replaced += 1
-    return {"added": added, "replaced": replaced}
+    return {"added": added, "replaced": replaced, "ids": ids}
 
 
 async def daily(db: AsyncSession, user_id: uuid.UUID, metrics: list[str], first: date, last: date) -> dict[date, dict[str, float]]:

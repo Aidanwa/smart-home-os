@@ -1,18 +1,18 @@
 // services/gateway/frontend/src/components/layout/Sidebar.tsx
 import { useState } from 'react';
 import { 
-  Home, Sparkles, Workflow, Settings, 
+  Home, Sparkles, Workflow, Settings, HeartPulse,
   PanelLeftClose, PanelLeft, Map,
 } from 'lucide-react';
 import type { SystemHealth } from '../../hooks/useSystemHealth';
 import { HealthDetails, HealthDot } from './HealthStatus';
 
 interface SidebarProps {
-  activeTab: 'home' | 'agent' | 'rooms' | 'routines' | 'settings';
-  setActiveTab: (tab: 'home' | 'agent' | 'rooms' | 'routines' | 'settings') => void;
-  badges?: Partial<Record<'home' | 'agent' | 'rooms' | 'routines', number>>;
+  activeTab: 'home' | 'agent' | 'rooms' | 'routines' | 'health' | 'settings';
+  setActiveTab: (tab: 'home' | 'agent' | 'rooms' | 'routines' | 'health' | 'settings') => void;
+  badges?: Partial<Record<'home' | 'agent' | 'rooms' | 'routines' | 'health', number>>;
   /** A plain dot with its own label, e.g. a new reply from the assistant. */
-  dots?: Partial<Record<'home' | 'agent' | 'rooms' | 'routines', string>>;
+  dots?: Partial<Record<'home' | 'agent' | 'rooms' | 'routines' | 'health', string>>;
   /** Tabs this account can't use (a member without the assistant or routines ability). */
   hidden?: readonly string[];
   health: SystemHealth;
@@ -26,6 +26,7 @@ export function Sidebar({ activeTab, setActiveTab, badges = {}, dots = {}, healt
     { id: 'agent', icon: Sparkles, label: 'Agent' },
     { id: 'rooms', icon: Map, label: 'Rooms' },
     { id: 'routines', icon: Workflow, label: 'Routines' },
+    { id: 'health', icon: HeartPulse, label: 'Health' },
   ] as const;
 
   return (

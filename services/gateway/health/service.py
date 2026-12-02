@@ -125,11 +125,11 @@ class HealthService:
             if kind == "mine":
                 await push.send(user_ids, "Weigh-in saved",
                                 f"Your weigh-in at {when} was saved. If it wasn't you, mark it \"Not me\".",
-                                tag="health-weighin")
+                                url="/#health", tag="health-weighin")
             else:
                 await push.send(user_ids, "Unclaimed weigh-in",
                                 f"Someone weighed in at {when} and it didn't match anyone's usual weight. "
-                                "If it was you, claim it.", tag="health-weighin-unclaimed")
+                                "If it was you, claim it.", url="/#health", tag="health-weighin-unclaimed")
         except Exception as e:
             logger.warning(f"Weigh-in notification failed ({type(e).__name__})")
 

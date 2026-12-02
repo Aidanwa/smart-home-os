@@ -78,17 +78,22 @@ export type LeafCondition =
   | { type: 'room'; room: string; state: 'occupied' | 'empty'; for_s: number | null }
   /** for_s: has been home/away for at least this long. */
   | { type: 'presence'; who: PresenceWho; state: 'home' | 'away'; for_s: number | null }
-  /** The routine owner's own health data (scheduler/schema.py HealthCondition). value null = their goal.
-   *  Not editable here yet (the assistant writes them); the editor shows and keeps them. */
+  /** The routine owner's own health data (scheduler/schema.py HealthCondition). value null = their goal
+   *  (only for measures in HEALTH_MEASURE_GOAL). Only the owner may add or change one. */
   | { type: 'health'; measure: HealthMeasure; op: ConditionOp; value: number | null };
 
 export type HealthMeasure = 'journal_words_today' | 'checkins_today' | 'workouts_this_week' | 'outside_minutes_today'
   | 'steps_today' | 'caffeine_mg_today' | 'alcohol_drinks_today' | 'weighins_today';
 
-const HEALTH_MEASURE_TEXT: Record<HealthMeasure, string> = {
+export const HEALTH_MEASURE_TEXT: Record<HealthMeasure, string> = {
   journal_words_today: 'journal words today', checkins_today: 'check-ins today', workouts_this_week: 'workouts this week',
   outside_minutes_today: 'minutes outside today', steps_today: 'steps today', caffeine_mg_today: 'caffeine today (mg)',
   alcohol_drinks_today: 'drinks today', weighins_today: 'weigh-ins today',
+};
+
+/** Measures that can be compared with the person's goal (value null). */
+export const HEALTH_MEASURE_GOAL: Partial<Record<HealthMeasure, true>> = {
+  journal_words_today: true, workouts_this_week: true, outside_minutes_today: true, steps_today: true,
 };
 
 /** "journal words today is less than your goal" */

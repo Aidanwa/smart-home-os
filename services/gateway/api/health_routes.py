@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_session_user
 from core.security import token_source
-from health import outside, photos, scale
+from health import drinks as drink_list, lifts, outside, photos, scale, tasks as daily_tasks
 from health.crypto import decrypt_text, encrypt_text
 from health.exercises import CATEGORIES, DEFAULTS, EQUIPMENT, KINDS, MUSCLES
 from health.metrics import GOALS, METRICS
@@ -143,7 +143,7 @@ async def read_enabled(user: User = Depends(browser), db: AsyncSession = Depends
 
 
 @router.put("/enabled")
-async def write_enabled(body: EnabledIn, user: User = Depends(browser), db: AsyncSession = Depends(get_db)):
+async def write_enabled(body: EnabledIn, request: Request, user: User = Depends(browser), db: AsyncSession = Depends(get_db)):
     """Turn health on or off for yourself. Turning it off keeps your data; nothing reads, adds to or
     matches weigh-ins to it until it's back on."""
     p = await get_profile(db, user.id)
@@ -151,6 +151,8 @@ async def write_enabled(body: EnabledIn, user: User = Depends(browser), db: Asyn
         p = HealthProfile(user_id=user.id)
         db.add(p)
     p.enabled = body.enabled
+    if body.enabled and p.tasks_from is None:
+        p.tasks_from = local_day(utcnow(), _tz(request))  # earlier days don't count as missed
     await db.commit()
     return {"enabled": p.enabled}
 
@@ -179,6 +181,7 @@ class ProfileIn(BaseModel):
     scale_margin_kg: float = Field(3.0, ge=0.5, le=15)
     start_weight_kg: float | None = Field(None, ge=10, le=400)
     goals: dict[str, float | None] = Field(default_factory=dict)
+    daily_tasks: list[str] | None = Field(None, max_length=10)  # None: leave as is
 
     @field_validator("goals")
     @classmethod
@@ -204,12 +207,15 @@ class ProfileIn(BaseModel):
 
 
 def _profile_out(p: HealthProfile | None) -> dict:
+    options = [{"key": k, "label": label, "goal": goal} for k, (label, goal) in daily_tasks.TASKS.items()]
     if p is None:
         return {"exists": False, "height_cm": None, "birth_date": None, "sex": None, "uses_scale": False,
-                "scale_margin_kg": 3.0, "start_weight_kg": None, "goals": goals_of(None)}
+                "scale_margin_kg": 3.0, "start_weight_kg": None, "goals": goals_of(None),
+                "daily_tasks": daily_tasks.of(None), "task_options": options}
     return {"exists": True, "height_cm": p.height_cm, "birth_date": p.birth_date.isoformat() if p.birth_date else None,
             "sex": p.sex, "uses_scale": p.uses_scale, "scale_margin_kg": p.scale_margin_kg,
-            "start_weight_kg": p.start_weight_kg, "goals": goals_of(p)}
+            "start_weight_kg": p.start_weight_kg, "goals": goals_of(p),
+            "daily_tasks": daily_tasks.of(p), "task_options": options}
 
 
 @router.get("/profile")
@@ -228,12 +234,66 @@ async def write_profile(body: ProfileIn, request: Request, caller: Caller = Depe
     p.height_cm, p.birth_date, p.sex = body.height_cm, body.birth_date, body.sex
     p.uses_scale, p.scale_margin_kg, p.start_weight_kg = body.uses_scale, body.scale_margin_kg, body.start_weight_kg
     p.goals = body.goals
+    if body.daily_tasks is not None:
+        try:
+            p.daily_tasks = daily_tasks.check(body.daily_tasks, goals_of(p))
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+    else:  # a goal that was removed takes its task with it
+        p.daily_tasks = [k for k in daily_tasks.of(p) if not (daily_tasks.TASKS[k][1] and not goals_of(p).get(daily_tasks.TASKS[k][1]))]
+    if p.tasks_from is None:
+        p.tasks_from = local_day(utcnow(), _tz(request))
     await db.flush()
     redone = 0
     if (p.height_cm, p.birth_date, p.sex) != before:
         redone = await scale.recalculate(db, caller.id, _tz(request))
     await db.commit()
     return {**_profile_out(p), "weighins_recalculated": redone}
+
+
+# ---------------------------------------------------------------- drinks and daily tasks
+
+class DrinkIn(BaseModel):
+    id: str | None = Field(None, max_length=40)
+    kind: Literal["caffeine", "alcohol"]
+    name: str = Field(min_length=1, max_length=40)
+    amount: float
+    serving: str | None = Field(None, max_length=20)
+    default: bool = False
+
+
+class DrinksIn(BaseModel):
+    drinks: list[DrinkIn] = Field(max_length=drink_list.MAX_DRINKS)
+
+
+@router.get("/drinks")
+async def read_drinks(caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+    """Your quick-log drinks: caffeine in mg per serving, alcohol in standard drinks per serving."""
+    return {"drinks": drink_list.of(await get_profile(db, caller.id))}
+
+
+@router.put("/drinks")
+async def write_drinks(body: DrinksIn, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    """Replace the list. Each kind keeps exactly one default (the one-tap drink)."""
+    try:
+        cleaned = drink_list.check([d.model_dump() for d in body.drinks])
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    p = await get_profile(db, caller.id)
+    if p is None:
+        p = HealthProfile(user_id=caller.id, enabled=True)
+        db.add(p)
+    p.drinks = cleaned
+    await db.commit()
+    return {"drinks": cleaned}
+
+
+@router.get("/today")
+async def today_status(request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+                       days: int = Query(7, ge=1, le=60)):
+    """Today's daily tasks, the last few days (done / partial / missed), the streak and this week's
+    workouts against the goal."""
+    return await daily_tasks.status(db, caller.id, await get_profile(db, caller.id), _tz(request), utcnow(), days)
 
 
 # ---------------------------------------------------------------- samples
@@ -458,11 +518,14 @@ async def claim(reading_id: uuid.UUID, request: Request, caller: Caller = Depend
 @router.post("/scale/{reading_id}/not-me")
 async def not_me(reading_id: uuid.UUID, request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
     """Give a weigh-in back: it becomes unclaimed (and isn't offered to you again), and the readings
-    worked out from it are deleted."""
+    worked out from it are deleted. On an unclaimed one, it just stops being offered to you."""
     reading = await db.get(HealthScaleReading, reading_id)
-    if reading is None or reading.user_id != caller.id:
+    if reading is None or reading.user_id not in (caller.id, None):
         raise HTTPException(404, "Weigh-in not found.")
     reading.declined_by = list({*(reading.declined_by or []), str(caller.id)})
+    if reading.user_id is None:
+        await db.commit()
+        return {"status": "hidden"}
     await scale.assign(db, reading, None, None, _tz(request))
     await db.commit()
     return {"status": "unclaimed"}
@@ -548,6 +611,15 @@ async def edit_exercise(exercise_id: uuid.UUID, body: ExerciseIn, caller: Caller
         setattr(e, k, v)
     await db.commit()
     return _exercise_out(e)
+
+
+@router.get("/exercises/{exercise_id}/history")
+async def exercise_history(exercise_id: uuid.UUID, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+                           limit: int = Query(5, ge=1, le=50)):
+    """Your latest sessions of this exercise, newest first (for "same as last time")."""
+    e = await _own_exercise(db, caller, exercise_id)
+    sessions = (await lifts.history(db, caller.id, [e.id], None, limit)).get(e.id, [])
+    return [{**h, "stats": lifts.stats(e.kind, h["sets"], h["distance_m"], h["duration_s"])} for h in sessions]
 
 
 @router.delete("/exercises/{exercise_id}", status_code=204)
@@ -698,6 +770,12 @@ async def add_workout(body: WorkoutIn, request: Request, caller: Caller = Depend
 @router.get("/workouts/{workout_id}")
 async def get_workout(workout_id: uuid.UUID, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
     return (await _workouts_out(db, [await _own_workout(db, caller, workout_id)]))[0]
+
+
+@router.get("/workouts/{workout_id}/analysis")
+async def workout_analysis(workout_id: uuid.UUID, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+    """Each exercise against your earlier sessions of it: last time, records, and what changed."""
+    return await lifts.analyse(db, caller.id, await _own_workout(db, caller, workout_id))
 
 
 @router.put("/workouts/{workout_id}")

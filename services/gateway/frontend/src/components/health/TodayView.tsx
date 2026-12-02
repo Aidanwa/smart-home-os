@@ -1,0 +1,337 @@
+import { useCallback, useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import {
+  Check, CheckCircle2, Circle, CircleDashed, Dumbbell, Flame, NotebookPen, Scale, Trash2, X,
+} from 'lucide-react';
+import { useUnits, fmtWeight, kgTo, round } from '../../lib/units';
+import {
+  card, dayLabel, getJSON, HEALTH_CHANGED, healthChanged, primaryBtn, quietBtn, sectionTitle, send,
+  type DayStatus, type Drink, type Profile, type Sample, type TaskStatus, type TodayStatus,
+} from './api';
+import { Celebration } from './Celebration';
+import { CheckinDialog, CheckinIcon, DrinkButton } from './QuickLogs';
+import { Sparkline } from './charts';
+
+const CELEBRATED = 'health-celebrated-day';
+
+const METRIC_NAMES: Record<string, string> = {
+  caffeine: 'Caffeine', alcohol: 'Drinks', mood: 'Mood', energy: 'Energy', stress: 'Stress', steps: 'Steps',
+  walking_distance: 'Walking distance', flights: 'Flights', walking_speed: 'Walking speed', step_length: 'Step length',
+  weight: 'Weight', screen_time: 'Screen time', sleep: 'Sleep',
+};
+const SOURCE: Record<string, string> = { scale: 'Scale', shortcut: 'iPhone', app: 'App', assistant: 'Assistant', derived: 'Hub' };
+
+function timeOf(iso: string) {
+  return new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+export function TodayView({ profile, go }: { profile: Profile | null; go: (path: string) => void }) {
+  const units = useUnits();
+  const [status, setStatus] = useState<TodayStatus | null>(null);
+  const [drinks, setDrinks] = useState<Drink[]>([]);
+  const [samples, setSamples] = useState<Sample[]>([]);
+  const [weights, setWeights] = useState<{ date: string; weight?: number; body_fat?: number }[]>([]);
+  const [unclaimed, setUnclaimed] = useState<{ id: string; measured_at: string }[]>([]);
+  const [celebrate, setCelebrate] = useState(false);
+  const [checkin, setCheckin] = useState(false);
+  const [dayOpen, setDayOpen] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    const st = await getJSON<TodayStatus>('/api/health/today?days=7', 'load today');
+    if (!st) return;
+    setStatus(st);
+    if (st.all_done && localStorage.getItem(CELEBRATED) !== st.date) {
+      localStorage.setItem(CELEBRATED, st.date);
+      setCelebrate(true);
+    }
+    const [y, m, d] = st.date.split('-').map(Number);
+    const start = new Date(y, m - 1, d).toISOString();
+    const [dr, sm, wd, un] = await Promise.all([
+      getJSON<{ drinks: Drink[] }>('/api/health/drinks', 'load your drinks'),
+      getJSON<Sample[]>(`/api/health/samples?start=${encodeURIComponent(start)}&limit=300`, 'load today’s log'),
+      getJSON<{ days: Record<string, { weight?: number; body_fat?: number }> }>('/api/health/daily?metrics=weight,body_fat&days=30', 'load your weight'),
+      profile?.uses_scale ? getJSON<{ id: string; measured_at: string }[]>('/api/health/scale/unclaimed', 'load weigh-ins') : Promise.resolve([]),
+    ]);
+    if (dr) setDrinks(dr.drinks);
+    if (sm) setSamples(sm);
+    if (wd) {
+      const out = [];
+      for (let i = 29; i >= 0; i--) {
+        const dt = new Date(y, m - 1, d - i);
+        const iso = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+        out.push({ date: iso, ...(wd.days[iso] ?? {}) });
+      }
+      setWeights(out);
+    }
+    if (un) setUnclaimed(un);
+  }, [profile?.uses_scale]);
+
+  useEffect(() => {
+    let alive = true;
+    const run = () => { if (alive) void load(); };
+    run();
+    const onVis = () => { if (document.visibilityState === 'visible') run(); };
+    window.addEventListener(HEALTH_CHANGED, run);
+    document.addEventListener('visibilitychange', onVis);
+    return () => { alive = false; window.removeEventListener(HEALTH_CHANGED, run); document.removeEventListener('visibilitychange', onVis); };
+  }, [load]);
+
+  const total = (metric: string) => samples.filter(s => s.metric === metric && !s.deleted).reduce((a, s) => a + s.value, 0);
+
+  const claim = async (id: string, mine: boolean) => {
+    const ok = await send('POST', `/api/health/scale/${id}/${mine ? 'claim' : 'not-me'}`, undefined, mine ? 'claim that weigh-in' : 'hide that weigh-in');
+    if (ok) { toast.success(mine ? 'Weigh-in added to yours' : 'Hidden'); healthChanged(); }
+  };
+
+  const removeSample = async (s: Sample) => {
+    if (s.weighin_id) {
+      const ok = await send('POST', `/api/health/scale/${s.weighin_id}/not-me`, undefined, 'give that weigh-in back');
+      if (ok) { toast.success('Not yours: it’s unclaimed again'); healthChanged(); }
+      return;
+    }
+    const ok = await send('DELETE', `/api/health/samples/${s.id}`, undefined, 'remove that');
+    if (!ok) return;
+    healthChanged();
+    toast.success('Removed', {
+      action: { label: 'Restore', onClick: async () => { await send('POST', `/api/health/samples/${s.id}/restore`, undefined, 'restore that'); healthChanged(); } },
+    });
+  };
+
+  if (!status) {
+    return <div className="space-y-3" aria-busy="true">{[0, 1, 2].map(i => <div key={i} className="h-28 rounded-2xl bg-neutral-900/60 animate-pulse" />)}</div>;
+  }
+
+  const tasks = status.tasks.filter(t => t.status !== 'off');
+  const done = tasks.filter(t => t.status === 'done').length;
+  const wvals = weights.map(w => (w.weight === undefined ? null : kgTo(w.weight, units.weight)));
+  const latestIdx = [...weights.keys()].reverse().find(i => weights[i].weight !== undefined);
+  const avg = (from: number, to: number) => {
+    const v = weights.slice(from, to).map(w => w.weight).filter((x): x is number => x !== undefined);
+    return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
+  };
+  const thisWeek = avg(23, 30), lastWeek = avg(16, 23);
+  const fat = [...weights].reverse().find(w => w.body_fat !== undefined)?.body_fat;
+  const logRows = samples.filter(s => !s.deleted && s.metric !== 'time_outside' && (!s.weighin_id || s.metric === 'weight'));
+
+  return (
+    <div className="space-y-4">
+      {unclaimed.map(u => (
+        <div key={u.id} className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl border border-blue-900/60 bg-blue-950/30 p-4">
+          <Scale size={20} className="text-blue-300 shrink-0" />
+          <p className="flex-1 text-sm text-neutral-200">
+            A weigh-in at <span className="font-medium">{timeOf(u.measured_at)}</span>{' '}
+            {new Date(u.measured_at).toDateString() !== new Date().toDateString() ? `on ${new Date(u.measured_at).toLocaleDateString(undefined, { weekday: 'long' })} ` : ''}
+            didn’t match anyone. Was it you?
+          </p>
+          <div className="flex gap-2">
+            <button type="button" className={quietBtn} onClick={() => claim(u.id, false)}>Not me</button>
+            <button type="button" className={primaryBtn} onClick={() => claim(u.id, true)}>Mine</button>
+          </div>
+        </div>
+      ))}
+
+      {/* Daily tasks */}
+      <section className={card}>
+        <div className="flex items-center justify-between gap-3">
+          <h2 className={sectionTitle}>Today · {done} of {tasks.length}</h2>
+          {status.streak > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/10 px-2.5 py-1 text-xs font-medium text-orange-300">
+              <Flame size={14} /> {status.streak} day{status.streak === 1 ? '' : 's'}
+            </span>
+          )}
+        </div>
+        {status.all_done && (
+          <p className="mt-3 rounded-xl bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300 flex items-center gap-2">
+            <CheckCircle2 size={16} /> All done for today.
+          </p>
+        )}
+        <ul className="mt-3 divide-y divide-neutral-800/70">
+          {tasks.map(t => {
+            const progress = t.key === 'journal' ? `${t.value ?? 0} / ${t.target} words`
+              : t.key === 'steps' ? `${t.value === null ? '–' : Math.round(t.value).toLocaleString()} / ${t.target?.toLocaleString()}`
+              : t.key === 'outside' ? `${t.value === null ? '–' : Math.round(t.value)} / ${t.target} min`
+              : t.status === 'done' ? 'Done' : 'Not yet';
+            const action = t.status === 'done' ? null
+              : t.key === 'journal' ? { text: 'Write', run: () => go('journal') }
+              : t.key === 'checkin' ? { text: 'Check in', run: () => setCheckin(true) } : null;
+            const pct = t.target && t.value !== null ? Math.min(100, (t.value / t.target) * 100) : null;
+            return (
+              <li key={t.key} className="flex items-center gap-3 py-3">
+                <TaskIcon status={t.status} />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className={`text-sm ${t.status === 'done' ? 'text-neutral-400' : 'text-neutral-100'}`}>{t.label}</span>
+                    <span className="text-xs text-neutral-500 tabular-nums">{progress}</span>
+                  </div>
+                  {pct !== null && t.status !== 'done' && (
+                    <div className="mt-1.5 h-1.5 rounded-full bg-blue-950" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={t.label}>
+                      <div className="h-full rounded-full bg-blue-500" style={{ width: `${pct}%` }} />
+                    </div>
+                  )}
+                  {t.status !== 'done' && (t.key === 'steps' || t.key === 'outside' || t.key === 'weigh_in') && (
+                    <p className="text-[11px] text-neutral-600 mt-1">
+                      {t.key === 'steps' ? 'Arrives from your iPhone Shortcut.' : t.key === 'outside' ? 'Counted from home/away.' : 'Step on the scale.'}
+                    </p>
+                  )}
+                </div>
+                {action && <button type="button" onClick={action.run} className="shrink-0 min-h-9 px-3 rounded-lg text-xs font-medium bg-neutral-800 hover:bg-neutral-700 text-neutral-200">{action.text}</button>}
+              </li>
+            );
+          })}
+          {tasks.length === 0 && <li className="py-3 text-sm text-neutral-500">No daily tasks. Pick some in health settings.</li>}
+        </ul>
+
+        {/* The last 7 days */}
+        <div className="mt-3 pt-3 border-t border-neutral-800/70">
+          <div className="grid grid-cols-7 gap-1">
+            {status.days.map(d => (
+              <button key={d.date} type="button" onClick={() => setDayOpen(o => (o === d.date ? null : d.date))}
+                aria-label={`${dayLabel(d.date, 'long')}: ${DAY_TEXT[d.status]}`} aria-expanded={dayOpen === d.date}
+                className={`flex flex-col items-center gap-1 rounded-lg py-1.5 ${dayOpen === d.date ? 'bg-neutral-800/70' : 'hover:bg-neutral-800/40'}`}>
+                <span className="text-[11px] text-neutral-500">{d.date === status.date ? 'Today' : dayLabel(d.date)}</span>
+                <DayDot status={d.status} />
+              </button>
+            ))}
+          </div>
+          {dayOpen && (() => {
+            const d = status.days.find(x => x.date === dayOpen)!;
+            const entries = Object.entries(d.tasks).filter(([, s]) => s !== 'off');
+            return (
+              <div className="mt-2 rounded-xl bg-neutral-950/60 border border-neutral-800 p-3 text-sm">
+                <p className="text-neutral-300 font-medium">{dayLabel(d.date, 'long')} · {DAY_TEXT[d.status]}</p>
+                {entries.length > 0 && (
+                  <ul className="mt-2 space-y-1">
+                    {entries.map(([k, s]) => (
+                      <li key={k} className="flex items-center justify-between gap-2">
+                        <span className="text-neutral-400">{status.tasks.find(t => t.key === k)?.label ?? k}</span>
+                        <span className={`text-xs ${s === 'missed' ? 'text-red-300' : s === 'done' ? 'text-emerald-300' : 'text-neutral-500'}`}>{TASK_TEXT[s]}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {d.tasks.journal === 'missed' && (
+                  <button type="button" onClick={() => go(`journal/${d.date}`)} className="mt-2 text-xs text-blue-300 hover:text-blue-200">Write that day’s journal</button>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+
+        {status.week.goal ? (
+          <p className={`mt-3 text-xs flex items-center gap-1.5 ${status.week.behind ? 'text-amber-300' : 'text-neutral-400'}`}>
+            <Dumbbell size={14} />
+            {status.week.workouts} of {status.week.goal} workouts this week
+            {status.week.workouts >= status.week.goal ? ' · done' : ` · ${status.week.days_left} day${status.week.days_left === 1 ? '' : 's'} left`}
+            {status.week.behind && ' · can’t be reached now'}
+          </p>
+        ) : null}
+      </section>
+
+      {/* Quick logs */}
+      <section>
+        <h2 className={`${sectionTitle} mb-2 px-1`}>Log</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <DrinkButton kind="caffeine" drinks={drinks} today={total('caffeine')} onDrinks={setDrinks} />
+          <DrinkButton kind="alcohol" drinks={drinks} today={total('alcohol')} onDrinks={setDrinks} />
+        </div>
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          <QuickTile icon={<CheckinIcon size={20} className="text-sky-300" />} text="Check-in" onClick={() => setCheckin(true)} />
+          <QuickTile icon={<Dumbbell size={20} className="text-emerald-300" />} text="Workout" onClick={() => go('workouts/new')} />
+          <QuickTile icon={<NotebookPen size={20} className="text-violet-300" />} text="Journal" onClick={() => go('journal')} />
+        </div>
+      </section>
+
+      {/* Weight */}
+      {latestIdx !== undefined && (
+        <section className={card}>
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className={sectionTitle}>Weight</h2>
+              <p className="mt-1 text-3xl font-semibold text-neutral-100">{fmtWeight(weights[latestIdx].weight, units.weight)}</p>
+              <p className="text-xs text-neutral-500 mt-0.5">
+                {weights[latestIdx].date === status.date ? 'Today' : dayLabel(weights[latestIdx].date, 'long')}
+                {fat !== undefined && ` · body fat ${round(fat, 1)}% (estimate)`}
+              </p>
+            </div>
+            {thisWeek !== null && lastWeek !== null && (
+              <div className="text-right">
+                <p className="text-sm font-medium text-neutral-200 tabular-nums">
+                  {(() => { const dlt = kgTo(thisWeek - lastWeek, units.weight); return `${dlt > 0 ? '+' : dlt < 0 ? '−' : '±'}${Math.abs(round(dlt, 1))} ${units.weight}`; })()}
+                </p>
+                <p className="text-xs text-neutral-500">weekly average vs last week</p>
+              </div>
+            )}
+          </div>
+          <div className="mt-3"><Sparkline values={wvals} label="Weight over the last 30 days" /></div>
+        </section>
+      )}
+
+      {/* Today's log */}
+      <section className={card}>
+        <h2 className={sectionTitle}>Today’s log</h2>
+        {logRows.length === 0 ? <p className="mt-2 text-sm text-neutral-500">Nothing logged yet today.</p> : (
+          <ul className="mt-2 divide-y divide-neutral-800/70">
+            {logRows.map(s => (
+              <li key={s.id} className="flex items-center gap-3 py-2.5">
+                <span className="w-14 shrink-0 text-xs text-neutral-500 tabular-nums">{timeOf(s.start)}</span>
+                <span className="flex-1 min-w-0 text-sm text-neutral-200 truncate">
+                  {s.label ?? METRIC_NAMES[s.metric] ?? s.metric}
+                  <span className="text-neutral-500"> · {sampleValue(s, units.weight)}</span>
+                </span>
+                <span className="hidden sm:inline text-[11px] text-neutral-600">{SOURCE[s.source] ?? s.source}</span>
+                <button type="button" onClick={() => removeSample(s)} aria-label={s.weighin_id ? 'Not my weigh-in' : 'Remove'}
+                  className="shrink-0 min-h-9 px-2 rounded-lg text-neutral-500 hover:text-red-300 hover:bg-neutral-800 text-xs">
+                  {s.weighin_id ? 'Not me' : <Trash2 size={15} />}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <CheckinDialog open={checkin} onOpenChange={setCheckin} />
+      <Celebration open={celebrate} onOpenChange={setCelebrate} emoji="🎉" title="All done for today"
+        subtitle={status.streak > 1 ? `That’s ${status.streak} days in a row. Keep it going.` : 'Every task ticked off. Nice work.'} />
+    </div>
+  );
+}
+
+function sampleValue(s: Sample, wu: 'lb' | 'kg'): string {
+  if (s.metric === 'weight') return fmtWeight(s.value, wu);
+  if (s.metric === 'caffeine') return `${Math.round(s.value)} mg`;
+  if (s.metric === 'alcohol') return `${+s.value.toFixed(1)} drink${s.value === 1 ? '' : 's'}`;
+  if (s.metric === 'mood' || s.metric === 'energy' || s.metric === 'stress') return `${s.value} / 5`;
+  if (s.unit === 'min') return `${Math.round(s.value)} min`;
+  if (s.unit === 'count') return Math.round(s.value).toLocaleString();
+  return `${+s.value.toFixed(2)}${s.unit ? ` ${s.unit}` : ''}`;
+}
+
+function QuickTile({ icon, text, onClick }: { icon: React.ReactNode; text: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick}
+      className="flex flex-col items-center justify-center gap-1.5 min-h-20 rounded-2xl border border-neutral-800 bg-neutral-900/60 hover:bg-neutral-800/60 active:bg-neutral-800">
+      {icon}<span className="text-xs font-medium text-neutral-200">{text}</span>
+    </button>
+  );
+}
+
+const DAY_TEXT: Record<DayStatus, string> = {
+  done: 'all done', partial: 'some missed', missed: 'missed', open: 'in progress', none: 'nothing to judge', before: 'before you started',
+};
+const TASK_TEXT: Record<TaskStatus, string> = { done: 'Done', missed: 'Missed', no_data: 'No data', open: 'Open', off: '' };
+
+function TaskIcon({ status }: { status: TaskStatus }) {
+  if (status === 'done') return <CheckCircle2 size={22} className="text-emerald-400 shrink-0" aria-label="Done" />;
+  if (status === 'no_data') return <CircleDashed size={22} className="text-neutral-600 shrink-0" aria-label="No data yet" />;
+  return <Circle size={22} className="text-neutral-600 shrink-0" aria-label="Not done yet" />;
+}
+
+/** Shape and icon carry the state, so it never rests on color alone. */
+function DayDot({ status }: { status: DayStatus }) {
+  const base = 'size-7 rounded-full flex items-center justify-center';
+  if (status === 'done') return <span className={`${base} bg-emerald-500 text-neutral-950`}><Check size={15} strokeWidth={3} /></span>;
+  if (status === 'partial') return <span className={`${base} border-2 border-amber-400`} style={{ background: 'linear-gradient(90deg, #fbbf24 50%, transparent 50%)' }} />;
+  if (status === 'missed') return <span className={`${base} border-2 border-red-400/80 text-red-300`}><X size={14} strokeWidth={3} /></span>;
+  if (status === 'open') return <span className={`${base} border-2 border-blue-400/80`} />;
+  return <span className={`${base} border border-dashed border-neutral-700`} />;
+}

@@ -118,11 +118,10 @@ The gateway records readings, changes, gaps and causes (CLAUDE.md, "History"), b
 Waiting on something outside the code:
 
 - Roku (ECP) playback triggers: put the stick's play/pause/app state in the twin as `roku:<serial>` so device triggers can dim lights on play and raise them on pause. Small: a poller, `ROKU_HOST` in `.env`, and a picker entry. No card, agent tool or routine action, because the stick can't control TV power or volume and its remote already covers navigation. **On hold because there's no TV room with lights set up yet.**
-- Health (CLAUDE.md, Health). The backend is deployed (2026-12-02); the scale service isn't running yet. No watch for now (dropped 2026-12-02); sleep has a metric but nothing fills it yet.
+- Health (CLAUDE.md, Health). The backend and the Health tab are deployed (2026-12-02); the scale service isn't running yet. No watch for now (dropped 2026-12-02); sleep has a metric but nothing fills it yet.
   1. **Scale, when it arrives:** [scale/README.md](../scale/README.md), including the Bluetooth test with Aidan's OK.
-  2. **The health screen** (discuss the plan first): profile and "I use the scale", unclaimed weigh-ins and "Not me", quick logs (coffee, drink, check-in), workout entry ("Flat bench barbell press – 3×10 – 8/10"), the daily journal page, progress photos (shrink to about 1 MB before upload), charts, and delete-everything. Also Settings → Agent switches for `health_access` / `health_journal_access`. Settings → Account → Health turns the screen on (`useHealthEnabled` in `lib/health.ts`).
-  3. iPhone Shortcuts for steps and walking metrics ([docs/iphone-shortcuts.md](iphone-shortcuts.md), section 6), untested.
-  4. Back up `volumes/health_photos` (the nightly bundle doesn't include it yet).
+  2. iPhone Shortcuts for steps and walking metrics ([docs/iphone-shortcuts.md](iphone-shortcuts.md), section 6), untested.
+  3. Back up `volumes/health_photos` (the nightly bundle doesn't include it yet).
 
 ## Decided against
 
