@@ -55,7 +55,7 @@ function Fields({ condition: c, onChange, attributes, tempUnit, rooms, people, h
     return (
       <p className="text-sm text-neutral-300">
         {describeHealthCondition(c)}
-        <span className="block text-xs text-neutral-600 mt-1">Ask the assistant to change it. Only you can see your own health data.</span>
+        <span className="block text-xs text-neutral-600 mt-1">You can remove it here; changing it comes with the health screen. Only you can see your own health data.</span>
       </p>
     );
   }
