@@ -16,6 +16,7 @@ DEFAULTS = [
     {"id": "monster", "kind": "caffeine", "name": "Monster", "amount": 150, "serving": "can", "default": False},
     {"id": "celsius", "kind": "caffeine", "name": "Celsius", "amount": 200, "serving": "can", "default": False},
     {"id": "red-bull", "kind": "caffeine", "name": "Red Bull", "amount": 80, "serving": "can", "default": False},
+    {"id": "diet-coke", "kind": "caffeine", "name": "Diet Coke", "amount": 46, "serving": "can", "default": False},
     {"id": "beer", "kind": "alcohol", "name": "Beer", "amount": 1, "serving": "can", "default": True},
     {"id": "wine", "kind": "alcohol", "name": "Wine", "amount": 1, "serving": "glass", "default": False},
     {"id": "cocktail", "kind": "alcohol", "name": "Cocktail", "amount": 1.5, "serving": "glass", "default": False},
