@@ -45,7 +45,7 @@ WEB_SEARCH_NOTE = (
 )
 
 # Never offered to a request made with an API token (for_token): they read health data back.
-TOKEN_HIDDEN_TOOLS = frozenset({"health_get", "health_journal"})
+TOKEN_HIDDEN_TOOLS = frozenset({"health_get", "health_exercise"})
 
 
 class SmartHomeOrchestrator:
@@ -73,7 +73,7 @@ class SmartHomeOrchestrator:
         self.spotify = spotify_service
         self.system_prompt_tmpl = system_prompt_tmpl
         self.tools_schema = []
-        self._has_spotify, self._health = False, (False, False)  # what tools_schema was built for
+        self._has_spotify, self._health = False, False  # what tools_schema was built for
         self.tool_map = {k: v for k, v in tool_map.items() if k not in excluded_tools}
         self.excluded_tools = excluded_tools
         self.ephemeral = ephemeral
@@ -163,9 +163,9 @@ class SmartHomeOrchestrator:
 
         return instructions, current_weather, current_spotify
 
-    def _tools_for(self, has_spotify: bool, health: tuple[bool, bool] = (False, False)) -> list:
+    def _tools_for(self, has_spotify: bool, health: bool = False) -> list:
         self._has_spotify, self._health = has_spotify, health
-        return [t for t in get_agent_tools(has_spotify=has_spotify, health=health[0], journal=health[1])
+        return [t for t in get_agent_tools(has_spotify=has_spotify, health=health)
                 if t["name"] not in self.excluded_tools]
 
     def for_token(self):

@@ -1,13 +1,12 @@
-"""Agent tools for the user's own health data (/api/health). Offered only to people who turned on
-health access for the assistant (Settings → Agent: agent_settings.health_access; the journal also
-needs health_journal_access). The gateway checks the same settings on every call, so a tool
-offered by mistake still can't read anything.
+"""Agent tools for the user's own health numbers (/api/health). Offered only to people who have
+health on and turned on health access for the assistant (Settings → Agent: agent_settings.health_access).
+The gateway checks the same settings on every call, so a tool offered by mistake still can't read
+anything. The journal and photos are never available to the assistant, and workout notes are left out.
 
 What these return goes to OpenAI with the conversation: keep it to what the question needs.
 """
 import json
 import logging
-from datetime import datetime, timezone
 
 from tools.gateway_api import GatewayClient
 
@@ -45,7 +44,7 @@ class HealthTools:
         res = await self._call(user_id, "GET", "/api/health/summary", params={"days": max(1, min(days or 7, 90))})
         if res.status_code != 200:
             return self._error(res)
-        return {"status": "success", **res.json()}
+        return {"status": "success", "show_user_in": await self._units(user_id), **res.json()}
 
     async def health_log(self, user_id: str, entries: list | None = None, **kwargs):
         """Tool: record readings (a coffee, a drink, a check-in, a weight, screen time)."""
@@ -105,17 +104,52 @@ class HealthTools:
             return self._error(res)
         return {"status": "success", "exercises": len(entries)}
 
-    async def health_journal(self, user_id: str, date: str | None = None, append: str | None = None, **kwargs):
-        """Tool: read a day's journal entry, or add text to the end of it."""
-        day = date or datetime.now(timezone.utc).date().isoformat()
-        res = await self._call(user_id, "GET", f"/api/health/journal/{day}")
-        if res.status_code not in (200, 404):
-            return self._error(res)
-        current = res.json().get("text", "") if res.status_code == 200 else ""
-        if not append:
-            return {"status": "success", "date": day, "text": current or "(no entry)"}
-        text = (current.rstrip() + "\n\n" + append.strip()) if current.strip() else append.strip()
-        res = await self._call(user_id, "PUT", f"/api/health/journal/{day}", json={"text": text})
+    async def _units(self, user_id) -> dict:
+        """The units the user reads weights and distances in (Settings → Account; lb and mi by default)."""
+        res = await self._call(user_id, "GET", "/api/platform/preferences")
+        ui = (res.json().get("ui_settings") or {}) if res.status_code == 200 else {}
+        return {"weight": ui.get("weight_unit") or "lb", "distance": ui.get("distance_unit") or "mi"}
+
+    async def health_exercise(self, user_id: str, name: str, sessions: int | None = None, **kwargs):
+        """Tool: one exercise's recent sessions and the user's records for it."""
+        res = await self._call(user_id, "GET", "/api/health/exercises", params={"include_hidden": "true"})
         if res.status_code != 200:
             return self._error(res)
-        return {"status": "success", "date": day, "words": res.json().get("words")}
+        mine = res.json()
+        q = " ".join((name or "").lower().split())
+        found = [e for e in mine if e["name"].lower() == q]
+        if not found:
+            words = q.split()
+            found = [e for e in mine if words and all(w in e["name"].lower() for w in words)]
+        if len(found) != 1:
+            names = [e["name"] for e in (found or [e for e in mine if not e["hidden"]])]
+            return {"status": "error", "message": "Several exercises match; which one?" if found else "No exercise by that name.",
+                    "exercises": names}
+        ex = found[0]
+        res = await self._call(user_id, "GET", f"/api/health/exercises/{ex['id']}/history",
+                               params={"limit": max(1, min(sessions or 10, 50))})
+        if res.status_code != 200:
+            return self._error(res)
+        hist = res.json()
+        out = []
+        for h in hist:
+            row = {"date": h["date"], **{k: v for k, v in h["stats"].items() if v is not None}}
+            if h["sets"]:
+                row["sets_reps_kg"] = [[s["reps"], s["weight_kg"]] for s in h["sets"]]
+            if h.get("effort") is not None:
+                row["effort"] = h["effort"]
+            out.append(row)
+
+        def best(key, low=False):
+            have = [r for r in out if r.get(key)]
+            if not have:
+                return None
+            r = (min if low else max)(have, key=lambda r: r[key])
+            return {"value": r[key], "date": r["date"]}
+
+        keys = (["pace_s_per_km", "distance_m"] if ex["kind"] == "cardio"
+                else ["e1rm_kg", "top_weight_kg", "volume_kg", "best_set_reps"])
+        records = {k: b for k in keys if (b := best(k, low=k == "pace_s_per_km"))}
+        return {"status": "success", "exercise": ex["name"], "kind": ex["kind"],
+                "note": "kg, m and s/km; e1rm is an Epley estimate. Records are within these sessions only.",
+                "show_user_in": await self._units(user_id), "sessions_newest_first": out, "records": records}

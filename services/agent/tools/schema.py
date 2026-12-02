@@ -1,10 +1,10 @@
 from typing import List, Dict, Any
 
-def get_agent_tools(has_spotify: bool = False, health: bool = False, journal: bool = False) -> List[Dict[str, Any]]:
+def get_agent_tools(has_spotify: bool = False, health: bool = False) -> List[Dict[str, Any]]:
     """
     Returns the dynamic list of tools available to the LLM agent.
     Conditionally injects Spotify tools if the user has linked their account, and the health tools
-    if they turned on health access for the assistant (journal: journal access too).
+    if they turned on health access for the assistant (numbers only: never the journal or photos).
     """
     # Base Tools (Always available)
     tools = [
@@ -306,20 +306,20 @@ def get_agent_tools(has_spotify: bool = False, health: bool = False, journal: bo
         tools.extend(spotify_tools)
 
     if health:
-        tools.extend(health_tools(journal))
+        tools.extend(health_tools())
 
     return tools
 
 
-def health_tools(journal: bool) -> List[Dict[str, Any]]:
+def health_tools() -> List[Dict[str, Any]]:
     from tools.health_api import WORKOUT_FORMAT
     metrics = ["weight", "steps", "caffeine", "alcohol", "mood", "energy", "stress", "screen_time", "sleep"]
     tools = [
         {
             "name": "health_get",
             "description": "The user's own health overview: daily values (steps, caffeine mg, alcohol drinks, mood/energy/stress 1-5, "
-                           "screen time and time outside in minutes), weight trend (kg), workouts, journal word counts, goals and "
-                           "today's progress. For questions about their fitness, habits or a recap.",
+                           "screen time and time outside in minutes), weight trend (kg), workouts, goals and today's progress. "
+                           "For questions about their fitness, habits or a recap. Answer in the units in show_user_in.",
             "parameters": {
                 "type": "object",
                 "properties": {"days": {"type": ["integer", "null"], "description": "How many days back, 1-90 (default 7)."}},
@@ -364,19 +364,18 @@ def health_tools(journal: bool) -> List[Dict[str, Any]]:
             },
         },
     ]
-    if journal:
-        tools.append({
-            "name": "health_journal",
-            "description": "Read the user's journal entry for a day (append null), or add their words to the end of it. "
-                           "Write exactly what they said.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "date": {"type": "string", "description": "YYYY-MM-DD, the user's local date."},
-                    "append": {"type": ["string", "null"]},
-                },
-                "required": ["date", "append"],
-                "additionalProperties": False,
+    tools.insert(1, {
+        "name": "health_exercise",
+        "description": "One exercise's recent sessions (sets, weights, e1RM, volume; pace and distance for cardio) and the "
+                       "user's best in them. For 'how's my bench going' or progress questions.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "The exercise, e.g. 'bench press' or 'run'."},
+                "sessions": {"type": ["integer", "null"], "description": "How many recent sessions, 1-50 (default 10)."},
             },
-        })
+            "required": ["name", "sessions"],
+            "additionalProperties": False,
+        },
+    })
     return tools

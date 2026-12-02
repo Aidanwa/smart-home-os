@@ -3,8 +3,8 @@
 Privacy rules (CLAUDE.md, Health):
 - Every query is for the logged-in person. No route takes a user id, and admins get nothing extra.
 - Reading needs the browser session, or the assistant when that person turned on
-  agent_settings.health_access (journal text also needs health_journal_access). API tokens can't
-  read anything here.
+  agent_settings.health_access (Settings → Agent). The assistant gets numbers only: never the
+  journal (not even which days have one), photos, or workout notes. API tokens can't read anything here.
 - Health is off for everyone until they turn it on (Settings → Account, PUT /enabled, browser only).
   While it's off, everything here is refused except /enabled and deleting everything.
 - Adding readings (POST /samples) also accepts an API token, which can't read anything back.
@@ -106,12 +106,6 @@ async def logger_(request: Request, user: User = Depends(get_current_user), db: 
     return Caller(user, "shortcut")
 
 
-async def journal_reader(caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)) -> Caller:
-    if caller.via == "assistant" and (await _agent_settings(db, caller.id)).get("health_journal_access") is not True:
-        raise HTTPException(403, "This person hasn't let the assistant read their journal (Settings → Agent).")
-    return caller
-
-
 def _tz(request: Request):
     return request.app.state.scheduler.tz
 
@@ -160,7 +154,7 @@ async def write_enabled(body: EnabledIn, request: Request, user: User = Depends(
 # ---------------------------------------------------------------- catalog
 
 @router.get("/metrics")
-async def list_metrics(caller: Caller = Depends(reader)):
+async def list_metrics(caller: Caller = Depends(app_only)):
     """What can be recorded, in which unit, and what routine conditions and goals can use."""
     return {
         "metrics": [{"key": m.key, "unit": m.unit, "agg": m.agg, "min": m.lo, "max": m.hi, "manual": m.manual,
@@ -219,7 +213,7 @@ def _profile_out(p: HealthProfile | None) -> dict:
 
 
 @router.get("/profile")
-async def read_profile(caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+async def read_profile(caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
     return _profile_out(await get_profile(db, caller.id))
 
 
@@ -267,7 +261,7 @@ class DrinksIn(BaseModel):
 
 
 @router.get("/drinks")
-async def read_drinks(caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+async def read_drinks(caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
     """Your quick-log drinks: caffeine in mg per serving, alcohol in standard drinks per serving."""
     return {"drinks": drink_list.of(await get_profile(db, caller.id))}
 
@@ -289,7 +283,7 @@ async def write_drinks(body: DrinksIn, caller: Caller = Depends(app_only), db: A
 
 
 @router.get("/today")
-async def today_status(request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+async def today_status(request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db),
                        days: int = Query(7, ge=1, le=60)):
     """Today's daily tasks, the last few days (done / partial / missed), the streak and this week's
     workouts against the goal."""
@@ -415,7 +409,7 @@ async def post_day(body: DayIn, request: Request, caller: Caller = Depends(logge
 
 
 @router.get("/samples")
-async def get_samples(caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+async def get_samples(caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db),
                       metric: str | None = None, start: datetime | None = None, end: datetime | None = None,
                       limit: int = Query(200, ge=1, le=2000), include_deleted: bool = False):
     q = select(HealthSample).where(HealthSample.user_id == caller.id)
@@ -439,7 +433,7 @@ async def _own_sample(db: AsyncSession, caller: Caller, sample_id: int) -> Healt
 
 
 @router.delete("/samples/{sample_id}")
-async def delete_sample(sample_id: int, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+async def delete_sample(sample_id: int, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
     """Soft delete: it can be restored for 30 days. Readings from a weigh-in go with "Not me"."""
     s = await _own_sample(db, caller, sample_id)
     s.deleted_at = s.deleted_at or utcnow()
@@ -448,7 +442,7 @@ async def delete_sample(sample_id: int, caller: Caller = Depends(reader), db: As
 
 
 @router.post("/samples/{sample_id}/restore")
-async def restore_sample(sample_id: int, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+async def restore_sample(sample_id: int, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
     s = await _own_sample(db, caller, sample_id)
     s.deleted_at = None
     await db.commit()
@@ -456,7 +450,7 @@ async def restore_sample(sample_id: int, caller: Caller = Depends(reader), db: A
 
 
 @router.get("/daily")
-async def get_daily(request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+async def get_daily(request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db),
                     metrics: str = Query(..., description="comma-separated metric keys"),
                     days: int = Query(30, ge=1, le=MAX_DAYS), end: date | None = None):
     keys = [m for m in metrics.split(",") if m]
@@ -486,7 +480,7 @@ async def unclaimed(caller: Caller = Depends(app_only), db: AsyncSession = Depen
 
 
 @router.get("/scale/weighins")
-async def my_weighins(request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+async def my_weighins(request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db),
                       days: int = Query(90, ge=1, le=MAX_DAYS)):
     rows = (await db.scalars(select(HealthScaleReading).where(
         HealthScaleReading.user_id == caller.id,
@@ -585,7 +579,7 @@ async def _name_free(db: AsyncSession, user_id: uuid.UUID, name: str, skip: uuid
 
 
 @router.post("/exercises", status_code=201)
-async def add_exercise(body: ExerciseIn, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+async def add_exercise(body: ExerciseIn, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
     await _exercises(db, caller.id)
     name = body.name.strip()
     await _name_free(db, caller.id, name)
@@ -603,7 +597,7 @@ async def _own_exercise(db: AsyncSession, caller: Caller, exercise_id: uuid.UUID
 
 
 @router.put("/exercises/{exercise_id}")
-async def edit_exercise(exercise_id: uuid.UUID, body: ExerciseIn, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+async def edit_exercise(exercise_id: uuid.UUID, body: ExerciseIn, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
     e = await _own_exercise(db, caller, exercise_id)
     name = body.name.strip()
     await _name_free(db, caller.id, name, skip=e.id)
@@ -623,7 +617,7 @@ async def exercise_history(exercise_id: uuid.UUID, caller: Caller = Depends(read
 
 
 @router.delete("/exercises/{exercise_id}", status_code=204)
-async def delete_exercise(exercise_id: uuid.UUID, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+async def delete_exercise(exercise_id: uuid.UUID, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
     e = await _own_exercise(db, caller, exercise_id)
     used = await db.scalar(select(func.count()).select_from(HealthWorkoutEntry).where(HealthWorkoutEntry.exercise_id == e.id))
     if used:
@@ -717,9 +711,11 @@ async def _fill_workout(db: AsyncSession, caller: Caller, w: HealthWorkout, body
                     for i, s in enumerate(sets)])
 
 
-async def _workouts_out(db: AsyncSession, workouts: list[HealthWorkout]) -> list[dict]:
+async def _workouts_out(db: AsyncSession, workouts: list[HealthWorkout], caller: Caller | None = None) -> list[dict]:
+    """caller: whoever asked; the assistant gets no notes (free text, like the journal)."""
     if not workouts:
         return []
+    private = caller is None or caller.via == "assistant"
     ids = [w.id for w in workouts]
     entries = (await db.execute(select(HealthWorkoutEntry, HealthExercise).join(
         HealthExercise, HealthExercise.id == HealthWorkoutEntry.exercise_id)
@@ -735,20 +731,20 @@ async def _workouts_out(db: AsyncSession, workouts: list[HealthWorkout]) -> list
         by_workout.setdefault(e.workout_id, []).append({
             "id": str(e.id), "exercise_id": str(ex.id), "exercise": ex.name, "kind": ex.kind, "category": ex.category,
             "primary_muscles": ex.primary_muscles, "effort": e.effort, "sets": by_entry.get(e.id, []),
-            "distance_m": e.distance_m, "duration_s": e.duration_s, "pace_s_per_km": pace, "notes": e.notes,
+            "distance_m": e.distance_m, "duration_s": e.duration_s, "pace_s_per_km": pace, "notes": None if private else e.notes,
         })
     return [{"id": str(w.id), "started_at": _iso(w.started_at), "ended_at": _iso(w.ended_at),
-             "date": w.local_date.isoformat(), "notes": w.notes, "source": w.source,
+             "date": w.local_date.isoformat(), "notes": None if private else w.notes, "source": w.source,
              "entries": by_workout.get(w.id, [])} for w in workouts]
 
 
 @router.get("/workouts")
-async def list_workouts(request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+async def list_workouts(request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db),
                         days: int = Query(30, ge=1, le=MAX_DAYS)):
     first, _ = _range(days, request)
     rows = (await db.scalars(select(HealthWorkout).where(HealthWorkout.user_id == caller.id, HealthWorkout.local_date >= first)
                              .order_by(HealthWorkout.started_at.desc()))).all()
-    return await _workouts_out(db, list(rows))
+    return await _workouts_out(db, list(rows), caller)
 
 
 async def _own_workout(db: AsyncSession, caller: Caller, workout_id: uuid.UUID) -> HealthWorkout:
@@ -764,31 +760,31 @@ async def add_workout(body: WorkoutIn, request: Request, caller: Caller = Depend
     db.add(w)
     await _fill_workout(db, caller, w, body, request)
     await db.commit()
-    return (await _workouts_out(db, [w]))[0]
+    return (await _workouts_out(db, [w], caller))[0]
 
 
 @router.get("/workouts/{workout_id}")
-async def get_workout(workout_id: uuid.UUID, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
-    return (await _workouts_out(db, [await _own_workout(db, caller, workout_id)]))[0]
+async def get_workout(workout_id: uuid.UUID, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    return (await _workouts_out(db, [await _own_workout(db, caller, workout_id)], caller))[0]
 
 
 @router.get("/workouts/{workout_id}/analysis")
-async def workout_analysis(workout_id: uuid.UUID, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+async def workout_analysis(workout_id: uuid.UUID, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
     """Each exercise against your earlier sessions of it: last time, records, and what changed."""
     return await lifts.analyse(db, caller.id, await _own_workout(db, caller, workout_id))
 
 
 @router.put("/workouts/{workout_id}")
-async def replace_workout(workout_id: uuid.UUID, body: WorkoutIn, request: Request, caller: Caller = Depends(reader),
+async def replace_workout(workout_id: uuid.UUID, body: WorkoutIn, request: Request, caller: Caller = Depends(app_only),
                           db: AsyncSession = Depends(get_db)):
     w = await _own_workout(db, caller, workout_id)
     await _fill_workout(db, caller, w, body, request)
     await db.commit()
-    return (await _workouts_out(db, [w]))[0]
+    return (await _workouts_out(db, [w], caller))[0]
 
 
 @router.delete("/workouts/{workout_id}", status_code=204)
-async def delete_workout(workout_id: uuid.UUID, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+async def delete_workout(workout_id: uuid.UUID, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
     await db.delete(await _own_workout(db, caller, workout_id))
     await db.commit()
 
@@ -804,7 +800,7 @@ def _words(text: str) -> int:
 
 
 @router.get("/journal")
-async def journal_days(request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
+async def journal_days(request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db),
                        days: int = Query(30, ge=1, le=MAX_DAYS)):
     """Which days have an entry, and how long. No text."""
     first, _ = _range(days, request)
@@ -814,7 +810,7 @@ async def journal_days(request: Request, caller: Caller = Depends(reader), db: A
 
 
 @router.get("/journal/{day}")
-async def read_journal(day: date, caller: Caller = Depends(journal_reader), db: AsyncSession = Depends(get_db)):
+async def read_journal(day: date, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
     row = await db.get(HealthJournal, (caller.id, day))
     if row is None:
         raise HTTPException(404, "No entry that day.")
@@ -823,7 +819,7 @@ async def read_journal(day: date, caller: Caller = Depends(journal_reader), db: 
 
 
 @router.put("/journal/{day}")
-async def write_journal(day: date, body: JournalIn, request: Request, caller: Caller = Depends(journal_reader),
+async def write_journal(day: date, body: JournalIn, request: Request, caller: Caller = Depends(app_only),
                         db: AsyncSession = Depends(get_db)):
     """Replace that day's entry (empty text deletes it). Days in the future can't be written."""
     if day > local_day(utcnow(), _tz(request)) + timedelta(days=1):
@@ -922,8 +918,8 @@ async def delete_photo(photo_id: uuid.UUID, caller: Caller = Depends(app_only), 
 @router.get("/summary")
 async def summary(request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db),
                   days: int = Query(7, ge=1, le=90)):
-    """A compact overview for the assistant: daily values, weight trend, workouts, journal word
-    counts (never text), goals and today's progress. Weights in kg, distances in m."""
+    """A compact overview for the assistant: daily values, weight trend, workouts (no notes), goals and
+    today's progress. Nothing from the journal. Weights in kg, distances in m."""
     tz = _tz(request)
     now = utcnow()
     first, last = _range(days, request)
@@ -954,11 +950,9 @@ async def summary(request: Request, caller: Caller = Depends(reader), db: AsyncS
                 if e[k] is not None:
                     part[k] = e[k]
             items.append(part)
-        brief.append({"date": w["date"], "exercises": items, **({"notes": w["notes"]} if w["notes"] else {})})
-    journal = (await db.execute(select(HealthJournal.local_date, HealthJournal.word_count).where(
-        HealthJournal.user_id == caller.id, HealthJournal.local_date >= first))).all()
+        brief.append({"date": w["date"], "exercises": items})
     profile = await get_profile(db, caller.id)
-    today = {name: await measure(db, caller.id, name, now, tz) for name in MEASURES}
+    today = {name: await measure(db, caller.id, name, now, tz) for name in MEASURES if "journal" not in name}
     return {
         "from": first.isoformat(), "to": last.isoformat(), "timezone": tz.key,
         "units": {k: METRICS[k].unit for k in keys},
@@ -968,8 +962,7 @@ async def summary(request: Request, caller: Caller = Depends(reader), db: AsyncS
                    "avg_previous_7_days_kg": avg(now - 2 * span, now - span)},
         "workouts": brief,
         "workouts_this_week": today["workouts_this_week"],
-        "journal_words": {d.isoformat(): n for d, n in sorted(journal)},
-        "goals": goals_of(profile),
+        "goals": {k: v for k, v in goals_of(profile).items() if "journal" not in k},
         "today": today,
         "week_starts": week_start(last).isoformat(),
     }

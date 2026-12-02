@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { Bot, Globe, KeyRound, Server } from 'lucide-react';
+import { Bot, Globe, HeartPulse, KeyRound, Server } from 'lucide-react';
 import { toast } from 'sonner';
 import { request } from '../../lib/api';
+import { useHealthEnabled } from '../../lib/health';
 
 // Pre-configured models mapping for future expansion
 const PROVIDER_MODELS: Record<string, string[]> = {
@@ -19,6 +20,8 @@ export function AgentSettings() {
   const [model, setModel] = useState('gpt-5-mini');
   const [useSystemKey, setUseSystemKey] = useState(true);
   const [webSearch, setWebSearch] = useState(false);
+  const [healthAccess, setHealthAccess] = useState(false);
+  const healthOn = useHealthEnabled() === true;
   const [hasCustomKey, setHasCustomKey] = useState(false);
   const [apiKey, setApiKey] = useState('');
   
@@ -39,6 +42,7 @@ export function AgentSettings() {
           if (agentPrefs.use_system_api_key !== undefined) setUseSystemKey(agentPrefs.use_system_api_key);
           
           setWebSearch(agentPrefs.web_search === true);
+          setHealthAccess(agentPrefs.health_access === true);
 
           // Read explicitly from the JSONB data
           if (agentPrefs.has_custom_api_key !== undefined) setHasCustomKey(agentPrefs.has_custom_api_key);
@@ -95,6 +99,8 @@ export function AgentSettings() {
             use_system_api_key: useSystemKey,
             has_custom_api_key: willHaveCustomKey,
             web_search: webSearch,
+            // Only while health is on (Settings → Account); otherwise it stays as it was.
+            ...(healthOn ? { health_access: healthAccess } : {}),
           }
         })
       }));
@@ -168,6 +174,28 @@ export function AgentSettings() {
             <div className="w-9 h-5 bg-neutral-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-neutral-300 after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-500"></div>
           </label>
         </div>
+
+        {healthOn && (
+          <div className="p-4 bg-neutral-950 border border-neutral-800 rounded-xl flex items-center gap-3">
+            <div className="w-8 h-8 shrink-0 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center">
+              <HeartPulse size={14} className="text-neutral-400" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-sm font-medium text-neutral-200">Health data</h3>
+              <p className="text-xs text-neutral-500">Lets the assistant look up your recent health numbers (weight, steps, caffeine, check-ins, workouts and lifts) and log readings for you. Never your journal, photos or workout notes. What it reads goes to OpenAI with your question; Siri and Shortcuts can’t read it.</p>
+            </div>
+            <label className="relative inline-flex items-center cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                className="sr-only peer"
+                aria-label="Health data"
+                checked={healthAccess}
+                onChange={() => setHealthAccess(!healthAccess)}
+              />
+              <div className="w-9 h-5 bg-neutral-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-neutral-300 after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-500"></div>
+            </label>
+          </div>
+        )}
 
         {/* Authentication Context Section */}
         <div className="p-4 bg-neutral-950 border border-neutral-800 rounded-xl space-y-4">

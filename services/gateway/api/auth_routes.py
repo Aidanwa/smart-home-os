@@ -223,9 +223,9 @@ async def get_preferences(current_user: User = Depends(get_current_user), db: As
     prefs = result.scalar_one_or_none()
     return prefs or {"ui_settings": {}, "agent_settings": {}}
 
-# Who may read your health data through the assistant: only you, in the browser, can change these
-# (not an API token, and not the assistant itself). api/health_routes.py enforces them.
-BROWSER_ONLY_AGENT_SETTINGS = ("health_access", "health_journal_access")
+# Whether the assistant may use your health numbers: only you, in the browser, can change it
+# (not an API token, and not the assistant itself). api/health_routes.py enforces it.
+BROWSER_ONLY_AGENT_SETTINGS = ("health_access",)
 
 
 @platform_router.put("/preferences")

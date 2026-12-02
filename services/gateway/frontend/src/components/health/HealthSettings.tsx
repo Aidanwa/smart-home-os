@@ -141,7 +141,6 @@ export function HealthSettings({ profile, onProfile }: { profile: Profile; onPro
     </div>
     <div className="space-y-4">
       <DrinksEditor />
-      <AssistantAccess />
       <DeleteAll />
     </div>
     </div>
@@ -195,39 +194,6 @@ function DrinksEditor() {
         </div>
       ))}
       {dirty && <div className="mt-4 flex justify-end"><button type="button" className={primaryBtn} onClick={save}>Save drinks</button></div>}
-    </section>
-  );
-}
-
-function AssistantAccess() {
-  const [s, setS] = useState<{ health_access: boolean; health_journal_access: boolean } | null>(null);
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      const p = await getJSON<{ agent_settings?: Record<string, unknown> }>('/api/platform/preferences', 'load your settings');
-      if (alive && p) setS({ health_access: p.agent_settings?.health_access === true, health_journal_access: p.agent_settings?.health_journal_access === true });
-    })();
-    return () => { alive = false; };
-  }, []);
-  const set = async (patch: Partial<NonNullable<typeof s>>) => {
-    const next = { ...s!, ...patch };
-    if (!next.health_access) next.health_journal_access = false;
-    const ok = await send('PUT', '/api/platform/preferences', { agent_settings: next }, 'save the assistant’s access');
-    if (ok) setS(next);
-  };
-  if (!s) return null;
-  return (
-    <section className={card}>
-      <h2 className={sectionTitle}>The assistant</h2>
-      <p className="text-xs text-neutral-500 mt-1">Off by default. What the assistant reads is sent to OpenAI with your question. Siri and Shortcuts can never read it back.</p>
-      <label className="mt-3 flex items-center gap-3 min-h-11">
-        <input type="checkbox" className="size-5 accent-blue-500" checked={s.health_access} onChange={e => set({ health_access: e.target.checked })} />
-        <span className="text-sm text-neutral-200">Let the assistant use my health data (recaps, logging)</span>
-      </label>
-      <label className={`flex items-center gap-3 min-h-11 ${s.health_access ? '' : 'opacity-50'}`}>
-        <input type="checkbox" className="size-5 accent-blue-500" disabled={!s.health_access} checked={s.health_journal_access} onChange={e => set({ health_journal_access: e.target.checked })} />
-        <span className="text-sm text-neutral-200">…and read my journal</span>
-      </label>
     </section>
   );
 }
