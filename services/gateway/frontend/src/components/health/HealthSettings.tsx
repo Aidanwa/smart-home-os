@@ -42,6 +42,7 @@ export function HealthSettings({ profile, onProfile }: { profile: Profile; onPro
   const toggleTask = (k: TaskKey) => setP(x => ({ ...x, daily_tasks: x.daily_tasks.includes(k) ? x.daily_tasks.filter(t => t !== k) : [...x.daily_tasks, k] }));
 
   return (
+    <div className="grid gap-4 xl:grid-cols-2 items-start">
     <div className="space-y-4">
       <section className={card}>
         <h2 className={sectionTitle}>Daily tasks</h2>
@@ -137,9 +138,12 @@ export function HealthSettings({ profile, onProfile }: { profile: Profile; onPro
         <button type="button" className={primaryBtn} disabled={saving} onClick={save}>{saving ? 'Saving…' : 'Save'}</button>
       </div>
 
+    </div>
+    <div className="space-y-4">
       <DrinksEditor />
       <AssistantAccess />
       <DeleteAll />
+    </div>
     </div>
   );
 }

@@ -226,12 +226,30 @@ class HomeBase(BaseModel):
             raise ValueError("bottom_floor cannot be greater than top_floor")
         return self
 
+class ResidentIn(BaseModel):
+    """One resident in a home profile save. `id` is an existing resident's (omit for a new one);
+    `user_id` links them to an account (null = no account)."""
+    id: Optional[UUID] = None
+    name: str = Field(default="", max_length=50)
+    user_id: Optional[UUID] = None
+
+class ResidentOut(BaseModel):
+    id: UUID
+    name: str
+    # Only when the viewer may see that person (core/access.py can_see_person); `linked` says
+    # there is a link either way, so a member's save keeps one they can't see.
+    user_id: Optional[UUID] = None
+    username: Optional[str] = None
+    linked: bool = False
+
 class HomeUpdate(HomeBase):
-    pass
+    # None = leave the residents as they are; a list replaces them (the count is its length).
+    residents: Optional[List[ResidentIn]] = Field(default=None, max_length=50)
 
 class HomeResponse(HomeBase):
     id: UUID
     weather_grid: Optional[Dict[str, Any]] = None
+    residents: List[ResidentOut] = []
 
     class Config:
         from_attributes = True

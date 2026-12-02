@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { CheckCircle2, AlertTriangle, MapPin } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, MapPin, Minus, Plus, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { request } from '../../lib/api';
 import { ConfirmDialog } from '../ui/dialog';
@@ -21,12 +21,25 @@ const browserTimezone = (() => {
 })();
 const tzLabel = (tz: string) => tz.replace(/_/g, ' ').replace(/\//g, ' / ');
 
+/** Someone who lives here, optionally linked to their account. */
+interface Resident {
+  key: string;           // React key; new rows have no id until saved
+  id?: string;
+  name: string;
+  user_id: string | null;
+  username: string | null;
+  /** Linked to an account you can't see: the hub keeps that link, and you can't remove them. */
+  hiddenLink: boolean;
+}
+interface Account { id: string; username: string }
+
 interface HomeForm {
   nickname: string;
   address: string;
   timezone: string;
   bottom_floor: number;
   top_floor: number;
+  residents: Resident[];
 }
 // What the hub worked out from the address on the last save.
 interface Located {
@@ -36,11 +49,13 @@ interface Located {
   weather: boolean;
 }
 
-const EMPTY: HomeForm = { nickname: 'My Smart Home', address: '', timezone: browserTimezone, bottom_floor: 1, top_floor: 1 };
+const EMPTY: HomeForm = { nickname: 'My Smart Home', address: '', timezone: browserTimezone, bottom_floor: 1, top_floor: 1, residents: [] };
 const NOT_LOCATED: Located = { latitude: null, longitude: null, weather: false };
 
-interface HomeResponse extends Partial<HomeForm> {
+interface ResidentResponse { id: string; name: string; user_id: string | null; username: string | null; linked: boolean }
+interface HomeResponse extends Partial<Omit<HomeForm, 'residents'>> {
   id?: string;
+  residents?: ResidentResponse[];
   latitude?: number | null;
   longitude?: number | null;
   weather_grid?: { gridId?: string } | null;
@@ -54,6 +69,10 @@ function fromResponse(data: HomeResponse): { form: HomeForm; located: Located } 
       timezone: data.timezone || 'UTC',
       bottom_floor: data.bottom_floor ?? 1,
       top_floor: data.top_floor ?? 1,
+      residents: (data.residents ?? []).map(r => ({
+        key: r.id, id: r.id, name: r.name, user_id: r.user_id, username: r.username,
+        hiddenLink: r.linked && !r.user_id,
+      })),
     },
     located: {
       latitude: data.latitude ?? null,
@@ -62,6 +81,10 @@ function fromResponse(data: HomeResponse): { form: HomeForm; located: Located } 
     },
   };
 }
+
+let newKey = 0;
+const blankResident = (): Resident => ({ key: `new-${++newKey}`, name: '', user_id: null, username: null, hiddenLink: false });
+const residentLabel = (r: Resident, i: number) => r.name.trim() || r.username || `Resident ${i + 1}`;
 
 const inputClass = "w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-2 text-sm focus:ring-1 focus:ring-blue-500 outline-none text-neutral-200";
 
@@ -75,6 +98,7 @@ export const HomeSettingsCard = () => {
   const [originalData, setOriginalData] = useState<HomeForm>(EMPTY);
   const [located, setLocated] = useState<Located>(NOT_LOCATED);
   const [form, setForm] = useState<HomeForm>(EMPTY);
+  const [accounts, setAccounts] = useState<Account[]>([]);
 
   const timezones = useMemo(() => {
     const zones = allTimezones();
@@ -105,6 +129,11 @@ export const HomeSettingsCard = () => {
       })
       .catch(() => setIsEditing(true))
       .finally(() => setLoading(false));
+    // Accounts a resident can be linked to (the ones you can see on the Presence tab).
+    fetch('/api/home/accounts')
+      .then(res => (res.ok ? res.json() : []))
+      .then((data: Account[]) => setAccounts(Array.isArray(data) ? data : []))
+      .catch(() => {});
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -115,7 +144,11 @@ export const HomeSettingsCard = () => {
       const res = await fetch('/api/home', {
         method: exists ? 'PUT' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, address: form.address.trim() || null }),
+        body: JSON.stringify({
+          ...form,
+          address: form.address.trim() || null,
+          residents: form.residents.map(r => ({ id: r.id ?? null, name: r.name.trim(), user_id: r.user_id })),
+        }),
       });
       if (res.ok) saved = await res.json();
       return res;
@@ -243,6 +276,13 @@ export const HomeSettingsCard = () => {
           </div>
         </div>
 
+        <ResidentsField
+          editing={isEditing}
+          residents={form.residents}
+          accounts={accounts}
+          onChange={residents => setForm({ ...form, residents })}
+        />
+
         {/* Timezone Field */}
         <div>
           <label className="block text-xs font-medium text-neutral-400 mb-1" htmlFor="home-tz">Timezone</label>
@@ -298,7 +338,7 @@ export const HomeSettingsCard = () => {
         title="Reset the home profile?"
         description={
           <>
-            <p>This clears the address, timezone and floors. Until you set it up again:</p>
+            <p>This clears the address, timezone, floors and residents. Until you set it up again:</p>
             <ul className="list-disc pl-5 mt-2 space-y-1">
               <li>the <strong className="text-neutral-200">Rooms</strong> tab won’t open (your rooms are kept),</li>
               <li><strong className="text-neutral-200">sunrise/sunset</strong> routines stop running,</li>
@@ -345,5 +385,112 @@ function LocationStatus({ exists, address, located, pending }: { exists: boolean
         {' '}{located.weather ? 'Sunrise/sunset and weather work.' : 'Sunrise/sunset works; weather is US-only and isn’t available here.'}
       </span>
     </p>
+  );
+}
+
+/** How many people live here, and which account (if any) each one is. */
+function ResidentsField({ editing, residents, accounts, onChange }: {
+  editing: boolean;
+  residents: Resident[];
+  accounts: Account[];
+  onChange: (residents: Resident[]) => void;
+}) {
+  const count = residents.length;
+  const update = (key: string, patch: Partial<Resident>) =>
+    onChange(residents.map(r => (r.key === key ? { ...r, ...patch } : r)));
+  const remove = (key: string) => onChange(residents.filter(r => r.key !== key));
+  // The stepper removes the last row, unless it's one you can't remove.
+  const last = residents[count - 1];
+  const canShrink = !!last && !last.hiddenLink;
+
+  if (!editing) {
+    return (
+      <div className="bg-neutral-950/50 border border-neutral-800/80 rounded-xl p-4">
+        <div className="text-sm text-neutral-400">
+          Residents: <span className="text-neutral-200 font-medium ml-1">{count || 'Not set'}</span>
+        </div>
+        {count > 0 && (
+          <ul className="mt-3 space-y-1.5">
+            {residents.map((r, i) => (
+              <li key={r.key} className="flex items-baseline justify-between gap-3 text-sm min-w-0">
+                <span className="text-neutral-200 truncate">{residentLabel(r, i)}</span>
+                <span className="text-xs text-neutral-500 shrink-0">
+                  {r.username ? `Account: ${r.username}` : r.hiddenLink ? 'Has an account' : 'No account'}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-neutral-950/50 border border-neutral-800/80 rounded-xl p-4 space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-xs font-medium text-neutral-400">How many people live here?</span>
+        <div className="flex items-center gap-1 shrink-0">
+          <button type="button" aria-label="One fewer resident" disabled={!canShrink}
+            onClick={() => remove(last.key)}
+            className="w-10 h-10 flex items-center justify-center rounded-lg bg-neutral-800 text-neutral-200 hover:bg-neutral-700 disabled:opacity-40">
+            <Minus size={16} />
+          </button>
+          <span className="w-8 text-center text-sm font-medium text-neutral-100 tabular-nums">{count}</span>
+          <button type="button" aria-label="One more resident" disabled={count >= 50}
+            onClick={() => onChange([...residents, blankResident()])}
+            className="w-10 h-10 flex items-center justify-center rounded-lg bg-neutral-800 text-neutral-200 hover:bg-neutral-700 disabled:opacity-40">
+            <Plus size={16} />
+          </button>
+        </div>
+      </div>
+
+      {residents.map((r, i) => {
+        // An account already linked to another resident can't be picked twice.
+        const taken = new Set(residents.filter(o => o.key !== r.key && o.user_id).map(o => o.user_id));
+        return (
+          <div key={r.key} className="flex flex-col sm:flex-row gap-2 sm:items-center">
+            <input type="text" maxLength={50} aria-label={`Resident ${i + 1} name`}
+              placeholder={r.username || `Resident ${i + 1}`}
+              value={r.name}
+              onChange={e => update(r.key, { name: e.target.value })}
+              className={`${inputClass} sm:flex-1 min-w-0`} />
+            <div className="flex gap-2 items-center sm:w-48">
+              {r.hiddenLink ? (
+                <div className="flex-1 text-xs text-neutral-500 px-1">Linked to an account you can’t see</div>
+              ) : (
+                <select aria-label={`Resident ${i + 1} account`} value={r.user_id ?? ''}
+                  onChange={e => {
+                    const acct = accounts.find(a => a.id === e.target.value) ?? null;
+                    update(r.key, {
+                      user_id: acct?.id ?? null,
+                      username: acct?.username ?? null,
+                      // Name them after the account if they had no name yet.
+                      name: r.name.trim() || !acct ? r.name : acct.username,
+                    });
+                  }}
+                  className={`${inputClass} flex-1 min-w-0`}>
+                  <option value="">No account</option>
+                  {/* Keep a linked account in the list even if it's no longer active. */}
+                  {r.user_id && !accounts.some(a => a.id === r.user_id) && (
+                    <option value={r.user_id}>{r.username ?? 'Linked account'}</option>
+                  )}
+                  {accounts.filter(a => !taken.has(a.id)).map(a => (
+                    <option key={a.id} value={a.id}>{a.username}</option>
+                  ))}
+                </select>
+              )}
+              <button type="button" aria-label={`Remove ${residentLabel(r, i)}`} disabled={r.hiddenLink}
+                onClick={() => remove(r.key)}
+                className="w-10 h-10 shrink-0 flex items-center justify-center rounded-lg text-neutral-500 hover:text-red-400 hover:bg-neutral-800 disabled:opacity-30">
+                <X size={16} />
+              </button>
+            </div>
+          </div>
+        );
+      })}
+      {count > 0 && (
+        <p className="text-xs text-neutral-500">Link someone to their account if they have one. Names are optional.</p>
+      )}
+    </div>
   );
 }

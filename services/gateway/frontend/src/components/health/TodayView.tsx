@@ -130,6 +130,9 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
         </div>
       ))}
 
+      {/* Two columns on wide screens: tasks on the left, logging and the day's numbers on the right. */}
+      <div className="grid gap-4 lg:grid-cols-2 items-start">
+      <div className="space-y-4">
       {/* Daily tasks */}
       <section className={card}>
         <div className="flex items-center justify-between gap-3">
@@ -226,11 +229,13 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
           </p>
         ) : null}
       </section>
+      </div>
 
+      <div className="space-y-4">
       {/* Quick logs */}
       <section>
         <h2 className={`${sectionTitle} mb-2 px-1`}>Log</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2">
           <DrinkButton kind="caffeine" drinks={drinks} today={total('caffeine')} onDrinks={setDrinks} />
           <DrinkButton kind="alcohol" drinks={drinks} today={total('alcohol')} onDrinks={setDrinks} />
         </div>
@@ -288,6 +293,9 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
           </ul>
         )}
       </section>
+
+      </div>
+      </div>
 
       <CheckinDialog open={checkin} onOpenChange={setCheckin} />
       <Celebration open={celebrate} onOpenChange={setCelebrate} emoji="🎉" title="All done for today"

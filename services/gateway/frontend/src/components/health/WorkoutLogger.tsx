@@ -121,10 +121,12 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
         </div>
       </div>
 
+      <div className="grid gap-3 xl:grid-cols-2 items-start">
       {draft.entries.map(e => (
         <EntryCard key={e.key} e={e} update={f => update(e.key, f)} sameAsLast={() => sameAsLast(e)}
           remove={() => setDraft(d => ({ ...d, entries: d.entries.filter(x => x.key !== e.key) }))} />
       ))}
+      </div>
 
       <button type="button" onClick={() => setPicking(true)}
         className="w-full min-h-14 rounded-2xl border border-dashed border-neutral-700 text-sm text-neutral-300 hover:bg-neutral-900/60 flex items-center justify-center gap-2">

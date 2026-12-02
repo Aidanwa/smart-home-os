@@ -102,7 +102,7 @@ export function PhotosView() {
       ) : [...byDate.entries()].map(([date, ps]) => (
         <section key={date}>
           <h2 className="text-xs text-neutral-500 mb-2 px-1">{dayLabel(date, 'long')}</h2>
-          <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-2">
             {ps.map(p => (
               <button key={p.id} type="button" onClick={() => setView(p)} className="relative aspect-[3/4] overflow-hidden rounded-xl bg-neutral-900">
                 <img src={src(p.id)} alt={`${p.angle ?? 'Progress'} photo, ${dayLabel(p.date, 'long')}`} loading="lazy" className="h-full w-full object-cover" />

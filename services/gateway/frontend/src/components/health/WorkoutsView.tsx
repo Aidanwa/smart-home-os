@@ -68,7 +68,7 @@ export function WorkoutsView({ today, go, hasDraft }: { today: string; go: (p: s
                 {cats.length ? ` · ${cats.map(c => CATEGORY_TEXT[c] ?? c).join(', ')}` : ''}
               </span>
             </div>
-            <ul className="space-y-2">
+            <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
               {ws.map(w => {
                 const sets = w.entries.reduce((a, e) => a + e.sets.length, 0);
                 const mins = w.ended_at ? Math.round((Date.parse(w.ended_at) - Date.parse(w.started_at)) / 60000) : null;

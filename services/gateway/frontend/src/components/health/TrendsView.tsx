@@ -98,7 +98,7 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
         ))}
       </div>
       {daily === null ? <div className="h-48 rounded-2xl bg-neutral-900/60 animate-pulse" /> : (
-        <>
+        <div className="grid gap-4 xl:grid-cols-2 items-start">
           {has('weight') && (
             <ChartCard title={`Weight (${units.weight})`} subtitle="Dots are weigh-ins; the line is the 7-day average"
               table={table(weightDays, v => `${round(v, 1)} ${units.weight}`)}>
@@ -173,9 +173,9 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
             </ChartCard>
           )}
           {!METRICS.some(has) && workouts.length === 0 && (
-            <p className="text-sm text-neutral-500 text-center py-10">Nothing to chart yet. Trends fill in as you log.</p>
+            <p className="text-sm text-neutral-500 text-center py-10 xl:col-span-2">Nothing to chart yet. Trends fill in as you log.</p>
           )}
-        </>
+        </div>
       )}
     </div>
   );

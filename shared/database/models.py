@@ -154,6 +154,23 @@ class Home(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
+    residents: Mapped[list["HomeResident"]] = relationship(
+        back_populates="home", cascade="all, delete-orphan", order_by="HomeResident.position", lazy="selectin")
+
+
+class HomeResident(Base):
+    """Someone who lives in the house (Settings → Home Profile). The count of residents is the
+    number of rows. A resident may be linked to one account; deleting the account keeps the resident."""
+    __tablename__ = "home_residents"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    home_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("home_profile.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(50), default="", server_default="", nullable=False)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), unique=True)
+    position: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+
+    home: Mapped["Home"] = relationship(back_populates="residents")
+
 
 class Routine(Base):
     """A household automation: triggers -> (conditions) -> ordered actions.

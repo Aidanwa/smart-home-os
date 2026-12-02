@@ -45,7 +45,7 @@ No hot reload; Docker is the loop. Deploy: push from the PC, then on the Pi `cd 
 3. `docker compose run --rm -T --no-deps gateway sh -c "cd /app/shared && uv run --no-sync alembic upgrade head && uv run --no-sync alembic check"`. "No new upgrade operations detected" means the migration matches the models.
 4. `docker compose up -d gateway`.
 
-The current head is `e5c1a7d9b2f4` (health drinks and daily tasks). `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
+The current head is `a4d2e8c6f1b3` (home residents; not yet applied on the Pi). `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
 
 **Dependencies:** `uv add <pkg> --package gateway|agent|shared`; `npm install` in the frontend.
 
@@ -90,6 +90,7 @@ There are no tests.
   - `/api/devices` adds `access` per device for members (the UI hides controls). `/api/ws` is filtered per connection (`api/realtime.py`); an `access_update` broadcast reloads it.
   - Members see and edit only their own routines. Saving checks every device/room a routine uses, and the runner checks the owner's access again before each device, notify and agent step (revoked = that step fails).
   - Accounts: Settings → Admin (`api/admin_routes.py`, browser session only). `/api/auth/register` only works while there are no accounts (that one becomes admin). There's always at least one active admin.
+- **Residents** (`home_residents`, Settings → Home Profile, `api/home_routes.py`): who lives here (the count is the number of rows), each optionally linked to one account (`ON DELETE SET NULL`). A linked account is named only to viewers who `can_see_person` it; an editor can link only accounts they can see (`GET /api/home/accounts`), and can't re-link or remove a resident linked to one they can't. `PUT /api/home` without `residents` leaves them alone.
 - Fixed API paths must be declared before `/{id}` routes.
 
 ## Routines (`services/gateway/scheduler/`)

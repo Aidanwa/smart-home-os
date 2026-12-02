@@ -49,7 +49,7 @@ export function HealthView() {
 
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-10 animate-in fade-in duration-500">
-      <div className="mx-auto max-w-3xl">
+      <div className="w-full">
         <header className="mb-4 flex items-center justify-between gap-3">
           {inLogger || inSettings ? (
             <div className="flex items-center gap-1 -ml-2 min-w-0">

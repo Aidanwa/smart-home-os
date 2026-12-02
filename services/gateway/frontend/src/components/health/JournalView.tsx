@@ -79,7 +79,7 @@ export function JournalView({ today, day, goal, go }: { today: string; day: stri
   const written = new Map(days.map(d => [d.date, d.words]));
 
   return (
-    <div className="space-y-4">
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem] items-start">
       <section className={card}>
         <div className="flex items-center justify-between gap-2">
           <button type="button" aria-label="Previous day" onClick={() => go(`journal/${addDays(day, -1)}`)}
