@@ -1,8 +1,8 @@
 import os
 import httpx
-import uuid
 import json
-from fastapi import APIRouter, Depends, HTTPException
+import secrets
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.future import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from shared.security import encrypt_secret
@@ -16,14 +16,21 @@ SPOTIFY_REDIRECT_URI = os.getenv("SPOTIFY_REDIRECT_URI") # e.g. http://localhost
 
 integrations_router = APIRouter(prefix="/api/integrations", tags=["Integrations"])
 
+# + the OAuth `state`: which user started this Spotify link, for 10 minutes. The callback must come
+# back with it for the same user, so a link carrying someone else's ?code= can't attach their
+# Spotify to your account.
+STATE_PREFIX = "gateway:oauth_state:spotify:"
+STATE_TTL_S = 600
+
+
 @integrations_router.get("/spotify/auth-url")
-async def get_spotify_auth_url(user = Depends(get_current_user)):
+async def get_spotify_auth_url(request: Request, user = Depends(get_current_user)):
     """Generates the secure Spotify OAuth URL for the frontend to redirect to."""
     if not SPOTIFY_CLIENT_ID:
         raise HTTPException(status_code=500, detail="Spotify Client ID not configured on server.")
         
-    state = uuid.uuid4().hex
-    # Optional: You could save this `state` in Redis keyed to the user_id for strict CSRF validation later.
+    state = secrets.token_urlsafe(24)
+    await request.app.state.bus.redis.set(STATE_PREFIX + state, str(user.id), ex=STATE_TTL_S)
     
     scopes = "user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative"
     
@@ -39,6 +46,7 @@ async def get_spotify_auth_url(user = Depends(get_current_user)):
 @integrations_router.post("/spotify/callback")
 async def spotify_auth_callback(
     payload: dict, # Expects {"code": "...", "state": "..."}
+    request: Request,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
@@ -47,6 +55,11 @@ async def spotify_auth_callback(
     
     if not code:
         raise HTTPException(status_code=400, detail="Authorization code missing.")
+
+    state = payload.get("state")
+    started_by = await request.app.state.bus.redis.getdel(STATE_PREFIX + state) if isinstance(state, str) and state else None
+    if started_by != str(user.id):
+        raise HTTPException(status_code=400, detail="This Spotify link wasn't started from your account here, or took over 10 minutes. Try Link Spotify again.")
         
     # 1. Exchange Code for Tokens
     async with httpx.AsyncClient() as client:

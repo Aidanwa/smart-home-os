@@ -1,4 +1,5 @@
 import os
+import secrets
 from datetime import datetime, timedelta, timezone
 import jwt
 from passlib.context import CryptContext
@@ -17,19 +18,21 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     """Verify an unhashed incoming password against its DB representation."""
     return pwd_context.verify(plain_password, hashed_password)
 
-def create_access_token(user_id: str, minutes: int = ACCESS_TOKEN_EXPIRE_MINUTES, src: str | None = None) -> str:
-    """Generate a signed cryptographic token targeting a user's unique identity. src: see token_source."""
+def create_access_token(user_id: str, session_version: int, minutes: int = ACCESS_TOKEN_EXPIRE_MINUTES,
+                        src: str | None = None) -> str:
+    """A signed login cookie. session_version: the user's users.session_version now (raising it later
+    revokes this cookie). Each cookie has its own id (jti), so logging out can revoke just this one
+    (api/auth.py). src: see token_source."""
     expire = datetime.now(timezone.utc) + timedelta(minutes=minutes)
-    to_encode = {"sub": user_id, "exp": expire}
+    to_encode = {"sub": user_id, "exp": expire, "sv": session_version, "jti": secrets.token_urlsafe(16)}
     if src:
         to_encode["src"] = src
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
-def decode_access_token(token: str) -> str | None:
-    """Decode a signed token string, extracting the subject identity string if valid."""
+def decode_claims(token: str) -> dict | None:
+    """The claims of a validly signed, unexpired token, or None."""
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        return payload.get("sub")
+        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.PyJWTError:
         return None
 

@@ -1,7 +1,8 @@
 """/api/ws for one user: the bus's broadcasts, filtered by that user's access (core/access.py).
 
 An `access_update` broadcast (an admin changed this user, or the floor plan moved devices between
-rooms) reloads the filter; if the account was disabled or deleted, the socket closes.
+rooms) reloads the filter; if the account was disabled or deleted, or the cookie revoked, the
+socket closes.
 """
 import asyncio
 import logging
@@ -12,6 +13,7 @@ from sqlalchemy import select
 
 from shared.database.core import AsyncSessionLocal
 from shared.database.models import Routine, User
+from api.auth import cookie_user
 from core.access import Access, VIEW, load_access
 from core.mqtt_bus import INTERNAL_KEYS
 
@@ -20,9 +22,11 @@ logger = logging.getLogger(__name__)
 DEVICE_TYPES = {"device_update", "device_delete", "ota_result", "curve_update"}
 
 
-async def _reload(user_id: uuid.UUID) -> Access | None:
+async def _reload(app, token: str) -> Access | None:
+    """The access of the cookie this socket opened with, or None once the account is disabled or
+    deleted, or that cookie was revoked (logged out, password changed, signed out elsewhere)."""
     async with AsyncSessionLocal() as db:
-        user = (await db.execute(select(User).where(User.id == user_id, User.is_active == True))).scalar_one_or_none()  # noqa: E712
+        user = await cookie_user(app, db, token)
         return await load_access(db, user) if user else None
 
 
@@ -70,7 +74,7 @@ async def _visible(access: Access, msg: dict, owners: _RoutineOwners) -> dict | 
     return msg  # anything new that isn't about a device or a person
 
 
-async def filtered_stream(websocket: WebSocket, user: User, keepalive_s: float, keepalive_msg: str) -> None:
+async def filtered_stream(websocket: WebSocket, user: User, token: str, keepalive_s: float, keepalive_msg: str) -> None:
     bus = websocket.app.state.bus
     async with AsyncSessionLocal() as db:
         access = await load_access(db, user)
@@ -88,7 +92,7 @@ async def filtered_stream(websocket: WebSocket, user: User, keepalive_s: float, 
                 continue
             if msg.get("type") == "access_update":
                 if msg.get("user") in (None, str(user.id)):
-                    new = await _reload(user.id)
+                    new = await _reload(websocket.app, token)
                     if new is None:
                         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
                         return

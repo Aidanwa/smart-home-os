@@ -104,6 +104,7 @@ export function AccountSettings() {
 
   // Modal States
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showSignOutOthers, setShowSignOutOthers] = useState(false);
 
   useEffect(() => {
     if (user?.username) {
@@ -138,6 +139,13 @@ export function AccountSettings() {
     setUsername(user?.username || ''); // Revert unsaved changes
     setNewPassword('');
     setIsEditing(false);
+  };
+
+  // Every other browser has to log in again; this one gets a new cookie.
+  const handleSignOutOthers = async () => {
+    const ok = await request('sign out your other devices', () => authenticatedFetch('/api/auth/sign-out-others', { method: 'POST' }));
+    if (!ok) throw new Error('not signed out');
+    toast.success('Signed out everywhere else');
   };
 
   // Throwing keeps the confirm dialog open after a failure (the toast says why).
@@ -217,14 +225,24 @@ export function AccountSettings() {
       <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="text-base font-medium text-neutral-200">Log out</h2>
-          <p className="text-xs text-neutral-500 mt-0.5">Sign out on this device. You’ll stay signed in everywhere else.</p>
+          <p className="text-xs text-neutral-500 mt-0.5">
+            Sign out on this device, or on every other one (a lost phone, a browser you’ve stopped using). Changing your password signs out the others too.
+          </p>
         </div>
-        <button 
-          onClick={logout}
-          className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-medium rounded-lg transition-colors active:scale-[0.99]"
-        >
-          Log Out
-        </button>
+        <div className="flex flex-wrap gap-2 self-start sm:self-center sm:shrink-0">
+          <button
+            onClick={() => setShowSignOutOthers(true)}
+            className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-medium rounded-lg transition-colors active:scale-[0.99]"
+          >
+            Other devices
+          </button>
+          <button
+            onClick={logout}
+            className="px-4 py-2 bg-neutral-800 hover:bg-neutral-700 text-neutral-200 text-xs font-medium rounded-lg transition-colors active:scale-[0.99]"
+          >
+            Log Out
+          </button>
+        </div>
       </div>
 
       {/* Danger Zone: Delete Account */}
@@ -240,6 +258,16 @@ export function AccountSettings() {
           Delete Account
         </button>
       </div>
+
+      <ConfirmDialog
+        open={showSignOutOthers}
+        onOpenChange={setShowSignOutOthers}
+        title="Sign out your other devices?"
+        description="Every other browser and the home-screen app on your other devices will have to log in again. API tokens and calendar passwords keep working (revoke them in Settings → Connections)."
+        confirmLabel="Sign out others"
+        busyLabel="Signing out…"
+        onConfirm={handleSignOutOthers}
+      />
 
       <ConfirmDialog
         open={showDeleteConfirm}

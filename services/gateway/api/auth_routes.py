@@ -12,9 +12,9 @@ import logging
 
 from shared.database.core import get_db
 from shared.database.models import User, UserPreference, UserSecret, LogicalZone, DevicePlacement
-from api.auth import get_current_user, get_session_user
+from api.auth import cookie_user, get_current_user, get_session_user, revoke_cookie
 from calendars import radicale
-from core.access import Access, get_access, require_perm
+from core.access import Access, broadcast_access_changed, get_access, require_perm
 from core.security import hash_password, verify_password, create_access_token, token_source
 from shared.security import encrypt_secret
 
@@ -121,25 +121,64 @@ async def login_user(request: UserAuthRequest, response: Response, http_request:
     if not user.is_active:
         raise HTTPException(status_code=401, detail="This account profile is currently disabled.")
         
-    token = create_access_token(str(user.id))
+    _set_login_cookie(response, user)
+    logger.info(f"User '{user.username}' authenticated successfully. Access token issued.")
+    return {"status": "success", "username": user.username}
+
+
+def _set_login_cookie(response: Response, user: User) -> None:
     response.set_cookie(
         key="access_token",
-        value=token,
+        value=create_access_token(str(user.id), user.session_version),
         httponly=True,
         samesite="strict",
         secure=True,  # Gateway is HTTPS-only (Tailscale cert); browsers also accept this on http://localhost
         max_age=60 * 24 * 30 * 60,  # 30-day duration matching access token expiry configurations
         path="/",
     )
-    logger.info(f"User '{user.username}' authenticated successfully. Access token issued.")
-    return {"status": "success", "username": user.username}
+
+
+async def _sign_out_everywhere_else(request: Request, response: Response, db: AsyncSession, user: User) -> None:
+    """Revoke every login cookie this account has (raise session_version), then give this browser
+    a new one. Open live-update sockets on other devices close (api/realtime.py)."""
+    user.session_version += 1
+    await db.commit()
+    _set_login_cookie(response, user)
+    broadcast_access_changed(getattr(request.app.state, "bus", None), user.id)
+
 
 @auth_router.post("/logout")
-async def logout_user(response: Response):
+async def logout_user(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+    """Revokes this browser's login cookie, not just deletes it, so a copy of it stops working too."""
+    token = request.cookies.get("access_token")
+    try:
+        revoked = not token or await revoke_cookie(request.app, token)
+    except Exception as e:  # Redis unreachable: fall back to signing out everywhere
+        logger.warning("Couldn't record the logout (%s)", type(e).__name__)
+        revoked = False
+    if not revoked:
+        # A cookie from before per-cookie logout: only signing out everywhere revokes it.
+        user = await cookie_user(request.app, db, token)
+        if user is not None:
+            user.session_version += 1
+            await db.commit()
+            broadcast_access_changed(getattr(request.app.state, "bus", None), user.id)
     response.delete_cookie(key="access_token", samesite="strict", httponly=True, secure=True, path="/")
     logger.info(f"User logged out successfully.")
 
     return {"status": "success", "message": "Active session cleared successfully."}
+
+
+@auth_router.post("/sign-out-others")
+async def sign_out_other_devices(request: Request, response: Response,
+                                 user: User = Depends(get_session_user), db: AsyncSession = Depends(get_db)):
+    """Settings → Account: every other browser (and any copied cookie) has to log in again. Only the
+    browser itself, not the assistant."""
+    if token_source(request.cookies.get("access_token", "")) is not None:
+        raise HTTPException(status_code=403, detail="Only you can do this, in the app.")
+    await _sign_out_everywhere_else(request, response, db, user)
+    logger.info(f"User {user.id} signed out their other devices.")
+    return {"status": "success"}
 
 @auth_router.get("/me")
 async def get_current_identity(current_user: User = Depends(get_current_user), access: Access = Depends(get_access)):
@@ -156,11 +195,13 @@ async def get_current_identity(current_user: User = Depends(get_current_user), a
 @auth_router.put("/me")
 async def update_current_identity(
     request: UserUpdateRequest,
+    http: Request,
+    response: Response,
     current_user: User = Depends(get_session_user),
     db: AsyncSession = Depends(get_db)
 ):
-    """Update the signed-in user's username and/or password.
-    The session JWT is keyed on user id, so the current session stays valid."""
+    """Update the signed-in user's username and/or password. A new password signs out every other
+    browser; this one gets a new cookie and stays signed in."""
     new_username = request.username.strip()
     if len(new_username) < 3:
         raise HTTPException(status_code=422, detail="Username must be at least 3 characters.")
@@ -173,8 +214,9 @@ async def update_current_identity(
 
     if request.password:
         current_user.hashed_password = hash_password(request.password)
-
-    await db.commit()
+        await _sign_out_everywhere_else(http, response, db, current_user)
+    else:
+        await db.commit()
     logger.info(f"User {current_user.id} updated account details.")
     return {
         "status": "success",

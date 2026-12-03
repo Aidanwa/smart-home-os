@@ -15,6 +15,9 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # In every login cookie ("sv"); raising it signs out every cookie made before (password change,
+    # "Sign out other devices", an admin resetting the password or disabling the account).
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # "admin" (everything) or "member" (only `permissions` and the devices in user_device_access).
     role: Mapped[str] = mapped_column(String(16), default="member", server_default="member", nullable=False)

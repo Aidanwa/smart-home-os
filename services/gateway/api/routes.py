@@ -725,4 +725,4 @@ async def websocket_endpoint(websocket: WebSocket):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
         
-    await filtered_stream(websocket, user, WS_KEEPALIVE_S, WS_KEEPALIVE_MSG)
+    await filtered_stream(websocket, user, websocket.cookies["access_token"], WS_KEEPALIVE_S, WS_KEEPALIVE_MSG)

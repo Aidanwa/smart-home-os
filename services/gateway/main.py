@@ -221,12 +221,16 @@ def create_app() -> FastAPI:
     # B. Capture all streaming WebSocket connections cleanly
     @app.websocket("/api/agent/chat/stream")
     async def dynamic_agent_websocket_proxy(websocket: WebSocket):
+        # The agent checks only the cookie's signature, so the account (active, cookie not revoked)
+        # and the assistant ability are checked here, before anything reaches it.
         user = await get_ws_authenticated_user(websocket)
-        if user is not None:
-            async with AsyncSessionLocal() as db:
-                if not (await load_access(db, user)).can("assistant"):
-                    await websocket.close(code=1008)  # before accept(): refuse; the client won't retry 1008
-                    return
+        if user is None:
+            await websocket.close(code=1008)  # before accept(): refuse; the client won't retry 1008
+            return
+        async with AsyncSessionLocal() as db:
+            if not (await load_access(db, user)).can("assistant"):
+                await websocket.close(code=1008)
+                return
         raw_cookie = websocket.headers.get("cookie")
         additional_headers = {"Cookie": raw_cookie} if raw_cookie and raw_cookie.strip() else None
 

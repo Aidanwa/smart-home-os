@@ -149,6 +149,9 @@ async def update_user(user_id: uuid.UUID, body: UpdateUser, request: Request,
         user.role = body.role
     if body.is_active is not None:
         user.is_active = body.is_active
+    if body.password or body.is_active is False:
+        # Their existing logins stop working, and stay dead if the account is turned back on.
+        user.session_version += 1
     if body.permissions is not None:
         user.permissions = body.permissions.model_dump()
     await db.commit()
