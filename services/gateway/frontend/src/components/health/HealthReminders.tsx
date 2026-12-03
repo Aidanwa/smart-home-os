@@ -189,7 +189,7 @@ function ReminderRow({ r, onSaved }: { r: Reminder; onSaved: (r: Reminder) => vo
                 <input className={fieldInput} maxLength={300} value={s.message} aria-label="Message"
                   onChange={e => edit({ ...s, message: e.target.value })} />
                 <p className="text-[11px] text-neutral-500">
-                  {'{health:open_tasks}'} is what’s left today, {'{health:workouts}'} is this week’s count. Empty uses “{r.defaults.message}”.
+                  {'{health:open_tasks}'} is what’s left today, {'{health:workouts}'} is this week’s count, {'{health:recap}'} is the week in one line. Empty uses “{r.defaults.message}”.
                 </p>
               </div>
             )}

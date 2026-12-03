@@ -31,6 +31,7 @@ from api.admin_routes import router as admin_router
 from api.history_routes import router as history_router
 from api.health_routes import router as health_router
 from api.health_reminder_routes import router as health_reminder_router
+from api.health_recap_routes import router as health_recap_router
 from core.access import Access, get_access, load_access
 from shared.database.core import AsyncSessionLocal
 
@@ -158,6 +159,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_router)
     app.include_router(history_router)
     app.include_router(health_reminder_router)  # before health_router: more specific paths
+    app.include_router(health_recap_router)
     app.include_router(health_router)
 
     # ----------------------------------------------------------------------

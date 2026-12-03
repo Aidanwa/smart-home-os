@@ -83,12 +83,12 @@ export type LeafCondition =
   | { type: 'health'; measure: HealthMeasure; op: ConditionOp; value: number | null };
 
 export type HealthMeasure = 'journal_words_today' | 'checkins_today' | 'workouts_this_week' | 'outside_minutes_today'
-  | 'steps_today' | 'caffeine_mg_today' | 'alcohol_drinks_today' | 'weighins_today' | 'open_tasks_today';
+  | 'steps_today' | 'caffeine_mg_today' | 'alcohol_drinks_today' | 'weighins_today' | 'open_tasks_today' | 'recap_has_data';
 
 export const HEALTH_MEASURE_TEXT: Record<HealthMeasure, string> = {
   journal_words_today: 'journal words today', checkins_today: 'check-ins today', workouts_this_week: 'workouts this week',
   outside_minutes_today: 'minutes outside today', steps_today: 'steps today', caffeine_mg_today: 'caffeine today (mg)',
-  alcohol_drinks_today: 'drinks today', weighins_today: 'weigh-ins today', open_tasks_today: 'daily tasks still open',
+  alcohol_drinks_today: 'drinks today', weighins_today: 'weigh-ins today', open_tasks_today: 'daily tasks still open', recap_has_data: 'weekly recap has data (1 = yes)',
 };
 
 /** Measures that can be compared with the person's goal (value null). */
@@ -162,7 +162,7 @@ export type Action =
       speaker: string | null; volume: number | null; stop_on_error: boolean;
     }
   | { id: string; type: 'agent'; prompt: string; notify?: 'owner' | 'everyone' | null; stop_on_error: boolean }
-  | { id: string; type: 'notify'; title: string | null; message: string; to: 'owner' | 'everyone'; stop_on_error: boolean }
+  | { id: string; type: 'notify'; title: string | null; message: string; to: 'owner' | 'everyone'; url?: string | null; stop_on_error: boolean }
   /** Start another routine (by id) as its own run; wait = finish it before the next action. */
   | { id: string; type: 'routine'; routine: string; wait: boolean; check_conditions: boolean; stop_on_error: boolean };
 

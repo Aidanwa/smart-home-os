@@ -439,7 +439,7 @@ async def _notify(ctx: RunContext, a: NotifyAction):
     users = [ctx.owner_id] if a.to == "owner" else await push.users_with_devices()
     title = a.title or ctx.routine_name or "Home"
     if not (templates.has_tokens(title) or templates.has_tokens(a.message)):
-        result = await push.send(users, title, a.message, url="/", urgency="high")
+        result = await push.send(users, title, a.message, url=a.url or "/", urgency="high")
         detail = {"to": a.to, "title": title, "message": a.message, **result}
     else:
         # Live values: render once per temperature unit, so each person reads their own.
@@ -452,7 +452,7 @@ async def _notify(ctx: RunContext, a: NotifyAction):
         shown = None  # what the owner (or else the first recipient) got, for the run history
         for unit, group in by_unit.items():
             t, m = await renderer.render(title, unit), await renderer.render(a.message, unit)
-            res = await push.send(group, t, m, url="/", urgency="high")
+            res = await push.send(group, t, m, url=a.url or "/", urgency="high")
             for k in result:
                 result[k] += res.get(k, 0)
             if shown is None or str(ctx.owner_id) in {str(u) for u in group}:

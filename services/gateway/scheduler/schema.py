@@ -215,7 +215,7 @@ class PresenceCondition(_Strict):
 
 HealthMeasure = Literal["journal_words_today", "checkins_today", "workouts_this_week", "outside_minutes_today",
                         "steps_today", "caffeine_mg_today", "alcohol_drinks_today", "weighins_today",
-                        "open_tasks_today"]
+                        "open_tasks_today", "recap_has_data"]
 # Measures that can be compared to the owner's own goal (value null). Mirrors health/store.py MEASURES.
 HEALTH_GOALS = {"journal_words_today": "journal_words", "workouts_this_week": "workouts_per_week",
                 "outside_minutes_today": "outside_minutes", "steps_today": "steps"}
@@ -388,6 +388,8 @@ class NotifyAction(_Strict):
     title: str | None = Field(None, max_length=100)  # None = the routine's name
     message: str = Field(min_length=1, max_length=300)
     to: Literal["owner", "everyone"] = "owner"
+    # Where tapping it opens, inside the app ("/#health/recap"); None = the app's start page.
+    url: str | None = Field(None, pattern=r"^/#[a-z0-9/_-]{0,100}$")
     stop_on_error: bool = False
 
     @model_validator(mode="after")

@@ -8,9 +8,10 @@ import { JournalView } from './JournalView';
 import { TrendsView } from './TrendsView';
 import { PhotosView } from './PhotosView';
 import { HealthSettings } from './HealthSettings';
+import { RecapView } from './RecapView';
 
 /** Links: #health, #health/workouts, #health/workouts/new, #health/journal[/<date>], #health/trends,
- *  #health/photos, #health/settings. */
+ *  #health/photos, #health/settings[/reminders], #health/recap[/<monday>]. */
 const PARTS = [['today', 'Today'], ['workouts', 'Workouts'], ['journal', 'Journal'], ['trends', 'Trends'], ['photos', 'Photos']] as const;
 
 function subscribeHash(l: () => void) {
@@ -45,26 +46,27 @@ export function HealthView() {
 
   const inLogger = part === 'workouts' && sub === 'new';
   const inSettings = part === 'settings';
+  const inRecap = part === 'recap';
   const goal = profile?.goals.journal_words ?? 250;
 
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-10 animate-in fade-in duration-500">
       <div className="w-full">
         <header className="mb-4 flex items-center justify-between gap-3">
-          {inLogger || inSettings ? (
+          {inLogger || inSettings || inRecap ? (
             <div className="flex items-center gap-1 -ml-2 min-w-0">
               <button type="button" aria-label="Back" onClick={() => go(inLogger ? 'workouts' : '')}
                 className="size-11 shrink-0 flex items-center justify-center rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-900"><ArrowLeft size={20} /></button>
-              <h1 className="text-2xl font-medium tracking-tight truncate">{inLogger ? 'Workout' : 'Health settings'}</h1>
+              <h1 className="text-2xl font-medium tracking-tight truncate">{inLogger ? 'Workout' : inRecap ? 'Weekly recap' : 'Health settings'}</h1>
             </div>
           ) : <h1 className="text-2xl font-medium tracking-tight">Health</h1>}
-          {!inSettings && !inLogger && (
+          {!inSettings && !inLogger && !inRecap && (
             <button type="button" aria-label="Health settings" onClick={() => go('settings')}
               className="size-11 shrink-0 flex items-center justify-center rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-900"><Settings2 size={20} /></button>
           )}
         </header>
 
-        {!inLogger && !inSettings && (
+        {!inLogger && !inSettings && !inRecap && (
           <nav className="mb-4 -mx-4 px-4 sm:mx-0 sm:px-0 overflow-x-auto" aria-label="Health sections">
             <div className="flex gap-1.5 w-max sm:w-auto">
               {PARTS.map(([key, text]) => (
@@ -83,6 +85,7 @@ export function HealthView() {
         {part === 'journal' && <JournalView key={sub || today} today={today} day={/^\d{4}-\d{2}-\d{2}$/.test(sub) && sub <= today ? sub : today} goal={goal} go={go} />}
         {part === 'trends' && <TrendsView today={today} profile={profile} />}
         {part === 'photos' && <PhotosView />}
+        {inRecap && <RecapView key={sub} week={/^\d{4}-\d{2}-\d{2}$/.test(sub) ? sub : null} go={go} />}
         {inSettings && (profile ? <HealthSettings key={String(profile.exists)} profile={profile} onProfile={setProfile} /> : null)}
       </div>
     </div>

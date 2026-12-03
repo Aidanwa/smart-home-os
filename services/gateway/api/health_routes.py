@@ -1126,6 +1126,9 @@ async def delete_everything(request: Request, user: User = Depends(browser), db:
     profile and reminders. Can't be undone. Works while health is off; whether it's on stays as it was."""
     uid = user.id
     await reminders.delete_all(db, request.app.state.scheduler, uid)
+    prefs = await db.get(UserPreference, uid)
+    if prefs is not None and prefs.ui_settings and "health_recap_lines" in prefs.ui_settings:
+        prefs.ui_settings = {k: v for k, v in prefs.ui_settings.items() if k != "health_recap_lines"}
     was_on = await health_on(db, uid)
     names = (await db.scalars(select(HealthPhoto.file_name).where(HealthPhoto.user_id == uid))).all()
     entry_ids = select(HealthWorkoutEntry.id).join(HealthWorkout).where(HealthWorkout.user_id == uid)

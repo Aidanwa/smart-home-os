@@ -37,6 +37,14 @@ REMINDERS = {
         "message": "Time to step on the scale.",
         "condition": {"type": "health", "measure": "weighins_today", "op": "eq", "value": 0},
     },
+    "recap": {
+        "title": "Weekly recap",
+        "about": "Your week in one line; tap it for the full recap.",
+        "times": ["19:00"], "days": ["sun"],
+        "message": "{health:recap}",
+        "condition": {"type": "health", "measure": "recap_has_data", "op": "gt", "value": 0},
+        "url": "/#health/recap",
+    },
 }
 
 
@@ -73,7 +81,8 @@ def build(key: str, settings: dict, enabled: bool) -> RoutineSpec:
         "triggers": [{"id": f"t{i + 1}", "type": "time", "at": t, "days": days} for i, t in enumerate(times)],
         "conditions": [r["condition"]],
         "actions": [{"id": "notify", "type": "notify", "title": r["title"],
-                     "message": (settings.get("message") or "").strip() or r["message"], "to": "owner"}],
+                     "message": (settings.get("message") or "").strip() or r["message"], "to": "owner",
+                     "url": r.get("url")}],
     })
 
 

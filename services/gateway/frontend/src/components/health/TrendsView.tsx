@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { CalendarRange } from 'lucide-react';
 import { kgTo, mTo, round, useUnits } from '../../lib/units';
 import { addDays, CATEGORY_TEXT, getJSON, type Profile, type Workout } from './api';
 import { BarChart, ChartCard, LineChart } from './charts';
@@ -91,13 +92,18 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
 
   return (
     <div className={`space-y-4 transition-opacity ${loading && daily ? 'opacity-60' : ''}`}>
-      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Range">
-        {RANGES.map(([n, label]) => (
-          <button key={n} type="button" role="radio" aria-checked={range === n} onClick={() => { if (n !== range) { setRange(n); setLoading(true); } }}
-            className={`min-h-9 px-3 rounded-lg text-xs font-medium ${range === n ? 'bg-neutral-100 text-neutral-900' : 'bg-neutral-900 border border-neutral-800 text-neutral-400 hover:text-neutral-200'}`}>
-            {label}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Range">
+          {RANGES.map(([n, label]) => (
+            <button key={n} type="button" role="radio" aria-checked={range === n} onClick={() => { if (n !== range) { setRange(n); setLoading(true); } }}
+              className={`min-h-9 px-3 rounded-lg text-xs font-medium ${range === n ? 'bg-neutral-100 text-neutral-900' : 'bg-neutral-900 border border-neutral-800 text-neutral-400 hover:text-neutral-200'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <a href="#health/recap" className="ml-auto min-h-9 px-3 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white">
+          <CalendarRange size={14} /> Weekly recap
+        </a>
       </div>
       {daily === null ? <div className="h-48 rounded-2xl bg-neutral-900/60 animate-pulse" /> : (
         <div className="grid gap-4 xl:grid-cols-2 items-start">

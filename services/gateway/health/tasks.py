@@ -163,3 +163,31 @@ def describe_open(labels: list[str]) -> str:
     if not words:
         return "nothing, all done"
     return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]
+
+
+async def days_between(db: AsyncSession, user_id: uuid.UUID, profile: HealthProfile | None, tz: ZoneInfo,
+                       now: datetime, first: date, last: date) -> list[dict]:
+    """Each day's status from first to last (as in status()); days after today are "future"."""
+    today = local_day(now, tz)
+    goals = goals_of(profile)
+    keys = of(profile)
+    since = (profile.tasks_from if profile is not None else None) or today
+    values = await daily(db, user_id, ["steps", "time_outside", "mood", "energy", "stress", "weight"], first, last)
+    if first <= today <= last:
+        live = await outside.minutes_away(db, user_id, today, tz, now)
+        if live is not None:
+            values.setdefault(today, {})["time_outside"] = live
+    words = dict((await db.execute(select(HealthJournal.local_date, HealthJournal.word_count).where(
+        HealthJournal.user_id == user_id, HealthJournal.local_date.between(first, last)))).all())
+    out = []
+    day = first
+    while day <= last:
+        if day > today:
+            status_ = "future"
+        elif day < since:
+            status_ = "before"
+        else:
+            status_ = _day_status([_judge(k, day, today, values.get(day, {}), words.get(day, 0), goals)[0] for k in keys])
+        out.append({"date": day.isoformat(), "status": status_})
+        day += timedelta(days=1)
+    return out

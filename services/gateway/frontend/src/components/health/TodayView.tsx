@@ -10,6 +10,7 @@ import {
 } from './api';
 import { Celebration } from './Celebration';
 import { clock, useReminders } from './reminders';
+import { RecapCard } from './RecapCard';
 import { CheckinDialog, CheckinIcon, DrinkButton } from './QuickLogs';
 import { Sparkline } from './charts';
 
@@ -117,6 +118,7 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
 
   return (
     <div className="space-y-4">
+      <RecapCard go={go} />
       {unclaimed.map(u => (
         <div key={u.id} className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl border border-blue-900/60 bg-blue-950/30 p-4">
           <Scale size={20} className="text-blue-300 shrink-0" />
@@ -348,7 +350,7 @@ function TaskIcon({ status }: { status: TaskStatus }) {
 }
 
 /** Shape and icon carry the state, so it never rests on color alone. */
-function DayDot({ status }: { status: DayStatus }) {
+export function DayDot({ status }: { status: DayStatus }) {
   const base = 'size-7 rounded-full flex items-center justify-center';
   if (status === 'done') return <span className={`${base} bg-emerald-500 text-neutral-950`}><Check size={15} strokeWidth={3} /></span>;
   if (status === 'partial') return <span className={`${base} border-2 border-amber-400`} style={{ background: 'linear-gradient(90deg, #fbbf24 50%, transparent 50%)' }} />;

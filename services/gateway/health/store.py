@@ -175,6 +175,7 @@ MEASURES = {
     "alcohol_drinks_today": None,
     "weighins_today": None,
     "open_tasks_today": None,
+    "recap_has_data": None,  # 1 when the weekly recap (health/recap.py) has something to say
 }
 
 
@@ -199,6 +200,10 @@ async def measure(db: AsyncSession, user_id: uuid.UUID, name: str, now: datetime
         return float(await db.scalar(select(func.count()).select_from(HealthSample).where(
             HealthSample.user_id == user_id, HealthSample.metric == "weight", HealthSample.deleted_at.is_(None),
             HealthSample.local_date == today)) or 0)
+    if name == "recap_has_data":
+        from health import recap
+        r = await recap.week(db, user_id, recap.default_week(today), tz, now)
+        return 1.0 if r["has_data"] else 0.0
     if name == "open_tasks_today":
         from health.tasks import open_today
         return float(len(await open_today(db, user_id, await get_profile(db, user_id), tz, now)))
