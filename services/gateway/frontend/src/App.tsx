@@ -111,7 +111,10 @@ function AuthenticatedDashboard() {
       }));
       const byId = new Map(roomIndex.rooms.map((r, i) => [r.id, sections[i]]));
       const unplaced: DeviceSection = { id: 'room-none', title: 'Not in a room', icon: <MapPinOff size={18} />, devices: [] };
-      activeDevices.sort((a, b) => label(a).localeCompare(label(b))).forEach(d => {
+      // Within a room: by type, in the by-type view's section order, then by name.
+      const typeOrder = ['Lights', 'Night Lights', 'Smart Plugs', 'Presence', 'Sensors', 'Remotes', 'Switches', 'Other'];
+      const rank = (d: { state: DeviceState }) => typeOrder.indexOf(getDeviceCategory(d.state));
+      activeDevices.sort((a, b) => rank(a) - rank(b) || label(a).localeCompare(label(b))).forEach(d => {
         const room = roomIndex.roomOf[d.state.ieee_address ?? d.name];
         ((room && byId.get(room)) || unplaced).devices.push(d);
       });
