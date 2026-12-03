@@ -1,6 +1,6 @@
 # Calendar: design plan
 
-Status: **phase 1 built** (2026-12-03; not yet deployed or tried with a real iPhone). Phases 2–4 are still plans. Day-to-day reference: CLAUDE.md, "Calendar".
+Status: **phase 1 deployed** (2026-12-03; not yet tried with a real iPhone). Phases 2–4 are still plans. Day-to-day reference: CLAUDE.md, "Calendar".
 
 ## Goals
 
