@@ -13,6 +13,7 @@ import logging
 from shared.database.core import get_db
 from shared.database.models import User, UserPreference, UserSecret, LogicalZone, DevicePlacement
 from api.auth import get_current_user, get_session_user
+from calendars import radicale
 from core.access import Access, get_access, require_perm
 from core.security import hash_password, verify_password, create_access_token, token_source
 from shared.security import encrypt_secret
@@ -193,9 +194,11 @@ async def delete_account(
     if user.role == "admin" and await _admin_count(db) <= 1:
         raise HTTPException(status_code=400, detail="You're the only admin. Make someone else an admin first.")
     try:
+        user_id = str(user.id)
         await db.delete(user)
         await db.commit()
-        
+        await radicale.delete_user(user_id)  # best effort: logs if it can't
+
         # Clear the ambient auth cookie
         response.delete_cookie(
             key="access_token",

@@ -7,54 +7,39 @@ import { setTempUnit, useTempUnit } from '../../lib/tempUnit';
 import { setCardStyle, useCardStyle } from '../../lib/cardStyle';
 import { setHealthEnabled, useHealthEnabled } from '../../lib/health';
 import { setUnits, useUnits } from '../../lib/units';
+import { CalendarCard } from './CalendarSettings';
 
-/** Per-user display unit: device cards, the routine editor, device settings, the assistant and
- *  notifications with live values all follow it. Devices themselves always report °C. */
+/** Per-user units, in one card. Temperature (lib/tempUnit): device cards, the routine editor,
+ *  device settings, the assistant and notifications with live values follow it; devices
+ *  themselves always report °C. Weight and distance (lib/units): what Health shows and takes. */
 function UnitsCard() {
-  const unit = useTempUnit();
-  return (
-    <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-      <div>
-        <h2 className="text-base font-medium text-neutral-200">Temperature</h2>
-        <p className="text-xs text-neutral-500 mt-0.5">How temperatures are shown to you: in the app, by the assistant and in notifications.</p>
-      </div>
-      <div className="flex gap-2 self-start sm:self-center" role="radiogroup" aria-label="Temperature unit">
-        {(['F', 'C'] as const).map(u => (
-          <button key={u} type="button" role="radio" aria-checked={unit === u} onClick={() => unit !== u && setTempUnit(u)}
-            className={`min-w-14 min-h-10 px-4 py-2 text-xs font-medium rounded-lg transition-colors ${unit === u
+  const temp = useTempUnit();
+  const units = useUnits();
+  const choice = (label: string, options: readonly (readonly [string, string])[], current: string, pick: (v: string) => void) => (
+    <div className="flex items-center justify-between gap-4">
+      <p className="text-sm text-neutral-300">{label}</p>
+      <div className="flex gap-2" role="radiogroup" aria-label={`${label} unit`}>
+        {options.map(([value, text]) => (
+          <button key={value} type="button" role="radio" aria-checked={current === value}
+            onClick={() => current !== value && pick(value)}
+            className={`min-w-14 min-h-10 px-4 py-2 text-xs font-medium rounded-lg transition-colors ${current === value
               ? 'bg-blue-600 text-white' : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'}`}>
-            °{u}
+            {text}
           </button>
         ))}
       </div>
     </div>
   );
-}
-
-/** Per-user weight and distance units (lib/units): the Health tab shows and takes these. */
-function WeightUnitsCard() {
-  const units = useUnits();
-  const choice = (key: 'weight' | 'distance', options: readonly (readonly [string, string])[], label: string) => (
-    <div className="flex gap-2" role="radiogroup" aria-label={label}>
-      {options.map(([value, text]) => (
-        <button key={value} type="button" role="radio" aria-checked={units[key] === value}
-          onClick={() => units[key] !== value && setUnits({ [key]: value } as Partial<typeof units>)}
-          className={`min-w-14 min-h-10 px-4 py-2 text-xs font-medium rounded-lg transition-colors ${units[key] === value
-            ? 'bg-blue-600 text-white' : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'}`}>
-          {text}
-        </button>
-      ))}
-    </div>
-  );
   return (
-    <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl space-y-4">
       <div>
-        <h2 className="text-base font-medium text-neutral-200">Weight and distance</h2>
-        <p className="text-xs text-neutral-500 mt-0.5">How weights, lifts and distances are shown to you in Health.</p>
+        <h2 className="text-base font-medium text-neutral-200">Units</h2>
+        <p className="text-xs text-neutral-500 mt-0.5">How things are shown to you: in the app, by the assistant and in notifications.</p>
       </div>
-      <div className="flex flex-wrap gap-3 self-start sm:self-center">
-        {choice('weight', [['lb', 'lb'], ['kg', 'kg']] as const, 'Weight unit')}
-        {choice('distance', [['mi', 'mi'], ['km', 'km']] as const, 'Distance unit')}
+      <div className="space-y-3">
+        {choice('Temperature', [['F', '°F'], ['C', '°C']] as const, temp, v => setTempUnit(v as 'F' | 'C'))}
+        {choice('Weight', [['lb', 'lb'], ['kg', 'kg']] as const, units.weight, v => setUnits({ weight: v } as Partial<typeof units>))}
+        {choice('Distance', [['mi', 'mi'], ['km', 'km']] as const, units.distance, v => setUnits({ distance: v } as Partial<typeof units>))}
       </div>
     </div>
   );
@@ -225,11 +210,11 @@ export function AccountSettings() {
 
       <UnitsCard />
 
-      <WeightUnitsCard />
-
       <CardStyleCard />
 
       <HealthCard />
+
+      <CalendarCard />
 
       {/* Disconnect Session */}
       <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -249,7 +234,7 @@ export function AccountSettings() {
       <div className="bg-red-950/10 border border-red-900/30 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h2 className="text-base font-medium text-red-400">Danger Zone</h2>
-          <p className="text-xs text-neutral-500 mt-0.5">Delete your account, settings and linked accounts (Spotify, API key). This can’t be undone.</p>
+          <p className="text-xs text-neutral-500 mt-0.5">Delete your account, settings, calendar and linked accounts (Spotify, API key). This can’t be undone.</p>
         </div>
         <button 
           onClick={() => setShowDeleteConfirm(true)} 

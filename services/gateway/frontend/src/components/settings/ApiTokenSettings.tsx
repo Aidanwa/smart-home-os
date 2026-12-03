@@ -9,7 +9,7 @@ import { ConfirmDialog } from '../ui/dialog';
  *  as the "Ask the house" iPhone Shortcut (docs/iphone-shortcuts.md). A token acts as you, with
  *  full access except account changes and managing tokens; it's shown once, then only its prefix. */
 
-interface Token { id: string; name: string; prefix: string; created_at: string | null; last_used_at: string | null }
+interface Token { id: string; name: string; prefix: string; scope: string | null; created_at: string | null; last_used_at: string | null }
 
 function since(iso: string | null): string {
   if (!iso) return 'never';
@@ -123,7 +123,7 @@ export function ApiTokenSettings() {
               <KeyRound size={18} className="text-neutral-500 shrink-0" />
               <div className="flex-1 min-w-0">
                 <p className="text-sm text-neutral-200 truncate">{t.name}</p>
-                <p className="text-xs text-neutral-500 truncate">{t.prefix}… · added {since(t.created_at)} · last used {since(t.last_used_at)}</p>
+                <p className="text-xs text-neutral-500 truncate">{t.scope === 'caldav' && 'Calendar password · '}{t.prefix}… · added {since(t.created_at)} · last used {since(t.last_used_at)}</p>
               </div>
               <button type="button" onClick={() => setRevoking(t)} aria-label={`Revoke ${t.name}`}
                 className="size-11 flex items-center justify-center rounded-lg text-neutral-500 hover:text-red-400 hover:bg-neutral-800/60 shrink-0">

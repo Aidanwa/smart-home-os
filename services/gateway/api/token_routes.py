@@ -24,7 +24,7 @@ class CreateTokenRequest(BaseModel):
 
 def _out(t: ApiToken) -> dict:
     return {
-        "id": str(t.id), "name": t.name, "prefix": t.prefix,
+        "id": str(t.id), "name": t.name, "prefix": t.prefix, "scope": t.scope,
         "created_at": t.created_at.isoformat() if t.created_at else None,
         "last_used_at": t.last_used_at.isoformat() if t.last_used_at else None,
     }

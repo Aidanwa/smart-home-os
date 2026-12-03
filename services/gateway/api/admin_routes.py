@@ -15,6 +15,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_session_user
+from calendars import radicale
 from core.access import PERMISSIONS, broadcast_access_changed
 from core.security import hash_password
 from shared.database.core import get_db
@@ -206,6 +207,7 @@ async def delete_user(user_id: uuid.UUID, request: Request,
     await db.delete(user)  # cascades: preferences, secrets, tokens, push subscriptions, routines and runs
     await db.commit()
     logger.info("Admin %s deleted account %s", admin.username, user.username)
+    await radicale.delete_user(str(user_id))
     _changed(request, user.id)
     await _reload_scheduler(request)
 

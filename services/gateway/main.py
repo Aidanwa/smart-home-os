@@ -32,6 +32,9 @@ from api.history_routes import router as history_router
 from api.health_routes import router as health_router
 from api.health_reminder_routes import router as health_reminder_router
 from api.health_recap_routes import router as health_recap_router
+from api.calendar_routes import router as calendar_router
+from api.dav_routes import router as dav_router
+from calendars import radicale
 from core.access import Access, get_access, load_access
 from shared.database.core import AsyncSessionLocal
 
@@ -115,6 +118,7 @@ async def lifespan(app: FastAPI):
     await push.stop()
     await rooms.stop()
     await bus.stop()
+    await radicale.close()
 
 # Create FastAPI app
 def create_app() -> FastAPI:
@@ -161,6 +165,8 @@ def create_app() -> FastAPI:
     app.include_router(health_reminder_router)  # before health_router: more specific paths
     app.include_router(health_recap_router)
     app.include_router(health_router)
+    app.include_router(calendar_router)
+    app.include_router(dav_router)  # /dav and /.well-known/caldav: before the SPA catch-all
 
     # ----------------------------------------------------------------------
     # UNIFIED WILD-CARD REVERSE PROXY PIPELINE (The Agent Container Boundary)

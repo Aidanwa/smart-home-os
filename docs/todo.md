@@ -108,7 +108,7 @@ The gateway records readings, changes, gaps and causes (CLAUDE.md, "History"), b
 ### Connections
 
 - NWS active weather alerts → push to everyone (the home profile already stores the NWS grid).
-- Calendar (ICS feed URL or Google Calendar): the agent can answer "what's on today"; a "workday" / "event soon" routine condition.
+- Calendar: self-hosted Radicale (CalDAV) behind the gateway, synced with the iPhone, with assistant tools, birthdays and routine triggers/conditions. Plan: [calendar.md](calendar.md).
 - Wake-on-LAN: "turn on my PC" from the agent or a routine.
 - Pi-hole (already on the Pi): "pause ad blocking for 5 minutes" as an agent tool, plus blocked-query stats.
 

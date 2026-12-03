@@ -1,0 +1,32 @@
+# Radicale (CalDAV) for the hub calendar: docs/calendar.md.
+#
+# Only the gateway can reach this server (compose network calendar_net, no published port). The
+# gateway checks each phone's calendar password itself and passes the person's user id in
+# X-Remote-User, plus X-Script-Name: /dav so the links Radicale writes point back through /dav.
+
+[server]
+hosts = 0.0.0.0:5232
+
+[auth]
+# Trust X-Remote-User. Safe only because nothing but the gateway can connect.
+type = http_x_remote_user
+
+[rights]
+# Each user reads and writes only /<their id>/ and the calendars in it.
+type = owner_only
+
+[storage]
+filesystem_folder = /data/collections
+# Made in a person's folder the first time they connect (the gateway does that when they turn
+# calendar on). The names are fixed so the hub can find them; the display names can be changed.
+predefined_collections = {
+    "personal": {"tag": "VCALENDAR", "D:displayname": "Personal", "C:supported-calendar-component-set": "VEVENT", "ICAL:calendar-color": "#3b82f6"},
+    "birthdays": {"tag": "VCALENDAR", "D:displayname": "Birthdays", "C:supported-calendar-component-set": "VEVENT", "ICAL:calendar-color": "#ec4899"}
+  }
+
+[web]
+type = none
+
+[logging]
+# Paths hold user ids and event ids, never event text; keep it quiet anyway.
+level = warning

@@ -24,6 +24,7 @@ Browser ──HTTPS──► gateway :8000 (FastAPI + React SPA + routine schedu
 - uv workspace (Python 3.12): root `pyproject.toml`/`uv.lock`, members `services/gateway`, `services/agent`, `shared` (SQLAlchemy models, async session, Fernet helpers, Alembic). `services/database` is vestigial; the schema comes only from Alembic.
 - Frontend: `services/gateway/frontend`.
 - `scale/`: the smart scale's Bluetooth → MQTT service (compose profile `scale`; [scale/README.md](scale/README.md)). Outside `services/` so it isn't a uv workspace member: its packages are pinned in its own `requirements.txt`.
+- `radicale/`: the calendar's CalDAV server (compose service `radicale`; [radicale/README.md](radicale/README.md)). Pinned the same way.
 - [docs/todo.md](docs/todo.md) is the one list of open work. Remove items when done; never re-propose anything under "Decided against".
 
 ## Running and deploying
@@ -45,7 +46,7 @@ No hot reload; Docker is the loop. Deploy: push from the PC, then on the Pi `cd 
 3. `docker compose run --rm -T --no-deps gateway sh -c "cd /app/shared && uv run --no-sync alembic upgrade head && uv run --no-sync alembic check"`. "No new upgrade operations detected" means the migration matches the models.
 4. `docker compose up -d gateway`.
 
-The current head is `d2f7a9c4e1b8` (`routines.preset`, for health reminders; applied on the Pi). Apply a migration before deploying code whose models need it: `Home.residents` is loaded eagerly, so the code running without its table broke every home profile read and stopped the scheduler at startup. `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
+The current head is `b7f3d1a9c2e5` (calendar: `calendar_profiles`, `api_tokens.scope`; **not yet applied on the Pi**; `d2f7a9c4e1b8` before it is applied). Apply a migration before deploying code whose models need it: `Home.residents` is loaded eagerly, so the code running without its table broke every home profile read and stopped the scheduler at startup. `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
 
 **Dependencies:** `uv add <pkg> --package gateway|agent|shared`; `npm install` in the frontend.
 
@@ -153,6 +154,18 @@ Each person's own fitness and wellbeing data: weigh-ins, body composition, steps
 - **Sleep** comes from the Health app's Sleep data through the activity Shortcut (`POST /day`, `sleep_start`/`sleep_end`): time in bed, counted towards the day it ends (a span's `local_date` comes from its end). The iPhone alone no longer records sleep (needs a watch), so it's empty for now; the Trends chart hides until there's data.
 - **Backups:** photos are mirrored nightly to `~/backups/health_photos` (deploy/pi/smarthome-backup.sh), not put in the bundle.
 - Housekeeping runs every 30 minutes where the scheduler holds its lock.
+
+## Calendar (`services/gateway/calendars/`, `api/calendar_routes.py`, `api/dav_routes.py`)
+
+A private calendar per person, kept in Radicale on the Pi and synced with the iPhone's own Calendar app over CalDAV. Plan and later phases (assistant tools, birthdays, routine triggers): [docs/calendar.md](docs/calendar.md). The package is `calendars`, never `calendar` (it would shadow the standard library module).
+- **Off by default, per person:** Settings → Account (`calendar_profiles.enabled`, `GET/PUT /api/calendar/enabled`, browser only). Turning it on makes the person's Radicale folder `/<user id>/`, with `personal` and `birthdays` (Radicale's `predefined_collections`). Turning it off keeps the events; `/dav` refuses that person.
+- **Radicale** (compose service `radicale`, `radicale/config`) has no published port and is on `calendar_net` with only the gateway, because it trusts `X-Remote-User`. `owner_only` rights: each person only sees their own folder. Calls from the gateway go through `calendars/radicale.py`, acting as the person.
+- **Phones** reach it at `https://<pi-host>.<tailnet>.ts.net:8000/dav/` (`/.well-known/caldav` redirects there). `api/dav_routes.py` checks HTTP Basic with a **calendar password**: an `api_tokens` row with `scope = "caldav"`. The password alone identifies the person (the user name is a label). `core/api_tokens.resolve()` refuses scoped tokens, so a calendar password works nowhere else, and `/dav` takes nothing but one. The gateway drops any client `X-Remote-User`, refuses paths (and MOVE/COPY destinations) outside the caller's folder, and forwards the path still percent-encoded and the client's `Host` (Radicale compares it with a MOVE's `Destination`).
+- **Adding a phone** (`POST /api/calendar/phones`, browser only) shows the password once, plus a one-time link (`/api/calendar/profile/<code>`, 5 minutes, in memory, no login) to an iPhone setup profile (`.mobileconfig`, `com.apple.caldav.account`) that carries it. Calendar passwords are listed and revoked with the API tokens.
+- **Deleting an account** deletes its Radicale folder (best effort; logs the path to remove by hand).
+- **Privacy:** never log event text or request bodies. The access log shows paths, which hold only user ids and event ids.
+- **Backups:** the nightly bundle includes the `.ics` files (`radicale/`), without Radicale's cache.
+- **Deploying it the first time:** `docker compose build radicale && docker compose up -d radicale`, then the gateway (its networks changed, so it's recreated).
 
 ## Agent (`services/agent`)
 

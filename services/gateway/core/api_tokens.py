@@ -37,9 +37,21 @@ def bearer_from_header(value: str | None) -> str | None:
     return token
 
 
+SCOPE_CALDAV = "caldav"  # a calendar password: only /dav accepts it (api/dav_routes.py)
+
+
 async def resolve(token: str) -> uuid.UUID | None:
-    """The user a token belongs to, or None if it doesn't exist (or was revoked). Uses its own
-    session, so the last-used write never commits anything belonging to the caller's request."""
+    """The user a full API token belongs to, or None if it doesn't exist (or was revoked). A
+    calendar password is None here too, so it can't be used for anything but the calendar."""
+    found = await resolve_scoped(token)
+    if found is None or found[1] is not None:
+        return None
+    return found[0]
+
+
+async def resolve_scoped(token: str) -> tuple[uuid.UUID, str | None] | None:
+    """(user id, scope) for any token, or None. Uses its own session, so the last-used write never
+    commits anything belonging to the caller's request."""
     async with AsyncSessionLocal() as db:
         row = await db.scalar(select(ApiToken).where(ApiToken.token_hash == hash_token(token)))
         if row is None:
@@ -48,4 +60,4 @@ async def resolve(token: str) -> uuid.UUID | None:
         if row.last_used_at is None or now - row.last_used_at > _TOUCH_EVERY:
             await db.execute(update(ApiToken).where(ApiToken.id == row.id).values(last_used_at=now))
             await db.commit()
-        return row.user_id
+        return row.user_id, row.scope

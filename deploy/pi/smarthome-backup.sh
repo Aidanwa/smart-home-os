@@ -6,6 +6,7 @@
 #   - Zigbee2MQTT data dir (network key, paired devices) minus logs
 #   - /etc/mosquitto (broker config + password file)
 #   - Pi-hole Teleporter export
+#   - Calendar events (Radicale's .ics files, without its rebuildable cache)
 # Writes ~$OWNER/backups/smarthome-YYYY-MM-DD.tar.gz (mode 600), keeps 14 days.
 # Health progress photos aren't in the bundle (they'd be copied again every night): they're mirrored
 # to ~$OWNER/backups/health_photos/, so only new ones are written. A photo deleted in the app moves to
@@ -74,6 +75,15 @@ if [ -d "$PHOTOS" ]; then
         fi
     else
         log "ERROR: health photos copy failed"; failed="$failed photos"
+    fi
+fi
+
+# 7. Calendar (Radicale): small text files, so they go in the bundle. Its cache rebuilds itself.
+CAL="$REPO/volumes/radicale/collections"
+if [ -d "$CAL" ]; then
+    mkdir -p "$STAGE/radicale"
+    if ! tar -C "$CAL" --exclude=.Radicale.cache --exclude=.Radicale.lock --exclude=.Radicale.tmp-* -cf - . | tar -C "$STAGE/radicale" -xf -; then
+        log "ERROR: calendar copy failed"; failed="$failed calendar"
     fi
 fi
 

@@ -2,6 +2,11 @@
 networks:
   smarthome_net:
     driver: bridge
+  # Only the gateway and Radicale: Radicale trusts the X-Remote-User header, so nothing else may
+  # reach it (not the agent). Internal: no way out to the internet either.
+  calendar_net:
+    driver: bridge
+    internal: true
 
 services:
   # ----------------------------------------
@@ -23,6 +28,9 @@ services:
       - "8000:8000"
     networks:
       - smarthome_net
+      - calendar_net
+    environment:
+      RADICALE_URL: http://radicale:5232
     logging:
       driver: "json-file"
       options:
@@ -109,6 +117,31 @@ services:
       - ./volumes/scale:/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+
+  # ----------------------------------------
+  # 2c. Calendar (CalDAV), radicale/README.md and docs/calendar.md
+  # ----------------------------------------
+  # No published port: phones reach it through the gateway at /dav, which checks their calendar
+  # passwords. Events are .ics files in volumes/radicale (in the nightly backup).
+  radicale:
+    build:
+      context: .
+      dockerfile: ./radicale/Dockerfile
+    container_name: home_radicale
+    restart: unless-stopped
+    volumes:
+      - ./volumes/radicale:/data
+    networks:
+      - calendar_net
     logging:
       driver: "json-file"
       options:

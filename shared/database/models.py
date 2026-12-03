@@ -126,6 +126,19 @@ class ApiToken(Base):
     prefix: Mapped[str] = mapped_column(String(16), nullable=False)  # first characters, to tell tokens apart
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # None: full API access as above. "caldav": a calendar password, accepted only by /dav
+    # (api/dav_routes.py) and refused everywhere else.
+    scope: Mapped[str | None] = mapped_column(String(16))
+
+
+class CalendarProfile(Base):
+    """Whether the calendar is on for this person (Settings → Account; off by default). The events
+    themselves are in Radicale (docs/calendar.md), in a folder named after the user id."""
+    __tablename__ = "calendar_profiles"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Home(Base):
