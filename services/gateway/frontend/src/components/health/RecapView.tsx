@@ -108,7 +108,7 @@ function Line({ k, label, r, units }: { k: LineKey; label: string; r: Recap; uni
     sub = [`average of ${plural(r.weight.days, 'weigh-in')}`,
       diff(r.weight.avg_kg, r.weight.prev_avg_kg, v => `${round(kgTo(v, units.weight), 1)} ${units.weight}`)].filter(Boolean).join(' · ');
   } else if (k === 'tasks' && r.tasks) {
-    value = `${r.tasks.done} of ${r.tasks.judged} days done`;
+    value = `${r.tasks.done} of ${plural(r.tasks.judged, 'day')} done`;
     extra = (
       <div className="mt-3 grid grid-cols-7 gap-1">
         {r.tasks.days.map(d => (

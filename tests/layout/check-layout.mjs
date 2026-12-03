@@ -24,7 +24,7 @@ const VIEWPORTS = [
   { name: 'desktop', width: 1280, height: 800, mobile: false },
 ];
 const TABS = ['Home', 'Agent', 'Rooms', 'Routines', 'Settings'];
-const HEALTH_PARTS = ['', 'workouts', 'workouts/new', 'journal', 'trends', 'photos', 'settings'];
+const HEALTH_PARTS = ['', 'workouts', 'workouts/new', 'journal', 'trends', 'photos', 'settings', 'recap'];
 
 const profile = join(out, 'chrome-profile');
 const chrome = spawn(CHROME, [

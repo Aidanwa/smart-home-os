@@ -169,7 +169,7 @@ def headline(r: dict, lines: list[str], ui: dict) -> str:
             diff = v["avg_kg"] - v["prev_avg_kg"]
             parts.append(f"{_signed(diff / KG_PER_LB if lb else diff)} {'lb' if lb else 'kg'}")
         elif key == "tasks":
-            parts.append(f"{v['done']} of {v['judged']} days done")
+            parts.append(f"{v['done']} of {v['judged']} day{'' if v['judged'] == 1 else 's'} done")
         elif key == "caffeine":
             parts.append(f"{round(v['avg_mg'])} mg caffeine a day")
         elif key == "alcohol":
