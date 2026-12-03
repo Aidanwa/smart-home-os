@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { Download, Plus, Star, Trash2 } from 'lucide-react';
 import { ConfirmDialog } from '../ui/dialog';
 import { NumberField } from '../routines/NumberField';
+import { HealthReminders } from './HealthReminders';
 import { kgTo, round, toKg, useUnits } from '../../lib/units';
 import { card, fieldInput, getJSON, healthChanged, primaryBtn, sectionTitle, send, type Drink, type GoalKey, type Profile, type TaskKey } from './api';
 
@@ -61,6 +62,8 @@ export function HealthSettings({ profile, onProfile }: { profile: Profile; onPro
           })}
         </div>
       </section>
+
+      <HealthReminders />
 
       <section className={card}>
         <h2 className={sectionTitle}>Goals</h2>

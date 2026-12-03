@@ -214,7 +214,8 @@ class PresenceCondition(_Strict):
 
 
 HealthMeasure = Literal["journal_words_today", "checkins_today", "workouts_this_week", "outside_minutes_today",
-                        "steps_today", "caffeine_mg_today", "alcohol_drinks_today", "weighins_today"]
+                        "steps_today", "caffeine_mg_today", "alcohol_drinks_today", "weighins_today",
+                        "open_tasks_today"]
 # Measures that can be compared to the owner's own goal (value null). Mirrors health/store.py MEASURES.
 HEALTH_GOALS = {"journal_words_today": "journal_words", "workouts_this_week": "workouts_per_week",
                 "outside_minutes_today": "outside_minutes", "steps_today": "steps"}
@@ -388,6 +389,13 @@ class NotifyAction(_Strict):
     message: str = Field(min_length=1, max_length=300)
     to: Literal["owner", "everyone"] = "owner"
     stop_on_error: bool = False
+
+    @model_validator(mode="after")
+    def _health_owner_only(self):
+        # {health:…} reads the owner's own health data (scheduler/templates.py): never for anyone else.
+        if self.to != "owner" and any("{health:" in (t or "").lower() for t in (self.title, self.message)):
+            raise ValueError("a message with {health:…} can only go to the routine's owner")
+        return self
 
 
 class RoutineAction(_Strict):

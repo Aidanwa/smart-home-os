@@ -176,6 +176,7 @@ class Routine(Base):
     """A household automation: triggers -> (conditions) -> ordered actions.
     triggers/conditions/actions are JSONB validated by services/gateway/scheduler/schema.py."""
     __tablename__ = "routines"
+    __table_args__ = (UniqueConstraint("owner_user_id", "preset", name="uq_routines_owner_preset"),)
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -187,6 +188,9 @@ class Routine(Base):
     grace_minutes: Mapped[int] = mapped_column(Integer, default=5, server_default="5", nullable=False)
     # One-time routines only: the scheduler deletes it once its last run succeeds (scheduler/engine.py).
     delete_when_done: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    # Made from a ready-made reminder (e.g. "health:tasks", services/gateway/health/reminders.py):
+    # one per owner, and a health one is shown only to its owner (not even admins).
+    preset: Mapped[str | None] = mapped_column(String(40))
     triggers: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)
     conditions: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)
     actions: Mapped[list] = mapped_column(JSONB, default=list, server_default="[]", nullable=False)

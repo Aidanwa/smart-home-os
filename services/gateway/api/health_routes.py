@@ -25,8 +25,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_session_user
 from core.security import token_source
-from health import (drinks as drink_list, export, lifts, outside, photos, rest_timer, scale, tasks as daily_tasks,
-                    templates as workout_templates)
+from health import (drinks as drink_list, export, lifts, outside, photos, reminders, rest_timer, scale,
+                    tasks as daily_tasks, templates as workout_templates)
 from health.crypto import decrypt_text, encrypt_text
 from health.exercises import CATEGORIES, DEFAULTS, EQUIPMENT, KINDS, MUSCLES
 from health.metrics import GOALS, METRICS
@@ -147,11 +147,14 @@ async def write_enabled(body: EnabledIn, request: Request, user: User = Depends(
     if p is None:
         p = HealthProfile(user_id=user.id)
         db.add(p)
+    changed = p.enabled is not body.enabled
     p.enabled = body.enabled
     if body.enabled and p.tasks_from is None:
         p.tasks_from = local_day(utcnow(), _tz(request))  # earlier days don't count as missed
     await db.commit()
-    return {"enabled": p.enabled}
+    if changed:
+        await reminders.pause(db, request.app.state.scheduler, user.id, body.enabled)
+    return {"enabled": body.enabled}
 
 
 # ---------------------------------------------------------------- catalog
@@ -1118,10 +1121,11 @@ async def export_everything(user: User = Depends(browser), db: AsyncSession = De
 
 
 @router.delete("/me")
-async def delete_everything(user: User = Depends(browser), db: AsyncSession = Depends(get_db)):
-    """Delete all of your health data: readings, weigh-ins, workouts, exercises, journal, photos and
-    profile. Can't be undone. Works while health is off; whether it's on stays as it was."""
+async def delete_everything(request: Request, user: User = Depends(browser), db: AsyncSession = Depends(get_db)):
+    """Delete all of your health data: readings, weigh-ins, workouts, exercises, journal, photos,
+    profile and reminders. Can't be undone. Works while health is off; whether it's on stays as it was."""
     uid = user.id
+    await reminders.delete_all(db, request.app.state.scheduler, uid)
     was_on = await health_on(db, uid)
     names = (await db.scalars(select(HealthPhoto.file_name).where(HealthPhoto.user_id == uid))).all()
     entry_ids = select(HealthWorkoutEntry.id).join(HealthWorkout).where(HealthWorkout.user_id == uid)

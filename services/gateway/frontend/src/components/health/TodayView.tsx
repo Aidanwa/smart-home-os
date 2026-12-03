@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
-  Check, CheckCircle2, Circle, CircleDashed, Dumbbell, Flame, NotebookPen, Scale, Trash2, X,
+  Bell, BellPlus, Check, CheckCircle2, Circle, CircleDashed, Dumbbell, Flame, NotebookPen, Scale, Trash2, X,
 } from 'lucide-react';
 import { useUnits, fmtWeight, kgTo, round } from '../../lib/units';
 import {
@@ -9,6 +9,7 @@ import {
   type DayStatus, type Drink, type Profile, type Sample, type TaskStatus, type TodayStatus,
 } from './api';
 import { Celebration } from './Celebration';
+import { clock, useReminders } from './reminders';
 import { CheckinDialog, CheckinIcon, DrinkButton } from './QuickLogs';
 import { Sparkline } from './charts';
 
@@ -28,6 +29,7 @@ function timeOf(iso: string) {
 export function TodayView({ profile, go }: { profile: Profile | null; go: (path: string) => void }) {
   const units = useUnits();
   const [status, setStatus] = useState<TodayStatus | null>(null);
+  const tasksReminder = useReminders().list?.reminders.find(r => r.key === 'tasks');
   const [drinks, setDrinks] = useState<Drink[]>([]);
   const [samples, setSamples] = useState<Sample[]>([]);
   const [weights, setWeights] = useState<{ date: string; weight?: number; body_fat?: number }[]>([]);
@@ -137,11 +139,22 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
       <section className={card}>
         <div className="flex items-center justify-between gap-3">
           <h2 className={sectionTitle}>Today · {done} of {tasks.length}</h2>
-          {status.streak > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/10 px-2.5 py-1 text-xs font-medium text-orange-300">
-              <Flame size={14} /> {status.streak} day{status.streak === 1 ? '' : 's'}
-            </span>
-          )}
+          <div className="flex items-center gap-1">
+            {tasksReminder && tasks.length > 0 && (
+              <button type="button" onClick={() => go('settings/reminders')}
+                aria-label={tasksReminder.state === 'off' ? 'Set a reminder for your daily tasks' : 'Daily tasks reminder'}
+                className={`min-h-9 inline-flex items-center gap-1 rounded-full px-2.5 text-xs ${tasksReminder.state === 'off'
+                  ? 'text-neutral-500 hover:text-neutral-300' : 'bg-blue-500/10 text-blue-300 hover:bg-blue-500/20'}`}>
+                {tasksReminder.state === 'off' ? <><BellPlus size={14} /> Remind me</>
+                  : <><Bell size={14} /> {tasksReminder.state === 'custom' ? 'Custom' : tasksReminder.settings.times.map(clock).join(', ')}</>}
+              </button>
+            )}
+            {status.streak > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/10 px-2.5 py-1 text-xs font-medium text-orange-300">
+                <Flame size={14} /> {status.streak} day{status.streak === 1 ? '' : 's'}
+              </span>
+            )}
+          </div>
         </div>
         {status.all_done && (
           <p className="mt-3 rounded-xl bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300 flex items-center gap-2">

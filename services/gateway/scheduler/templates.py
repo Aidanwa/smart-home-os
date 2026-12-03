@@ -5,6 +5,11 @@ Placeholders, in a notify action's title or message:
   {trigger}              what fired the run: a device reading, "occupied"/"empty", or "Aidan came home"
   {room:<room>}          "occupied" / "empty"
   {time}                 the time it's sent, in the home's timezone
+  {health:open_tasks}    the owner's daily tasks still open ("journal and check-in"); owner only
+  {health:workouts}      the owner's workouts this week ("1 of 3", or "1" with no goal); owner only
+
+{health:…} values are private: the notify step sends them only to the owner and keeps the unfilled
+text in the run history (admins can see any routine's runs).
 
 Stored with IDs ({0x00158d….temperature}, {room:<uuid>}) so renaming a device or room doesn't break
 the message; the routine API shows and accepts names (to_ids / to_names). A value that can't be read
@@ -23,6 +28,8 @@ from core.rooms import all_rooms
 
 TOKEN = re.compile(r"\{([^{}]+)\}")
 ROOM = "room:"
+HEALTH = "health:"
+HEALTH_TOKENS = ("open_tasks", "workouts")
 MISSING = "?"
 
 TempUnit = str  # "F" | "C"
@@ -37,6 +44,10 @@ _BOOL_WORDS = {
 
 def has_tokens(text: str | None) -> bool:
     return bool(text and TOKEN.search(text))
+
+
+def has_health(text: str | None) -> bool:
+    return any(m.group(1).strip().lower().startswith(HEALTH) for m in TOKEN.finditer(text or ""))
 
 
 def _split(body: str) -> tuple[str, str] | None:
@@ -70,6 +81,12 @@ def to_ids(text: str | None, devices: dict, rooms: dict) -> tuple[str | None, li
         low = body.lower()
         if low in ("trigger", "time"):
             return "{" + low + "}"
+        if low.startswith(HEALTH):
+            what = low[len(HEALTH):].strip()
+            if what in HEALTH_TOKENS:
+                return "{" + HEALTH + what + "}"
+            problems.append(f"{{{body}}}: use {{health:open_tasks}} or {{health:workouts}}")
+            return m.group(0)
         if low.startswith(ROOM):
             room = body[len(ROOM):].strip()
             if room in rooms:
@@ -80,7 +97,7 @@ def to_ids(text: str | None, devices: dict, rooms: dict) -> tuple[str | None, li
             return m.group(0)
         parts = _split(body)
         if parts is None:
-            problems.append(f"{{{body}}}: use {{device name.reading}}, {{room:name}}, {{trigger}} or {{time}}")
+            problems.append(f"{{{body}}}: use {{device name.reading}}, {{room:name}}, {{health:open_tasks}}, {{trigger}} or {{time}}")
             return m.group(0)
         dev, prop = parts
         if dev in devices:
@@ -178,10 +195,12 @@ class Renderer:
     """Renders placeholders against live state. Readings are fetched once per run step and reused
     for each recipient's unit."""
 
-    def __init__(self, redis, tz: ZoneInfo, trigger: dict | None):
+    def __init__(self, redis, tz: ZoneInfo, trigger: dict | None, owner_id=None):
         self.redis = redis
         self.tz = tz
         self.trigger = trigger or {}
+        self.owner_id = owner_id
+        self._health: dict | None = None
         self._twin: dict | None = None
         self._exposes: dict | None = None
         self._rooms: dict | None = None
@@ -211,10 +230,30 @@ class Renderer:
             return format_value(t.get("value"), t["attribute"], self._unit(ieee, t["attribute"]), temp_unit)
         return None
 
+    async def _load_health(self) -> dict:
+        """The owner's {health:…} values, read once. Empty when health is off (they show as "?")."""
+        if self._health is None:
+            self._health = {}
+            if self.owner_id is not None:
+                import uuid
+                from health import tasks
+                from health.store import get_profile, goals_of, measure
+                owner = uuid.UUID(str(self.owner_id))
+                async with AsyncSessionLocal() as db:
+                    p = await get_profile(db, owner)
+                    if p is not None and p.enabled:
+                        now = datetime.now(self.tz)
+                        self._health["open_tasks"] = tasks.describe_open(await tasks.open_today(db, owner, p, self.tz, now))
+                        done = int(await measure(db, owner, "workouts_this_week", now, self.tz))
+                        goal = goals_of(p).get("workouts_per_week")
+                        self._health["workouts"] = f"{done} of {int(goal)}" if goal else str(done)
+        return self._health
+
     async def render(self, text: str | None, temp_unit: TempUnit) -> str | None:
         if not has_tokens(text):
             return text
         await self._load()
+        health = await self._load_health() if has_health(text) else {}
 
         def sub(m: re.Match) -> str:
             body = m.group(1).strip()
@@ -223,6 +262,13 @@ class Renderer:
             if body == "trigger":
                 out = self._trigger_text(temp_unit)
                 return self._miss("{trigger}: this run wasn't started by a device, room or presence change") if out is None else out
+            if body.lower().startswith(HEALTH):
+                what = body[len(HEALTH):].strip().lower()
+                if what not in HEALTH_TOKENS:
+                    return self._miss(f"{{{body}}}: not a health placeholder")
+                if what not in health:
+                    return self._miss(f"{{{body}}}: health is off for the routine's owner")
+                return health[what]
             if body.startswith(ROOM):
                 room = self._rooms.get(body[len(ROOM):])
                 if room is None:

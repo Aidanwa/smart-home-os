@@ -12,7 +12,7 @@ from datetime import date, datetime, time, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.database.core import get_db
@@ -47,8 +47,20 @@ async def get_name_maps(request: Request, access: Access = Depends(get_access)) 
     return devices, rooms
 
 
+def _private(preset: str | None) -> bool:
+    """Made from a health reminder (health/reminders.py): only its owner sees it, not even admins."""
+    return bool(preset and preset.startswith("health:"))
+
+
 def _mine(r: Routine, access: Access) -> bool:
-    return access.is_admin or r.owner_user_id == access.user_id
+    return r.owner_user_id == access.user_id or (access.is_admin and not _private(r.preset))
+
+
+def _visible_clause(access: Access):
+    """SQL filter on Routine for what this user may see (the same rule as _mine)."""
+    if not access.is_admin:
+        return Routine.owner_user_id == access.user_id
+    return or_(Routine.owner_user_id == access.user_id, Routine.preset.is_(None), ~Routine.preset.startswith("health:"))
 
 
 async def _check_refs(request: Request, spec: RoutineSpec, access: Access) -> None:
@@ -157,7 +169,7 @@ def _out(r: Routine, sched: Scheduler, owner_name: str | None = None, reviewed: 
         "id": str(r.id), "name": r.name, "description": r.description, "enabled": r.enabled,
         "mode": r.mode, "grace_minutes": r.grace_minutes, "delete_when_done": r.delete_when_done,
         "triggers": r.triggers, "conditions": r.conditions, "actions": _actions_out(r.actions, maps),
-        "owner_user_id": str(r.owner_user_id), "owner_username": owner_name,
+        "owner_user_id": str(r.owner_user_id), "owner_username": owner_name, "preset": r.preset,
         "last_run_at": _iso(r.last_run_at), "last_run_status": r.last_run_status,
         "next_fire_at": _iso(sched.next_fire_at(r.id)), "running": sched.is_running(r.id),
         "one_time": is_one_time(r.triggers or []), "done": _reminder_done(r, sched),
@@ -193,14 +205,21 @@ def _health_conditions(conditions: list) -> list[str]:
     return sorted(out)
 
 
+def _health_texts(actions: list) -> list[str]:
+    """Notify texts (stored JSON) that use {health:…} placeholders."""
+    return sorted(t for a in actions or [] if a.get("type") == "notify"
+                  for t in (a.get("title") or "", a.get("message") or "") if templates.has_health(t))
+
+
 def _check_health_owner(r: Routine, spec: RoutineSpec, access: Access):
-    """Health conditions read the owner's own data, so only the owner may add or change them (an
-    admin editing someone else's routine could otherwise probe their health data)."""
+    """Health conditions and {health:…} placeholders read the owner's own data, so only the owner may
+    add or change them (an admin editing someone else's routine could otherwise probe their health data)."""
     if r.owner_user_id == access.user_id:
         return
-    new = _health_conditions(spec.model_dump(mode="json")["conditions"])
-    if new != _health_conditions(r.conditions):
-        raise HTTPException(status_code=403, detail="Only the routine's owner can add or change its health conditions.")
+    data = spec.model_dump(mode="json")
+    if (_health_conditions(data["conditions"]) != _health_conditions(r.conditions)
+            or _health_texts(data["actions"]) != _health_texts(r.actions)):
+        raise HTTPException(status_code=403, detail="Only the routine's owner can add or change its health conditions or {health:…} placeholders.")
 
 
 def _require_location_for_sun(spec: RoutineSpec, sched: Scheduler):
@@ -223,13 +242,15 @@ async def _check_calls(db: AsyncSession, spec: RoutineSpec, routine_id: uuid.UUI
     targets = _called(spec.actions)
     if not targets:
         return
-    rows = (await db.execute(select(Routine.id, Routine.name, Routine.actions, Routine.owner_user_id))).all()
-    names = {str(i): n for i, n, _, _ in rows}
-    calls = {str(i): _called(acts) for i, _, acts, _ in rows}
-    owners = {str(i): o for i, _, _, o in rows}
+    rows = (await db.execute(select(Routine.id, Routine.name, Routine.actions, Routine.owner_user_id, Routine.preset))).all()
+    names = {str(i): n for i, n, _, _, _ in rows}
+    calls = {str(i): _called(acts) for i, _, acts, _, _ in rows}
+    owners = {str(i): o for i, _, _, o, _ in rows}
+    private = {str(i) for i, _, _, _, p in rows if _private(p)}
     me = str(routine_id) if routine_id else None
     for t in targets:
-        if t not in names or (access is not None and not access.is_admin and owners[t] != access.user_id):
+        if t not in names or (access is not None and owners[t] != access.user_id
+                              and (not access.is_admin or t in private)):
             raise HTTPException(status_code=422, detail=f"A 'run routine' action names a routine that doesn't exist ({t})")
     if me is None:
         return  # a new routine: nothing can call it yet
@@ -264,9 +285,8 @@ async def _get_or_404(db: AsyncSession, routine_id: uuid.UUID, access: Access) -
 async def list_routines(db: AsyncSession = Depends(get_db), user=Depends(get_current_user),
                         sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps),
                         access: Access = Depends(get_access)):
-    q = select(Routine, User.username).join(User, User.id == Routine.owner_user_id).order_by(Routine.name)
-    if not access.is_admin:
-        q = q.where(Routine.owner_user_id == user.id)
+    q = (select(Routine, User.username).join(User, User.id == Routine.owner_user_id)
+         .where(_visible_clause(access)).order_by(Routine.name))
     rows = (await db.execute(q)).all()
     prefs = await db.get(UserPreference, user.id)
     reviewed = (prefs.ui_settings or {}).get("routines_reviewed", {}) if prefs else {}
@@ -460,10 +480,8 @@ async def alerts(db: AsyncSession = Depends(get_db), user: User = Depends(get_cu
     prefs = await db.get(UserPreference, user.id)
     seen = (prefs.ui_settings or {}).get("routines_seen_at") if prefs else None
     since = datetime.fromisoformat(seen) if seen else datetime.now(timezone.utc) - timedelta(days=7)
-    q = (select(func.count()).select_from(RoutineRun)
-         .where(RoutineRun.status.in_(ALERT_STATUSES), RoutineRun.started_at > since))
-    if not access.is_admin:
-        q = q.join(Routine, Routine.id == RoutineRun.routine_id).where(Routine.owner_user_id == user.id)
+    q = (select(func.count()).select_from(RoutineRun).join(Routine, Routine.id == RoutineRun.routine_id)
+         .where(RoutineRun.status.in_(ALERT_STATUSES), RoutineRun.started_at > since, _visible_clause(access)))
     count = await db.scalar(q)
     return {"count": count or 0, "since": since.isoformat()}
 
@@ -491,8 +509,7 @@ async def activity(before: datetime | None = None, limit: int = 50, problems: bo
         q = q.where(RoutineRun.started_at < before)
     if problems:
         q = q.where(RoutineRun.status.in_(ALERT_STATUSES))
-    if not access.is_admin:
-        q = q.where(Routine.owner_user_id == user.id)
+    q = q.where(_visible_clause(access))
     rows = (await db.execute(q)).all()
     return [{**_run_out(run), "routine_id": str(run.routine_id), "routine_name": name} for run, name in rows]
 
@@ -503,9 +520,8 @@ async def upcoming_runs(days: int = 7, user=Depends(get_current_user), sched: Sc
     """Scheduled (time/sun) fires of enabled routines over the next `days` days, soonest first."""
     until = datetime.now(timezone.utc) + timedelta(days=max(1, min(days, 14)))
     fires = sched.upcoming_all(until)
-    if not access.is_admin:
-        mine = {str(i) for i in (await db.scalars(select(Routine.id).where(Routine.owner_user_id == user.id))).all()}
-        fires = [f for f in fires if f["routine_id"] in mine]
+    seen = {str(i) for i in (await db.scalars(select(Routine.id).where(_visible_clause(access)))).all()}
+    fires = [f for f in fires if f["routine_id"] in seen]
     return {"timezone": sched.tz.key, "scheduler_active": sched.active,
             "fires": [{**f, "at": _iso(f["at"])} for f in fires]}
 

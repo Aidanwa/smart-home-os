@@ -23,7 +23,8 @@ const SpotifyLogo = () => (
 export function SettingsView() {
   const { authenticatedFetch, can, isAdmin } = useAuth();
   type Tab = 'account' | 'home' | 'presence' | 'agent' | 'notifications' | 'connections' | 'admin';
-  const [chosenTab, setSettingsTab] = useState<Tab>('account');
+  // #settings/<tab> opens that tab (e.g. #settings/notifications from Health → Reminders).
+  const [chosenTab, setSettingsTab] = useState<Tab>(() => (window.location.hash.split('/')[1] as Tab) || 'account');
   // Members only see the tabs their account can use (core/access.py on the hub).
   const tabs: Tab[] = (['account', 'home', 'presence', 'agent', 'notifications', 'connections', 'admin'] as Tab[]).filter(t =>
     t === 'home' ? can('home') : t === 'agent' ? can('assistant') : t === 'admin' ? isAdmin : true);

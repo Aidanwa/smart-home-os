@@ -443,7 +443,7 @@ async def _notify(ctx: RunContext, a: NotifyAction):
         detail = {"to": a.to, "title": title, "message": a.message, **result}
     else:
         # Live values: render once per temperature unit, so each person reads their own.
-        renderer = templates.Renderer(ctx.bus.redis, ctx.tz, ctx.trigger)
+        renderer = templates.Renderer(ctx.bus.redis, ctx.tz, ctx.trigger, ctx.owner_id)
         units = await templates.temp_units(users)
         by_unit: dict[str, list] = {}
         for u in users:
@@ -459,6 +459,8 @@ async def _notify(ctx: RunContext, a: NotifyAction):
                 shown = (t, m)
         if shown is None:  # nobody to send to; still show what it would have said
             shown = (await renderer.render(title, "F"), await renderer.render(a.message, "F"))
+        if templates.has_health(title) or templates.has_health(a.message):
+            shown = (title, a.message)  # health values stay out of the run history (admins can read it)
         detail = {"to": a.to, "title": shown[0], "message": shown[1], **result}
         if renderer.missing:
             detail["missing"] = renderer.missing

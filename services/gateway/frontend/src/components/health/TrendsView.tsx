@@ -121,7 +121,7 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
             </ChartCard>
           )}
           {has('sleep') && (
-            <ChartCard title="Sleep (hours)" subtitle={`Time in bed from your iPhone, counted on the morning it ends${grain === 'day' ? '' : `, ${grain}ly average`}`}
+            <ChartCard title="Sleep (hours)" subtitle={`Time in bed from the Health app, counted on the morning it ends${grain === 'day' ? '' : `, ${grain}ly average`}`}
               table={table(sleep, fmtHours)}>
               <BarChart label="Sleep" points={sleep} fmt={fmtHours} />
             </ChartCard>

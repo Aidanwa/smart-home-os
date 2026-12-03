@@ -294,6 +294,10 @@ function RoutineRow({ r, summary, timezone, attention, onOpen, onHistory, onRun,
         <h3 className="font-medium text-neutral-100 truncate">{r.name}</h3>
         <p className="text-xs text-neutral-400 mt-0.5 line-clamp-2">{summary}</p>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-1.5 text-xs">
+          {r.preset?.startsWith('health:') && (
+            <span className="px-1.5 py-0.5 rounded-md border border-rose-900/60 bg-rose-950/40 text-rose-300 font-medium"
+              title="A health reminder: change it in Health → Settings → Reminders. Only you can see it.">Health</span>
+          )}
           {r.enabled && r.next_fire_at && <span className="text-neutral-400">{r.one_time ? '' : 'Next '}{formatInTz(r.next_fire_at, timezone)}</span>}
           {r.one_time && r.done && <span className="text-neutral-500">Done</span>}
           {r.running ? (

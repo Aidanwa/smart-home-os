@@ -97,7 +97,7 @@ New Shortcut, named **Send health to the house**:
       - **Flights Climbed** → Sum → **Flights**
       - **Walking Speed** → Average → **Speed**
       - **Walking Step Length** → Average → **Step length**
-   8. Sleep (skip this step if you don't track sleep). The iPhone records it without a watch once Health → Browse → Sleep → **Sleep Schedule** is on and, under Options, **Track Time in Bed with iPhone** is on.
+   8. Sleep (skip this step, and leave `sleep_start`/`sleep_end` out of the body, if Health has no Sleep data). The iPhone alone no longer records sleep; it needs an Apple Watch or another app that writes Sleep Analysis to Health.
       1. **Adjust Date**: Add 14 hours to *Day start*. Rename it **Sleep cutoff**.
       2. **Find Health Samples** where Type is **Sleep Analysis** and End Date is between *Day start* and *Sleep cutoff*, sorted by Start Date, Oldest First, Limit off. (Mornings only, so an afternoon nap isn't counted as the night.)
       3. **Text** (leave it empty) → **Set Variable** *Sleep start*. Then the same for *Sleep end*. A night with nothing recorded sends these blank, which the hub skips.

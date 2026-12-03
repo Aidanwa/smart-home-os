@@ -133,3 +133,33 @@ async def status(db: AsyncSession, user_id: uuid.UUID, profile: HealthProfile | 
         "week": {"workouts": workouts, "goal": goal, "days_left": days_left,
                  "behind": bool(goal) and goal - workouts > days_left},
     }
+
+
+async def open_today(db: AsyncSession, user_id: uuid.UUID, profile: HealthProfile | None, tz: ZoneInfo,
+                     now: datetime) -> list[str]:
+    """Labels of today's tasks still to do, for a reminder. Steps or time outside with nothing to
+    judge by yet (steps not synced, no home/away) aren't counted: a reminder shouldn't nag about them."""
+    today = local_day(now, tz)
+    if profile is not None and profile.tasks_from is not None and today < profile.tasks_from:
+        return []
+    goals = goals_of(profile)
+    values = (await daily(db, user_id, ["steps", "time_outside", "mood", "energy", "stress", "weight"], today, today)).get(today, {})
+    live = await outside.minutes_away(db, user_id, today, tz, now)
+    if live is not None:
+        values["time_outside"] = live
+    words = await db.scalar(select(HealthJournal.word_count).where(
+        HealthJournal.user_id == user_id, HealthJournal.local_date == today)) or 0
+    out = []
+    for k in of(profile):
+        st, value, _ = _judge(k, today, today, values, words, goals)
+        if st == "open" and not (k in ("steps", "outside") and value is None):
+            out.append(TASKS[k][0])
+    return out
+
+
+def describe_open(labels: list[str]) -> str:
+    """'journal', 'journal and check-in', 'journal, steps and check-in'."""
+    words = [w.lower() for w in labels]
+    if not words:
+        return "nothing, all done"
+    return words[0] if len(words) == 1 else ", ".join(words[:-1]) + " and " + words[-1]

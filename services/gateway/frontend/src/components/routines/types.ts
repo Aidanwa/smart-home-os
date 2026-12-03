@@ -83,12 +83,12 @@ export type LeafCondition =
   | { type: 'health'; measure: HealthMeasure; op: ConditionOp; value: number | null };
 
 export type HealthMeasure = 'journal_words_today' | 'checkins_today' | 'workouts_this_week' | 'outside_minutes_today'
-  | 'steps_today' | 'caffeine_mg_today' | 'alcohol_drinks_today' | 'weighins_today';
+  | 'steps_today' | 'caffeine_mg_today' | 'alcohol_drinks_today' | 'weighins_today' | 'open_tasks_today';
 
 export const HEALTH_MEASURE_TEXT: Record<HealthMeasure, string> = {
   journal_words_today: 'journal words today', checkins_today: 'check-ins today', workouts_this_week: 'workouts this week',
   outside_minutes_today: 'minutes outside today', steps_today: 'steps today', caffeine_mg_today: 'caffeine today (mg)',
-  alcohol_drinks_today: 'drinks today', weighins_today: 'weigh-ins today',
+  alcohol_drinks_today: 'drinks today', weighins_today: 'weigh-ins today', open_tasks_today: 'daily tasks still open',
 };
 
 /** Measures that can be compared with the person's goal (value null). */
@@ -207,6 +207,8 @@ export interface Routine extends RoutineSpec {
   done?: boolean;
   /** This user marked the latest problem run as reviewed; the next run clears it. */
   reviewed?: boolean;
+  /** Made from a ready-made reminder ("health:tasks", Health → Settings → Reminders); only its owner sees it. */
+  preset?: string | null;
   created_at: string;
   updated_at: string;
 }

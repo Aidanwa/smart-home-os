@@ -27,29 +27,36 @@ async def _reload(user_id: uuid.UUID) -> Access | None:
 
 
 class _RoutineOwners:
-    """routine id -> owner id, looked up once per routine (members only see their own runs)."""
+    """routine id -> (owner id, private), looked up once per routine (members only see their own
+    runs; a health reminder's runs only its owner, api/routine_routes.py _private)."""
 
     def __init__(self):
-        self._owner: dict[str, str | None] = {}
+        self._owner: dict[str, tuple[str | None, bool]] = {}
 
-    async def owner(self, routine_id: str) -> str | None:
+    async def lookup(self, routine_id: str) -> tuple[str | None, bool]:
         if routine_id not in self._owner:
             try:
                 async with AsyncSessionLocal() as db:
-                    owner = (await db.execute(
-                        select(Routine.owner_user_id).where(Routine.id == uuid.UUID(routine_id))
-                    )).scalar_one_or_none()
-                self._owner[routine_id] = str(owner) if owner else None
+                    row = (await db.execute(
+                        select(Routine.owner_user_id, Routine.preset).where(Routine.id == uuid.UUID(routine_id))
+                    )).one_or_none()
+                self._owner[routine_id] = ((str(row[0]), bool(row[1] and row[1].startswith("health:")))
+                                           if row else (None, False))
             except ValueError:
-                self._owner[routine_id] = None
+                self._owner[routine_id] = (None, False)
         return self._owner[routine_id]
 
 
 async def _visible(access: Access, msg: dict, owners: _RoutineOwners) -> dict | None:
     """The message as this user may see it, or None to drop it."""
+    kind = msg.get("type")
+    if kind == "routine_run" and msg.get("status") != "deleted":
+        owner, private = await owners.lookup(str(msg.get("routine_id")))
+        if owner != str(access.user_id) and (private or not access.is_admin):
+            return None
+        return msg
     if access.is_admin:
         return msg
-    kind = msg.get("type")
     if kind in DEVICE_TYPES:
         return msg if access.device_level(str(msg.get("device"))) >= VIEW else None
     if kind == "groups_update":
@@ -59,9 +66,7 @@ async def _visible(access: Access, msg: dict, owners: _RoutineOwners) -> dict | 
     if kind == "presence_update":
         return msg if access.target_level(str(msg.get("device"))) >= VIEW else None
     if kind == "routine_run":
-        if msg.get("status") == "deleted":
-            return msg  # just an id; the routine is gone either way
-        return msg if await owners.owner(str(msg.get("routine_id"))) == str(access.user_id) else None
+        return msg  # deleted: just an id; the routine is gone either way
     return msg  # anything new that isn't about a device or a person
 
 

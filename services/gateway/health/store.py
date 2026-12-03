@@ -14,7 +14,7 @@ from sqlalchemy import func, literal_column, select
 from sqlalchemy.dialects.postgresql import aggregate_order_by, insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from shared.database.models import HealthJournal, HealthProfile, HealthSample, HealthScaleReading, HealthWorkout
+from shared.database.models import HealthJournal, HealthProfile, HealthSample, HealthWorkout
 from health.metrics import DEFAULT_GOALS, METRICS, check_value
 
 
@@ -174,6 +174,7 @@ MEASURES = {
     "caffeine_mg_today": None,
     "alcohol_drinks_today": None,
     "weighins_today": None,
+    "open_tasks_today": None,
 }
 
 
@@ -194,11 +195,13 @@ async def measure(db: AsyncSession, user_id: uuid.UUID, name: str, now: datetime
     if name == "outside_minutes_today":
         from health.outside import minutes_away
         return float(await minutes_away(db, user_id, today, tz, now) or 0)
-    if name == "weighins_today":
-        start, end = day_bounds(today, tz)
-        return float(await db.scalar(select(func.count()).select_from(HealthScaleReading).where(
-            HealthScaleReading.user_id == user_id, HealthScaleReading.measured_at >= start,
-            HealthScaleReading.measured_at < end)) or 0)
+    if name == "weighins_today":  # the scale's or typed in
+        return float(await db.scalar(select(func.count()).select_from(HealthSample).where(
+            HealthSample.user_id == user_id, HealthSample.metric == "weight", HealthSample.deleted_at.is_(None),
+            HealthSample.local_date == today)) or 0)
+    if name == "open_tasks_today":
+        from health.tasks import open_today
+        return float(len(await open_today(db, user_id, await get_profile(db, user_id), tz, now)))
     metric = {"steps_today": "steps", "caffeine_mg_today": "caffeine", "alcohol_drinks_today": "alcohol"}.get(name)
     if metric is None:
         raise ValueError(f"unknown measure {name!r}")
