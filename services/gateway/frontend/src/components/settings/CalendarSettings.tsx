@@ -7,9 +7,18 @@ import { request } from '../../lib/api';
 /** Per-user calendar (api/calendar_routes.py, docs/calendar.md): a private calendar on the hub,
  *  kept in Radicale, that the iPhone's own Calendar app syncs with over CalDAV. Off by default.
  *  Adding a phone makes a calendar password (shown once; listed with the API tokens) and a
- *  one-time link to a setup profile that adds the account in one tap. */
+ *  short-lived link to a setup profile that adds the account in a couple of taps.
+ *
+ *  iOS installs profiles only from Safari itself. From the home-screen app, a normal link opens an
+ *  in-app browser that shows a blank page, so there the link uses x-safari-https:// (iOS 17+),
+ *  which hands it to Safari. "Copy link" covers anything older. */
 
 interface Phone { server: string; username: string; password: string; profile_url: string; profile_expires_s: number }
+
+function isHomeScreenApp(): boolean {
+  return window.matchMedia('(display-mode: standalone)').matches
+    || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+}
 
 function CopyRow({ label, value, secret }: { label: string; value: string; secret?: boolean }) {
   const [copied, setCopied] = useState(false);
@@ -110,14 +119,16 @@ export function CalendarCard() {
         <div className="p-4 bg-blue-950/30 border border-blue-900/50 rounded-xl space-y-4">
           <div className="space-y-2">
             <p className="text-sm text-neutral-200">On the iPhone you want to add it to:</p>
-            <a href={phone.profile_url} target="_blank" rel="noopener noreferrer"
+            <a href={isHomeScreenApp() ? `x-safari-https://${window.location.host}${phone.profile_url}` : phone.profile_url}
+              target={isHomeScreenApp() ? undefined : '_blank'} rel="noopener noreferrer"
               className={`${btn} bg-blue-600 hover:bg-blue-500 text-white self-start w-fit`}>
               <Smartphone size={15} /> Install on this iPhone
             </a>
             <p className="text-xs text-neutral-400 leading-relaxed">
-              Opens in Safari and downloads a setup profile. Then open Settings, tap <span className="text-neutral-200">Profile Downloaded</span> and
-              Install. The link works once, for {Math.round(phone.profile_expires_s / 60)} minutes.
+              Opens Safari and downloads a setup profile. Then open Settings, tap <span className="text-neutral-200">Profile Downloaded</span> and
+              Install. The link works for {Math.round(phone.profile_expires_s / 60)} minutes. If Safari doesn’t open, copy the link and paste it into Safari.
             </p>
+            <CopyRow label="Setup link" value={`${window.location.origin}${phone.profile_url}`} />
           </div>
           <div className="space-y-3">
             <p className="text-xs text-neutral-400 leading-relaxed">

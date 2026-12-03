@@ -92,7 +92,7 @@ A new table **`calendar_profiles`**: `user_id` (primary key, FK, `ON DELETE CASC
 - **Add to iPhone** (`POST /api/calendar/phones`):
   1. Creates a calendar password and shows the server (`https://<pi-host>.<tailnet>.ts.net:8000/dav/`, from `TLS_HOST` so it matches the certificate), the username and the password, once.
   2. Also gives a one-time link (`/api/calendar/profile/<code>`) to a **configuration profile** (`.mobileconfig`, payload `com.apple.caldav.account`) with those details. Opened in Safari, it sets up the account in a couple of taps. It's unsigned, so iOS shows "Unverified"; that's fine. Each person's profile has the same identifier, so a new one replaces the old.
-  3. The password is in the file, so the file is only kept in memory, for 5 minutes, and served once. The link needs no login (the code is the secret), because Safari may not have the app's cookie.
+  3. The password is in the file, so the file is only kept in memory, for 5 minutes. It can be opened more than once in that time, because iOS installs profiles only from Safari itself: from the home-screen app the button uses `x-safari-https://` (iOS 17+), and an earlier try in the app's in-app browser (a blank page) would otherwise have used it up. The link needs no login (the code is the secret), because Safari may not have the app's cookie.
 - **Turn off:** `/dav` and the API refuse that person, and the agent gets no `cal_*` tools. Their files are kept, like health.
 - **Account deleted:** the gateway deletes their Radicale folder, and their tokens cascade.
 

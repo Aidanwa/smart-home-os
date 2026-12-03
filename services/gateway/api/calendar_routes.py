@@ -7,7 +7,9 @@
 - A phone signs in with a calendar password: an API token with scope "caldav", which only /dav
   accepts (api/dav_routes.py). It's shown once, and listed and revoked with the other tokens.
 - The iPhone setup profile (.mobileconfig) carries that password, so it's never stored: it's kept
-  in memory for a few minutes under a one-time code, for the phone to open in Safari.
+  in memory for a few minutes under a random code, for the phone to open in Safari. It can be
+  opened again until it expires, because a first try in the wrong place (the home-screen app's
+  in-app browser can't install profiles) would otherwise use it up.
 """
 import os
 import plistlib
@@ -32,7 +34,7 @@ router = APIRouter(prefix="/api/calendar", tags=["Calendar"])
 
 CALENDAR_OFF = "Calendar is turned off for this account (Settings → Account)."
 PROFILE_TTL_S = 300
-_profiles: dict[str, tuple[float, bytes]] = {}  # one-time code → (expires, .mobileconfig)
+_profiles: dict[str, tuple[float, bytes]] = {}  # code → (expires, .mobileconfig)
 
 
 async def browser(request: Request, db: AsyncSession = Depends(get_db)) -> User:
@@ -127,8 +129,8 @@ def _keep_profile(data: bytes) -> str:
 
 @router.post("/phones")
 async def add_phone(body: PhoneIn, request: Request, user: User = Depends(browser), db: AsyncSession = Depends(get_db)):
-    """A new calendar password, returned once, with the server details and a one-time link to the
-    iPhone setup profile."""
+    """A new calendar password, returned once, with the server details and a short-lived link to
+    the iPhone setup profile."""
     if not await calendar_on(db, user.id):
         raise HTTPException(403, CALENDAR_OFF)
     count = await db.scalar(select(func.count()).select_from(ApiToken).where(ApiToken.user_id == user.id))
@@ -152,11 +154,12 @@ async def add_phone(body: PhoneIn, request: Request, user: User = Depends(browse
 
 @router.get("/profile/{code}")
 async def download_profile(code: str):
-    """The iPhone setup profile, once. No login: the code is the secret, and it's opened in Safari
-    (which may not have the app's cookie). It expires after a few minutes."""
-    found = _profiles.pop(code, None)
+    """The iPhone setup profile. No login: the code is the secret, and it's opened in Safari (which
+    may not have the app's cookie). It expires after a few minutes."""
+    found = _profiles.get(code)
     if found is None or found[0] < time.monotonic():
-        raise HTTPException(404, "This setup link has expired or was already used. Make a new one in Settings → Account.")
+        _profiles.pop(code, None)
+        raise HTTPException(404, "This setup link has expired. Make a new one in Settings → Account.")
     return Response(content=found[1], media_type="application/x-apple-aspen-config",
                     headers={"Content-Disposition": 'attachment; filename="Home calendar.mobileconfig"',
                              "Cache-Control": "no-store"})
