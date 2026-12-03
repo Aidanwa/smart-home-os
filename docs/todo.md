@@ -36,7 +36,7 @@ Ideas considered but not built:
 - colour (`xy`/`hue`) in device actions;
 - a run-as switch in the editor;
 - a leaving-home / bedtime check: push "3 lights and the space heater are still on" (presence triggers exist: "Everyone has left" → check → notify);
-- vacation mode: lights on and off at randomized times around sunset while away (build on the "Nobody is home" condition).
+- **Vacation mode** (Aidan, 2026-12-03): one switch that pauses everything home-related while away: routines about the house (lights, schedules, room/motion triggers) and their notifications, so nothing fires or pings for an empty home. Things that aren't about the house (health reminders, birthdays) keep going. To decide: which routines count as "home" (all but `health:*` presets? a per-routine opt-out?), whether it's per person or household, an end date that turns it off by itself, and whether "system down" and security-type alerts should still come through. Optionally, lights on and off at randomized times around sunset so the house looks lived in (build on the "Nobody is home" condition).
 
 ### Sensor history
 
@@ -111,6 +111,10 @@ The gateway records readings, changes, gaps and causes (CLAUDE.md, "History"), b
 - Calendar: self-hosted Radicale (CalDAV) behind the gateway, synced with the iPhone, with assistant tools, birthdays and routine triggers/conditions. Plan: [calendar.md](calendar.md).
 - Wake-on-LAN: "turn on my PC" from the agent or a routine.
 - Pi-hole (already on the Pi): "pause ad blocking for 5 minutes" as an agent tool, plus blocked-query stats.
+
+### To-do list
+
+- **A running to-do list in the app** (Aidan, 2026-12-03): add items quickly, tick them off, and let the assistant add, list, complete and remove them ("add milk to my list", "what's on my list?"). To decide: per person or shared, and whether to keep it in Radicale as CalDAV `VTODO`s, which the iPhone's Reminders app can sync like the calendar does, instead of a new table (a new table needs a migration). Agent tools would follow the calendar's pattern: a short `todo_*` set, with API-token chats only able to add.
 
 ### Digital wardrobe
 
