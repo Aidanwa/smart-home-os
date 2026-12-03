@@ -10,6 +10,8 @@ Who may do what (like health):
 - Every route works on the caller's own calendars: none takes a user id, and admins get nothing extra.
 - Never log event text.
 """
+import json
+import re
 import uuid
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo
@@ -186,16 +188,54 @@ async def put_birthday(body: BirthdayIn, request: Request, caller: Caller = Depe
     return {"result": result, "name": body.name.strip()}
 
 
-class ImportPerson(BaseModel):
-    name: str = Field(max_length=200)
-    birthday: str = Field(max_length=40)
-
-
-class ImportIn(BaseModel):
-    people: list[ImportPerson] = Field(max_length=birthdays.MAX_IMPORT)
+def _people(raw, depth: int = 0) -> list[dict]:
+    """The people in an import, in whatever shape iPhone Shortcuts sent them: a list of
+    {name, birthday}, a list inside a list, one dictionary, a JSON string, or dictionaries as text,
+    one per line (what a Shortcuts list of dictionaries can turn into in a JSON body)."""
+    if depth > 4:
+        return []
+    if isinstance(raw, dict):
+        return [raw] if "name" in raw or "birthday" in raw else []
+    if isinstance(raw, list):
+        return [p for item in raw for p in _people(item, depth + 1)]
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
+            return []
+        try:
+            return _people(json.loads(text), depth + 1)
+        except ValueError:
+            pass
+        out = []
+        for line in text.splitlines():
+            try:
+                out.extend(_people(json.loads(line), depth + 1))
+            except ValueError:
+                continue
+        if not out and text.startswith("{"):
+            try:  # dictionaries run together: {..}{..}
+                out = _people(json.loads("[" + re.sub(r"}\s*{", "},{", text) + "]"), depth + 1)
+            except ValueError:
+                pass
+        return out
+    return []
 
 
 @router.post("/birthdays/import")
-async def import_birthdays(body: ImportIn, request: Request, caller: Caller = Depends(adder)):
-    """From the Contacts Shortcut (docs/iphone-shortcuts.md): adds and updates, never deletes."""
-    return await _run(birthdays.import_many(caller.uid, _tz(request), [p.model_dump() for p in body.people]))
+async def import_birthdays(request: Request, caller: Caller = Depends(adder)):
+    """From the Contacts Shortcut (docs/iphone-shortcuts.md): adds and updates, never deletes.
+    Body: {"people": [{"name": ..., "birthday": "YYYY-MM-DD"}, ...]} (other shapes Shortcuts makes
+    are accepted too; see _people)."""
+    try:
+        raw = await request.json()
+    except ValueError:
+        raise HTTPException(422, 'Send JSON: {"people": [{"name": ..., "birthday": "YYYY-MM-DD"}, ...]}.')
+    found = _people(raw.get("people") if isinstance(raw, dict) and "people" in raw else raw)
+    if not found:
+        shape = type(raw.get("people") if isinstance(raw, dict) else raw).__name__
+        raise HTTPException(422, f'No people found in what was sent (people was a {shape}). '
+                                 'Expected {"people": [{"name": ..., "birthday": "YYYY-MM-DD"}, ...]}.')
+    if len(found) > birthdays.MAX_IMPORT:
+        raise HTTPException(422, f"At most {birthdays.MAX_IMPORT} people at a time.")
+    people = [{"name": str(p.get("name") or "")[:200], "birthday": str(p.get("birthday") or "")[:40]} for p in found]
+    return await _run(birthdays.import_many(caller.uid, _tz(request), people))
