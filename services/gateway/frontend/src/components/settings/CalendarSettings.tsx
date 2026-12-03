@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Check, Copy, Loader2, Smartphone } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuth } from '../../context/AuthContext';
 import { request } from '../../lib/api';
+import { setCalendarEnabled, useCalendarEnabled } from '../../lib/calendar';
 
 /** Per-user calendar (api/calendar_routes.py, docs/calendar.md): a private calendar on the hub,
  *  kept in Radicale, that the iPhone's own Calendar app syncs with over CalDAV. Off by default.
@@ -46,30 +47,16 @@ function CopyRow({ label, value, secret }: { label: string; value: string; secre
 
 export function CalendarCard() {
   const { authenticatedFetch } = useAuth();
-  const [on, setOn] = useState<boolean | null>(null);
+  const on = useCalendarEnabled();
   const [saving, setSaving] = useState(false);
   const [adding, setAdding] = useState(false);
   const [phone, setPhone] = useState<Phone | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
-    authenticatedFetch('/api/calendar/enabled')
-      .then(r => (r.ok ? r.json() : null))
-      .then(p => { if (p && !cancelled) setOn(p.enabled === true); })
-      .catch(() => { /* stays disabled; the rest of Settings still works */ });
-    return () => { cancelled = true; };
-  }, [authenticatedFetch]);
-
   const setEnabled = async (next: boolean) => {
     setSaving(true);
-    const ok = await request(next ? 'turn the calendar on' : 'turn the calendar off', () => authenticatedFetch('/api/calendar/enabled', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: next }),
-    }));
+    const ok = await setCalendarEnabled(next);
     setSaving(false);
-    if (!ok) return;
-    setOn(next);
-    if (!next) setPhone(null);
+    if (ok && !next) setPhone(null);
   };
 
   const addPhone = async () => {

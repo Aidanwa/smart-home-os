@@ -94,6 +94,22 @@ class GatewayClient:
             parts.append(f"{p['username']} {'home' if p['home'] else 'away'}" + (f" (for {since})" if since else ""))
         return f"Presence (from phones): {', '.join(parts)}\n" if parts else ""
 
+    async def calendar_today(self, user_id: str) -> str:
+        """One line of today's events for the system prompt (titles and times only, never notes).
+        Only called for people who let the assistant use their calendar (Settings → Agent)."""
+        try:
+            res = await self.client.get("/api/calendar/events", params={"days": 1},
+                                        cookies=self._mint_user_context_cookie(user_id))
+            if res.status_code != 200:
+                return ""
+            found = res.json().get("events", [])
+        except Exception as e:
+            logger.warning(f"Couldn't load today's calendar for the prompt: {type(e).__name__}")
+            return ""
+        parts = [("all day" if e.get("all_day") else e["start"][11:16]) + " " + e.get("title", "") for e in found[:10]]
+        more = f" (+{len(found) - 10} more)" if len(found) > 10 else ""
+        return ("Calendar today: " + "; ".join(parts) + more) if parts else "Calendar today: nothing."
+
     async def _units_line(self, user_id: str) -> str:
         """Device temperatures are °C (Z2M native); say which unit this user reads (Settings → Account)."""
         try:

@@ -151,6 +151,32 @@ In Get Contents of URL, `samples` is an **Array** field whose items are **Dictio
 
 The general form is `{"samples": [{"metric": "...", "value": 123, "start": "<ISO time>", "label": "...", "key": "..."}]}`. Only `metric` and `value` are required; `start` defaults to now, and a `key` makes a resend replace the earlier value. Units are kg, metres, m/s, mg and minutes. `GET /api/health/metrics` (in the app) lists every metric.
 
+## 7. Calendar
+
+Your calendar syncs with the Calendar app on its own once the account is added (Settings → Connections → **Calendar** → Add to iPhone), so most of it needs no Shortcut: Siri adds events to it like to any other calendar. Tokens can **add** events and birthdays but never read them back.
+
+### Import birthdays from Contacts
+
+Copies every contact's birthday into your **Birthdays** calendar, each as a yearly all-day event with reminders a week before and on the day (at 9:00). Run it again whenever you like: people already there are updated, never duplicated, and their notes and reminders are kept. It never deletes anything.
+
+New Shortcut, named **Send birthdays to the house**:
+
+1. **Find All Contacts** (no filter; turn Limit off).
+2. **Repeat with Each** item in *Contacts*. Inside the repeat:
+   1. **If** *Repeat Item* → **Birthday** has any value:
+      1. **Format Date**: *Repeat Item* → Birthday, Date Format Custom, `yyyy-MM-dd`. (A contact saved without a year comes through as 1604 or this year; the hub treats both as "year unknown".)
+      2. **Dictionary** with two Text keys: `name` = *Repeat Item* → Name, `birthday` = *Formatted Date*.
+      3. **Add to Variable** *People*.
+   2. **End If**.
+3. **End Repeat**.
+4. **Get Contents of URL**:
+   - URL: `https://<pi-host>.<tailnet>.ts.net:8000/api/calendar/birthdays/import`
+   - Method: POST, header `Authorization` = `Bearer shos_…`
+   - Request Body: JSON, one key `people`, type **Array**, value the variable *People*.
+5. **Show Result** (optional): it answers with how many were added, updated and unchanged, and the names whose date couldn't be read.
+
+The birthday's title is "<name>’s birthday". To change one later, edit it in the Calendar app, or ask the assistant (with Settings → Agent → Calendar on): "Sam's birthday is the 5th, not the 4th", "remember Sam wants a Kindle".
+
 ## Troubleshooting
 
 - **401 "API token not recognised"**: the token was revoked or mistyped. Check there's exactly one space after `Bearer`.

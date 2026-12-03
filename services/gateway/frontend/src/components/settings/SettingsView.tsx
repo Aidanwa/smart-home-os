@@ -7,6 +7,7 @@ import { MemorySettings } from './MemorySettings';
 import { AccountSettings } from './AccountSettings';
 import { NotificationSettings } from './NotificationSettings';
 import { ApiTokenSettings } from './ApiTokenSettings';
+import { CalendarCard } from './CalendarSettings';
 import { PresenceSettings } from './PresenceSettings';
 import { AdminSettings } from './AdminSettings';
 import { Loader2 } from 'lucide-react';
@@ -185,6 +186,7 @@ export function SettingsView() {
             </div>
           </div>
         </div>
+        <CalendarCard />
         <ApiTokenSettings />
         </div>
       )}

@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from shared.database.core import AsyncSessionLocal
-from shared.database.models import HealthProfile, UserPreference, UserSecret
+from shared.database.models import CalendarProfile, HealthProfile, UserPreference, UserSecret
 from providers.openai import OpenAIProvider
 from providers.base import BaseLLMProvider
 from shared.security import decrypt_secret
@@ -40,6 +40,21 @@ async def health_access(user_id: str) -> bool:
         return on is True and settings.get("health_access") is True
     except Exception as e:
         logger.warning(f"Couldn't read the health access setting: {e}")
+        return False
+
+
+async def calendar_access(user_id: str) -> bool:
+    """Whether this user lets the assistant use their calendar (Settings → Agent), and only while
+    calendar is on for them (Settings → Connections). Off by default. The gateway enforces the same."""
+    try:
+        async with AsyncSessionLocal() as session:
+            uid = uuid.UUID(user_id)
+            settings = await session.scalar(
+                select(UserPreference.agent_settings).where(UserPreference.user_id == uid)) or {}
+            on = await session.scalar(select(CalendarProfile.enabled).where(CalendarProfile.user_id == uid))
+        return on is True and settings.get("calendar_access") is True
+    except Exception as e:
+        logger.warning(f"Couldn't read the calendar access setting: {e}")
         return False
 
 

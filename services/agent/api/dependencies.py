@@ -8,6 +8,7 @@ from tools.spotify_service import SpotifyService
 from tools.gateway_api import GatewayClient
 from tools.routines_api import RoutineTools
 from tools.health_api import HealthTools
+from tools.calendar_api import CalendarTools
 from core.memory import MemoryManager
 from tools.weather_service import WeatherService
 from shared.database.core import get_db
@@ -28,6 +29,7 @@ weather_service = WeatherService()
 spotify_service = SpotifyService()
 routine_tools = RoutineTools(gateway_client)
 health_tools = HealthTools(gateway_client)
+calendar_tools = CalendarTools(gateway_client)
 
 # Voice Services
 try:
@@ -99,13 +101,22 @@ TOOL_REGISTRY = {
     "health_log": health_tools.health_log,
     "health_workout": health_tools.health_workout,
     "health_exercise": health_tools.health_exercise,
+
+    # calendar (offered only if the user turned on calendar access; see tools/calendar_api.py)
+    "cal_list": calendar_tools.cal_list,
+    "cal_add": calendar_tools.cal_add,
+    "cal_update": calendar_tools.cal_update,
+    "cal_delete": calendar_tools.cal_delete,
+    "cal_birthday": calendar_tools.cal_birthday,
 }
 
 # Routine runs ("ask the agent" actions) must not edit routines (a routine could rewrite itself)
 # or the user's long-term memory.
 # They mustn't record health data either (nobody said it happened); health_get stays, for recaps.
+# The calendar is read-only there too (cal_list stays, for briefings).
 ROUTINE_RUN_EXCLUDED_TOOLS = frozenset({"update_memory", "rt_save", "rt_enable", "rt_run", "rt_delete", "rt_format", "rt_list",
-                                        "health_log", "health_workout"})
+                                        "health_log", "health_workout",
+                                        "cal_add", "cal_update", "cal_delete", "cal_birthday"})
 ROUTINE_RUN_NOTE = (
     "\n\nYou are running unattended as part of the routine '{routine}'. Nobody is reading or listening "
     "and nobody can answer questions: act on the instruction with the tools, or say briefly why you didn't."

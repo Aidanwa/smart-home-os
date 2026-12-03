@@ -1,7 +1,7 @@
 """CalDAV for phones: /dav/* is passed through to Radicale (docs/calendar.md, calendars/radicale.py).
 
 - Login is HTTP Basic with a calendar password (an API token with scope "caldav", made in
-  Settings → Account → Calendar). The password alone identifies the person; the user name is only
+  Settings → Connections → Calendar). The password alone identifies the person; the user name is only
   a label, so renaming an account doesn't break a phone. Nothing else logs in here: not the
   browser's cookie, not a full API token.
 - The person must have calendar turned on (calendar_profiles.enabled).
@@ -75,7 +75,7 @@ async def _caller(request: Request) -> User | Response:
         await asyncio.sleep(FAILED_LOGIN_DELAY_S)
         return _challenge()
     if not on:
-        return Response(status_code=403, content="Calendar is turned off for this account (Settings → Account).")
+        return Response(status_code=403, content="Calendar is turned off for this account (Settings → Connections).")
     return user
 
 

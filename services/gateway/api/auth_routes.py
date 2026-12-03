@@ -226,9 +226,10 @@ async def get_preferences(current_user: User = Depends(get_current_user), db: As
     prefs = result.scalar_one_or_none()
     return prefs or {"ui_settings": {}, "agent_settings": {}}
 
-# Whether the assistant may use your health numbers: only you, in the browser, can change it
-# (not an API token, and not the assistant itself). api/health_routes.py enforces it.
-BROWSER_ONLY_AGENT_SETTINGS = ("health_access",)
+# Whether the assistant may use your health numbers or your calendar: only you, in the browser, can
+# change it (not an API token, and not the assistant itself). api/health_routes.py and
+# api/calendar_event_routes.py enforce it.
+BROWSER_ONLY_AGENT_SETTINGS = ("health_access", "calendar_access")
 
 
 @platform_router.put("/preferences")
@@ -236,7 +237,7 @@ async def update_preferences(request: PreferenceUpdateRequest, http: Request, cu
     if request.agent_settings and any(k in request.agent_settings for k in BROWSER_ONLY_AGENT_SETTINGS):
         cookie = http.cookies.get("access_token")
         if not cookie or token_source(cookie) is not None:
-            raise HTTPException(status_code=403, detail="Health access for the assistant can only be changed in the app.")
+            raise HTTPException(status_code=403, detail="The assistant's access to your health and calendar can only be changed in the app.")
     result = await db.execute(select(UserPreference).where(UserPreference.user_id == current_user.id))
     prefs = result.scalar_one()
     

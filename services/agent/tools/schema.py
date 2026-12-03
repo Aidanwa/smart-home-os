@@ -1,6 +1,6 @@
 from typing import List, Dict, Any
 
-def get_agent_tools(has_spotify: bool = False, health: bool = False) -> List[Dict[str, Any]]:
+def get_agent_tools(has_spotify: bool = False, health: bool = False, calendar: bool = False) -> List[Dict[str, Any]]:
     """
     Returns the dynamic list of tools available to the LLM agent.
     Conditionally injects Spotify tools if the user has linked their account, and the health tools
@@ -308,7 +308,86 @@ def get_agent_tools(has_spotify: bool = False, health: bool = False) -> List[Dic
     if health:
         tools.extend(health_tools())
 
+    if calendar:
+        tools.extend(calendar_tools())
+
     return tools
+
+
+def calendar_tools() -> List[Dict[str, Any]]:
+    """The user's own calendar (offered only if they turned on calendar access; tools/calendar_api.py)."""
+    s, n = "string", ["string", "null"]
+    t = 'Local time: "YYYY-MM-DD" (all-day) or "YYYY-MM-DDTHH:MM".'
+    edit_fields = {
+        "title": {"type": n},
+        "start": {"type": n, "description": t},
+        "end": {"type": n, "description": "Last day for all-day events. Null: keep the length."},
+        "all_day": {"type": ["boolean", "null"]},
+        "calendar": {"type": n, "description": "Calendar name; null = Personal (add) or unchanged (update)."},
+        "repeat": {"type": n, "description": "RRULE, e.g. FREQ=WEEKLY;BYDAY=TU or FREQ=MONTHLY;BYMONTHDAY=1. Update: NONE stops it."},
+        "location": {"type": n},
+        "notes": {"type": n, "description": "Replaces the notes (update: \"\" clears)."},
+        "alert_min": {"type": ["integer", "null"], "description": "Alert this many minutes before (all-day: whole days before, at 9:00). Update: -1 removes."},
+    }
+    add_props = {"title": {"type": s}, "start": {"type": s, "description": t}, "all_day": {"type": "boolean"},
+                 **{k: v for k, v in edit_fields.items() if k not in ("title", "start", "all_day")}}
+    upd_props = {"id": {"type": s}, "occurrence": {"type": n, "description": "Only this occurrence of a repeating event (its occurrence value)."},
+                 **edit_fields}
+    return [
+        {
+            "name": "cal_list",
+            "description": "The user's calendar events (repeating ones as occurrences, with id and occurrence). "
+                           "Birthdays are in the Birthdays calendar, with 'turns' = age.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "start": {"type": n, "description": "Null = today. " + t},
+                    "end": {"type": n, "description": "Null = 7 days after start. A date includes that day."},
+                    "calendar": {"type": n, "description": "One calendar's name, or null for all."},
+                    "query": {"type": n, "description": "Text to find in title, place or notes."},
+                },
+                "required": ["start", "end", "calendar", "query"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "cal_add",
+            "description": "Add an event to the user's calendar.",
+            "parameters": {"type": "object", "properties": add_props, "required": list(add_props), "additionalProperties": False},
+        },
+        {
+            "name": "cal_update",
+            "description": "Change an event (id from cal_list). Null fields stay as they are.",
+            "parameters": {"type": "object", "properties": upd_props, "required": list(upd_props), "additionalProperties": False},
+        },
+        {
+            "name": "cal_delete",
+            "description": "Delete an event, or with scope 'this' one occurrence of a repeating one. "
+                           "Ask before deleting all of a repeating event.",
+            "parameters": {
+                "type": "object",
+                "properties": {"id": {"type": s}, "occurrence": {"type": n}, "scope": {"type": s, "enum": ["this", "all"]}},
+                "required": ["id", "occurrence", "scope"],
+                "additionalProperties": False,
+            },
+        },
+        {
+            "name": "cal_birthday",
+            "description": "Add or update someone's birthday (yearly, reminders a week before and on the day). "
+                           "Gift ideas go in notes, which replace the old ones: read them with cal_list first.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": s},
+                    "date": {"type": s, "description": "MM-DD"},
+                    "year": {"type": ["integer", "null"], "description": "Birth year, if known."},
+                    "notes": {"type": n, "description": "Null leaves the notes as they are."},
+                },
+                "required": ["name", "date", "year", "notes"],
+                "additionalProperties": False,
+            },
+        },
+    ]
 
 
 def health_tools() -> List[Dict[str, Any]]:

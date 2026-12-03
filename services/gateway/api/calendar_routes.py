@@ -1,6 +1,6 @@
 """Calendar settings (/api/calendar): the per-person switch and setting up a phone (docs/calendar.md).
 
-- Off for everyone until they turn it on (Settings → Account). Turning it on makes their folder in
+- Off for everyone until they turn it on (Settings → Connections). Turning it on makes their folder in
   Radicale, with Personal and Birthdays calendars. Turning it off keeps their events; phones stop
   syncing until it's back on.
 - Everything here is browser-only: not the assistant, not an API token.
@@ -32,7 +32,7 @@ from shared.database.models import ApiToken, CalendarProfile, User
 
 router = APIRouter(prefix="/api/calendar", tags=["Calendar"])
 
-CALENDAR_OFF = "Calendar is turned off for this account (Settings → Account)."
+CALENDAR_OFF = "Calendar is turned off for this account (Settings → Connections)."
 PROFILE_TTL_S = 300
 _profiles: dict[str, tuple[float, bytes]] = {}  # code → (expires, .mobileconfig)
 
@@ -159,7 +159,7 @@ async def download_profile(code: str):
     found = _profiles.get(code)
     if found is None or found[0] < time.monotonic():
         _profiles.pop(code, None)
-        raise HTTPException(404, "This setup link has expired. Make a new one in Settings → Account.")
+        raise HTTPException(404, "This setup link has expired. Make a new one in Settings → Connections → Calendar.")
     return Response(content=found[1], media_type="application/x-apple-aspen-config",
                     headers={"Content-Disposition": 'attachment; filename="Home calendar.mobileconfig"',
                              "Cache-Control": "no-store"})

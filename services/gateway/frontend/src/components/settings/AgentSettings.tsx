@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { Bot, Globe, HeartPulse, KeyRound, Server } from 'lucide-react';
+import { Bot, CalendarDays, Globe, HeartPulse, KeyRound, Server } from 'lucide-react';
 import { toast } from 'sonner';
 import { request } from '../../lib/api';
 import { useHealthEnabled } from '../../lib/health';
+import { useCalendarEnabled } from '../../lib/calendar';
 
 // Pre-configured models mapping for future expansion
 const PROVIDER_MODELS: Record<string, string[]> = {
@@ -22,6 +23,8 @@ export function AgentSettings() {
   const [webSearch, setWebSearch] = useState(false);
   const [healthAccess, setHealthAccess] = useState(false);
   const healthOn = useHealthEnabled() === true;
+  const [calendarAccess, setCalendarAccess] = useState(false);
+  const calendarOn = useCalendarEnabled() === true;
   const [hasCustomKey, setHasCustomKey] = useState(false);
   const [apiKey, setApiKey] = useState('');
   
@@ -43,6 +46,7 @@ export function AgentSettings() {
           
           setWebSearch(agentPrefs.web_search === true);
           setHealthAccess(agentPrefs.health_access === true);
+          setCalendarAccess(agentPrefs.calendar_access === true);
 
           // Read explicitly from the JSONB data
           if (agentPrefs.has_custom_api_key !== undefined) setHasCustomKey(agentPrefs.has_custom_api_key);
@@ -101,6 +105,8 @@ export function AgentSettings() {
             web_search: webSearch,
             // Only while health is on (Settings → Account); otherwise it stays as it was.
             ...(healthOn ? { health_access: healthAccess } : {}),
+            // Only while the calendar is on (Settings → Connections).
+            ...(calendarOn ? { calendar_access: calendarAccess } : {}),
           }
         })
       }));
@@ -191,6 +197,28 @@ export function AgentSettings() {
                 aria-label="Health data"
                 checked={healthAccess}
                 onChange={() => setHealthAccess(!healthAccess)}
+              />
+              <div className="w-9 h-5 bg-neutral-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-neutral-300 after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-500"></div>
+            </label>
+          </div>
+        )}
+
+        {calendarOn && (
+          <div className="p-4 bg-neutral-950 border border-neutral-800 rounded-xl flex items-center gap-3">
+            <div className="w-8 h-8 shrink-0 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center">
+              <CalendarDays size={14} className="text-neutral-400" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-sm font-medium text-neutral-200">Calendar</h3>
+              <p className="text-xs text-neutral-500">Lets the assistant read your calendar (events, birthdays and their notes), add and change events, and save birthdays and gift ideas. What it reads goes to OpenAI with your question. Siri and Shortcuts can only add, not read.</p>
+            </div>
+            <label className="relative inline-flex items-center cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                className="sr-only peer"
+                aria-label="Calendar"
+                checked={calendarAccess}
+                onChange={() => setCalendarAccess(!calendarAccess)}
               />
               <div className="w-9 h-5 bg-neutral-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-neutral-300 after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-500"></div>
             </label>

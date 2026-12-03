@@ -1,6 +1,6 @@
 # Calendar: design plan
 
-Status: **phase 1 deployed** (2026-12-03; not yet tried with a real iPhone). Phases 2–4 are still plans. Day-to-day reference: CLAUDE.md, "Calendar".
+Status: **phases 1–3 built** (2026-12-03; phase 1 deployed and working with an iPhone). Phase 4 is still a plan. Day-to-day reference: CLAUDE.md, "Calendar".
 
 ## Goals
 
@@ -81,13 +81,13 @@ The Radicale user name is the hub user's **id** (a UUID), not their username. Re
 Add a `scope` column to `api_tokens` (`null` = full API access as today, `"caldav"` = calendar only), so calendar passwords reuse the existing hashing, prefix display and revoking.
 - `core/api_tokens.resolve()` returns the scope.
 - `get_current_user` refuses `caldav` tokens, and `/dav` accepts only `caldav` tokens. Each one is useless in the other's place.
-- Settings → Account → API tokens lists them with a "Calendar" label.
+- Settings → Connections → API tokens lists them as "Calendar password".
 
 ### Turning it on (per person, off by default, like health)
 
 A new table **`calendar_profiles`**: `user_id` (primary key, FK, `ON DELETE CASCADE`), `enabled`, `created_at`.
 
-**Settings → Account → Calendar** (browser session only):
+**Settings → Connections → Calendar** (browser session only):
 - **Turn on:** one request to Radicale as the person, which creates their folder with "Personal" and "Birthdays" (`predefined_collections`). If Radicale doesn't answer, it stays off (503).
 - **Add to iPhone** (`POST /api/calendar/phones`):
   1. Creates a calendar password and shows the server (`https://<pi-host>.<tailnet>.ts.net:8000/dav/`, from `TLS_HOST` so it matches the certificate), the username and the password, once.
@@ -110,61 +110,66 @@ Adds `calendar_profiles` and `api_tokens.scope`. Follow the CLAUDE.md migration 
 
 ## Phase 2: Gateway calendar API and assistant tools
 
-### Gateway client (`calendars/client.py`)
+Built 2026-12-03.
 
-The package is `calendars`: a top-level `calendar` package would shadow the standard library's `calendar` module. Phase 1 already has `calendars/radicale.py` (raw requests as a person, setting up and deleting folders).
+### Gateway (`calendars/events.py`)
 
-- Uses the `caldav` library against `RADICALE_URL` with `X-Remote-User` set to the user, so Radicale's rights apply to the hub's own calls too.
-- Uses `icalendar` to build and read events, and `recurring-ical-events` to expand repeats. Only a window is ever expanded (at most 400 days), never "all occurrences".
-- New dependencies: `uv add caldav icalendar recurring-ical-events --package gateway`.
-- **Times:** each event keeps its own `TZID`. The API speaks local ISO times in the home profile's time zone. All-day events are `DATE` values, never midnight.
-- **Updates** send `If-Match: <etag>`. On `412` (changed on the phone meanwhile), the client re-reads, re-applies the change and tries once more.
-- **Event ids** are the iCalendar `UID`. One occurrence of a repeating event is `UID` + `RECURRENCE-ID`.
+- Talks to Radicale with plain CalDAV requests as the person (`calendars/radicale.py`, `X-Remote-User`), so Radicale's rights apply to the hub's own calls too. No `caldav` library: it pulls in lxml, which is heavy for the Pi.
+- `icalendar` builds and reads events, and `recurring-ical-events` expands repeats. A listing asks Radicale for the events in the window (`calendar-query` with a `time-range`), then expands only that window (at most 400 days).
+- The package is `calendars`: a top-level `calendar` package would shadow the standard library's `calendar` module.
+- **Times:** the API speaks local times in the home profile's time zone: `YYYY-MM-DD` for all-day events, `YYYY-MM-DDTHH:MM` otherwise. Events are stored with a `TZID` and a `VTIMEZONE`. An all-day event's `end` in the API is its last day (iCalendar's `DTEND` is the day after).
+- **Event ids** are the iCalendar `UID`, found with a `UID` text-match. One occurrence of a repeating event is `UID` + `occurrence` (its original start). Changing one occurrence writes an override (`RECURRENCE-ID`). Deleting one adds an `EXDATE`. An occurrence the rule never produces is refused, so a typo can't add a stray copy.
+- **Updates** send `If-Match: <etag>`. On `412` (changed on a phone meanwhile), it re-reads, redoes the change and tries once more. Moving to another calendar writes the new file, then deletes the old one.
+- **Alerts** are `VALARM`s, so the phone gives them itself. For an all-day event, an alert goes off at 9:00 on the day, or whole days before.
 
-### Routes (`api/calendar_routes.py`)
+### Routes (`api/calendar_event_routes.py`)
 
 | Route | Who |
 |---|---|
-| `GET /api/calendar/calendars` | own calendars |
-| `GET /api/calendar/events?start=&end=&calendar=&q=` | own events, occurrences in the window |
-| `POST /api/calendar/events` | own; `repeat` is an RRULE string, checked by `icalendar` |
-| `PATCH /api/calendar/events/{uid}?occurrence=` | only the non-null fields change |
-| `DELETE /api/calendar/events/{uid}?scope=this\|all&occurrence=` | |
-| `GET/PUT /api/calendar/enabled`, `POST /api/calendar/phones` (built in phase 1) | browser only |
+| `GET /api/calendar/calendars` | reader |
+| `GET /api/calendar/events?start=&end=&days=&calendar=&q=` | reader; default today and the next 7 days |
+| `POST /api/calendar/events` | adder; `repeat` is an RRULE, `alerts` minutes before |
+| `PATCH /api/calendar/events/{uid}` | reader; `occurrence` for one occurrence; null fields stay; `repeat: "NONE"` stops repeating |
+| `DELETE /api/calendar/events/{uid}?scope=this\|all&occurrence=` | reader |
+| `GET /api/calendar/birthdays?days=` | reader |
+| `PUT /api/calendar/birthdays` | adder (an API token can't change notes) |
+| `POST /api/calendar/birthdays/import` | adder |
 
-- **Reads** need the browser session or the assistant (when allowed, below).
-- **API tokens** can only **add** events, as with health's `POST /samples`. That's enough for a Shortcut.
-- **Privacy:** every query is for the logged-in user, no route takes a user id, and admins get nothing extra. Never log titles, locations or notes.
+- **Reader:** the browser session, or the assistant when that person turned on `agent_settings.calendar_access` (Settings → Agent, shown only while calendar is on; browser-only, in `BROWSER_ONLY_AGENT_SETTINGS`).
+- **Adder:** also an API token, which can't read anything back, like health's `POST /samples`.
+- Everything needs calendar on for that person. Every query is for the logged-in user, no route takes a user id, and admins get nothing extra. Never log titles, places or notes.
 
-### Assistant
+### Assistant (`services/agent/tools/calendar_api.py`)
 
-- **Switch:** `agent_settings.calendar_access`, off by default, shown in Settings → Agent only while calendar is on. Add it to `BROWSER_ONLY_AGENT_SETTINGS`. Event text goes to OpenAI, so it's opt-in per person.
-- **Tools:** four tools in `tools/schema.py` and `TOOL_REGISTRY`, offered only when the switch is on (the same check as `health_access` in `provider_factory.py`).
+Five tools, offered only while `calendar_access` is on (`core/provider_factory.calendar_access`, read for every message):
 
-| Tool | Args (strict; nullable ones listed as required) |
+| Tool | Args |
 |---|---|
-| `cal_list` | `start`, `end`, `calendar` \| null, `query` \| null |
-| `cal_add` | `title`, `start`, `end` \| null, `all_day`, `calendar` \| null, `repeat` \| null, `location` \| null, `notes` \| null, `alert_min` \| null |
-| `cal_update` | `id`, `occurrence` \| null, then every `cal_add` field as nullable |
-| `cal_delete` | `id`, `occurrence` \| null, `scope` (`this` \| `all`) |
+| `cal_list` | `start`, `end`, `calendar`, `query` (all nullable) |
+| `cal_add` | `title`, `start`, `all_day`, then nullable `end`, `calendar`, `repeat`, `location`, `notes`, `alert_min` |
+| `cal_update` | `id`, nullable `occurrence`, then every `cal_add` field as nullable (`alert_min: -1` removes alerts) |
+| `cal_delete` | `id`, `occurrence` (nullable), `scope` (`this` \| `all`) |
+| `cal_birthday` | `name`, `date` (`MM-DD`), `year` (nullable), `notes` (nullable: unchanged) |
 
-- **Prompt hints:** the system prompt gets one line, today's events as times and titles, or "nothing today". It also gets the local time zone. Descriptions stay short. One prompt rule: confirm before deleting a whole repeating series.
-- **API-token chats** (Siri through the hub Shortcut) get `cal_add` only, matching how health keeps reads away from tokens. Revisit if "what's on today" from Siri is missed. The iPhone's own Siri can read the calendar natively anyway.
-- **Routine "ask the agent" runs** get `cal_list` only.
+- **Prompt:** the system prompt gets one line of today's events, as times and titles only (`GatewayClient.calendar_today`). Everything else comes through `cal_list`. `cal_delete`'s description asks the model to confirm before deleting a whole repeating series.
+- **Token cost:** the five schemas add about 1,000 tokens to each message while calendar access is on.
+- **API-token chats** (Siri through the hub Shortcut) get `cal_add` and `cal_birthday` only, and no today line (`TOKEN_HIDDEN_TOOLS`). The iPhone's own Siri reads the calendar natively anyway.
+- **Routine "ask the agent" runs** get `cal_list` only (`ROUTINE_RUN_EXCLUDED_TOOLS`).
 
-## Phase 3: Birthdays
+## Phase 3: Birthdays (`calendars/birthdays.py`)
 
-- **Storage:** yearly all-day events (`RRULE:FREQ=YEARLY`) in the "Birthdays" calendar.
-  - Known birth year: `DTSTART` is the birth date, so the age can be worked out.
-  - Unknown year: `DTSTART` is this year, and `X-SHOS-NO-YEAR:1` is set.
-  - Gift ideas and notes go in `DESCRIPTION`. "Remember Sam wants a Kindle" → `cal_update` appends to Sam's notes.
-- **Reminders are `VALARM`s, so the iPhone alerts by itself**, even if the hub is down. New birthdays get default alerts (a week before, and 9:00 on the day), which you can change per person. The hub doesn't send its own pushes for them.
-- **Contacts import:** an iPhone Shortcut ("Find Contacts where Birthday is not empty", then `POST /api/calendar/birthdays/import` with a list of name and date) adds or updates events.
-  - The `UID` is derived from the contact's name, so running it again updates rather than duplicates.
-  - It never deletes. That needs an API-token write route (allowed, add-only).
-  - Document it in [iphone-shortcuts.md](iphone-shortcuts.md).
-- **Assistant:** "whose birthday is next?" is just `cal_list` on the Birthdays calendar.
-- **Optional house touch:** a routine condition "a Birthdays event today" plus a colour on a lamp. This comes free with phase 4.
+Built 2026-12-03.
+
+- **Storage:** yearly all-day events in the Birthdays calendar, titled "<name>’s birthday".
+  - Each one's `UID` comes from the name (`BDAY-` + a hash), so adding someone again, by the assistant or by the Contacts import, updates them instead of making a copy.
+  - `DTSTART` is last year's date, so this year's birthday always shows.
+  - A known birth year goes in `X-SHOS-BIRTH-YEAR`, and listings then add `turns`. iOS's year-less 1604, and any year from this year on (Shortcuts may fill in the current year), count as unknown.
+  - 29 February repeats on the last day of February (`BYMONTH=2;BYMONTHDAY=-1`), so it isn't skipped in other years.
+- **Notes** hold gift ideas: `cal_birthday`'s `notes` replace them, and the assistant reads them first with `cal_list`.
+- **Reminders are `VALARM`s, so the iPhone alerts by itself**, even if the hub is down. New birthdays get a week before and the day, both at 9:00. They can be changed in the Calendar app.
+- **Contacts import:** an iPhone Shortcut ([iphone-shortcuts.md](iphone-shortcuts.md), section 7) sends every contact's name and birthday to `POST /api/calendar/birthdays/import`. It adds and updates, never deletes, and never touches notes or reminders already there. It handles at most 2,000 people per run.
+- If the Birthdays calendar was deleted on a phone, adding a birthday makes it again (`MKCALENDAR`).
+- **Optional house touch:** a routine condition "a Birthdays event today" plus a colour on a lamp. This comes with phase 4.
 
 ## Phase 4: Routines
 

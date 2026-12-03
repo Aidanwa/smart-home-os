@@ -7,7 +7,6 @@ import { setTempUnit, useTempUnit } from '../../lib/tempUnit';
 import { setCardStyle, useCardStyle } from '../../lib/cardStyle';
 import { setHealthEnabled, useHealthEnabled } from '../../lib/health';
 import { setUnits, useUnits } from '../../lib/units';
-import { CalendarCard } from './CalendarSettings';
 
 /** Per-user units, in one card. Temperature (lib/tempUnit): device cards, the routine editor,
  *  device settings, the assistant and notifications with live values follow it; devices
@@ -213,8 +212,6 @@ export function AccountSettings() {
       <CardStyleCard />
 
       <HealthCard />
-
-      <CalendarCard />
 
       {/* Disconnect Session */}
       <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">

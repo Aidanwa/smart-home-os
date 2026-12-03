@@ -18,6 +18,8 @@ dependencies = [
     "httpx>=0.28.1",
     "astral>=3.2",
     "http-ece>=1.2.1",
+    "icalendar>=7.3.2",
+    "recurring-ical-events>=3.8.2",
 ]
 
 [tool.uv.sources]
