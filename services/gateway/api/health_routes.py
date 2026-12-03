@@ -8,7 +8,7 @@ Privacy rules (CLAUDE.md, Health):
 - Health is off for everyone until they turn it on (Settings → Account, PUT /enabled, browser only).
   While it's off, everything here is refused except /enabled and deleting everything.
 - Adding readings (POST /samples) also accepts an API token, which can't read anything back.
-- Photos, the profile, scale claims and deleting everything are browser-only.
+- Photos, the profile, scale claims, the export and deleting everything are browser-only.
 - Never log values.
 """
 import uuid
@@ -17,13 +17,16 @@ from datetime import date, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import delete, func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_session_user
 from core.security import token_source
-from health import drinks as drink_list, lifts, outside, photos, scale, tasks as daily_tasks
+from health import (drinks as drink_list, export, lifts, outside, photos, rest_timer, scale, tasks as daily_tasks,
+                    templates as workout_templates)
 from health.crypto import decrypt_text, encrypt_text
 from health.exercises import CATEGORIES, DEFAULTS, EQUIPMENT, KINDS, MUSCLES
 from health.metrics import GOALS, METRICS
@@ -282,6 +285,49 @@ async def write_drinks(body: DrinksIn, caller: Caller = Depends(app_only), db: A
     return {"drinks": cleaned}
 
 
+class TemplateExerciseIn(BaseModel):
+    exercise_id: uuid.UUID
+    sets: int | None = Field(None, ge=0, le=20)
+
+
+class TemplateIn(BaseModel):
+    id: str | None = Field(None, max_length=40)
+    name: str = Field(min_length=1, max_length=40)
+    exercises: list[TemplateExerciseIn] = Field(max_length=workout_templates.MAX_EXERCISES)
+
+
+class TemplatesIn(BaseModel):
+    templates: list[TemplateIn] = Field(max_length=workout_templates.MAX_TEMPLATES)
+
+
+async def _templates_out(db: AsyncSession, caller: Caller, p: HealthProfile | None) -> dict:
+    known = {str(e.id) for e in await _exercises(db, caller.id)}
+    return {"templates": workout_templates.of(p, known)}
+
+
+@router.get("/templates")
+async def read_templates(caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    """Your saved workouts: a name and exercises (with how many sets to start with). None built in."""
+    return await _templates_out(db, caller, await get_profile(db, caller.id))
+
+
+@router.put("/templates")
+async def write_templates(body: TemplatesIn, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    """Replace the list."""
+    known = {str(e.id) for e in await _exercises(db, caller.id)}
+    try:
+        cleaned = workout_templates.check([t.model_dump(mode="json") for t in body.templates], known)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    p = await get_profile(db, caller.id)
+    if p is None:
+        p = HealthProfile(user_id=caller.id, enabled=True)
+        db.add(p)
+    p.workout_templates = cleaned
+    await db.commit()
+    return await _templates_out(db, caller, p)
+
+
 @router.get("/today")
 async def today_status(request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db),
                        days: int = Query(7, ge=1, le=60)):
@@ -359,6 +405,15 @@ class DayIn(BaseModel):
     speed_unit: str = "m/s"
     step_length: float | None = None
     length_unit: str = "m"
+    # Last night, from the Health app's Sleep data: when it started and ended (ISO 8601 with an
+    # offset). Saved as time in bed for the day it ends.
+    sleep_start: datetime | None = None
+    sleep_end: datetime | None = None
+
+    @field_validator("sleep_start", "sleep_end", mode="before")
+    @classmethod
+    def _blank_time(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
 
     @field_validator("steps", "walking_distance", "flights", "walking_speed", "step_length", mode="before")
     @classmethod
@@ -372,8 +427,9 @@ class DayIn(BaseModel):
 
 @router.post("/day")
 async def post_day(body: DayIn, request: Request, caller: Caller = Depends(logger_), db: AsyncSession = Depends(get_db)):
-    """Set one day's totals (steps, walking distance, flights, average walking speed and step length).
-    Sending the same day again replaces them. Missing or blank values are left alone."""
+    """Set one day's totals (steps, walking distance, flights, average walking speed and step length)
+    and the night that ended that day (sleep_start/sleep_end). Sending the same day again replaces
+    them. Missing or blank values are left alone."""
     tz = _tz(request)
     day = body.day or local_day(utcnow(), tz)
     if not (local_day(utcnow(), tz) - timedelta(days=30) <= day <= local_day(utcnow(), tz)):
@@ -399,6 +455,21 @@ async def post_day(body: DayIn, request: Request, caller: Caller = Depends(logge
         if reason:
             problems.append(f"{metric}: {reason}")
         items.append(item)
+    if (body.sleep_start is None) != (body.sleep_end is None):
+        problems.append("sleep: send both sleep_start and sleep_end")
+    elif body.sleep_start is not None:
+        s_start, s_end = _aware(body.sleep_start, "sleep_start"), _aware(body.sleep_end, "sleep_end")
+        minutes = round((s_end - s_start).total_seconds() / 60)
+        if not 0 < minutes <= 20 * 60:
+            problems.append("sleep: the end must be after the start, and at most 20 hours later")
+        elif local_day(s_end, tz) != day:
+            problems.append(f"sleep: it ends on {local_day(s_end, tz).isoformat()}, not {day.isoformat()}")
+        else:
+            item = NewSample("sleep", minutes, s_start, s_end, None, f"sleep:{day.isoformat()}", tz.key)
+            reason = validate(item, caller.via)
+            if reason:
+                problems.append(f"sleep: {reason}")
+            items.append(item)
     if problems:
         raise HTTPException(422, "; ".join(problems))
     if not items:
@@ -656,6 +727,9 @@ class EntryIn(BaseModel):
 
 
 class WorkoutIn(BaseModel):
+    # Made by the app when the workout starts, so sending it again after a lost reply doesn't save
+    # it twice: a second POST with the same id returns the saved one.
+    id: uuid.UUID | None = None
     started_at: datetime | None = None  # default: now
     ended_at: datetime | None = None
     tz: str | None = Field(None, max_length=50)
@@ -756,11 +830,41 @@ async def _own_workout(db: AsyncSession, caller: Caller, workout_id: uuid.UUID) 
 
 @router.post("/workouts", status_code=201)
 async def add_workout(body: WorkoutIn, request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
-    w = HealthWorkout(user_id=caller.id, source=caller.via, started_at=utcnow(), local_date=date.today(), tz="UTC")
+    if body.id is not None:
+        saved = await db.get(HealthWorkout, body.id)
+        if saved is not None:
+            if saved.user_id != caller.id:
+                raise HTTPException(409, "That workout id is taken.")
+            return (await _workouts_out(db, [saved], caller))[0]
+    w = HealthWorkout(id=body.id or uuid.uuid4(), user_id=caller.id, source=caller.via, started_at=utcnow(),
+                      local_date=date.today(), tz="UTC")
     db.add(w)
-    await _fill_workout(db, caller, w, body, request)
-    await db.commit()
+    try:
+        await _fill_workout(db, caller, w, body, request)
+        await db.commit()
+    except IntegrityError:  # the same workout sent twice at once: the other one saved it
+        await db.rollback()
+        saved = await db.get(HealthWorkout, body.id) if body.id else None
+        if saved is None or saved.user_id != caller.id:
+            raise
+        return (await _workouts_out(db, [saved], caller))[0]
     return (await _workouts_out(db, [w], caller))[0]
+
+
+class RestIn(BaseModel):
+    seconds: int = Field(ge=rest_timer.MIN_S, le=rest_timer.MAX_S)
+    exercise: str | None = Field(None, max_length=100)
+
+
+@router.post("/rest-timer", status_code=204)
+async def start_rest(body: RestIn, caller: Caller = Depends(app_only)):
+    """Notify your devices when this rest is over. Replaces a running one."""
+    rest_timer.start(caller.id, body.seconds, body.exercise)
+
+
+@router.delete("/rest-timer", status_code=204)
+async def stop_rest(caller: Caller = Depends(app_only)):
+    rest_timer.cancel(caller.id)
 
 
 @router.get("/workouts/{workout_id}")
@@ -969,6 +1073,49 @@ async def summary(request: Request, caller: Caller = Depends(reader), db: AsyncS
 
 
 # ---------------------------------------------------------------- everything
+
+@router.get("/export")
+async def export_everything(user: User = Depends(browser), db: AsyncSession = Depends(get_db)):
+    """All of your health data as a zip: readings, weigh-ins, workouts, exercises, the journal (as
+    text) and photos. Works while health is off."""
+    uid = user.id
+    p = await get_profile(db, uid)
+    ex = list((await db.scalars(select(HealthExercise).where(HealthExercise.user_id == uid)
+                                .order_by(HealthExercise.name))).all())
+    names = {str(e.id): e.name for e in ex}
+    profile = {k: v for k, v in _profile_out(p).items() if k not in ("exists", "task_options")}
+    profile["drinks"] = drink_list.of(p)
+    profile["saved_workouts"] = [{"name": t["name"], "exercises": [
+        {"exercise": names.get(e["exercise_id"], "?"), "sets": e["sets"]} for e in t["exercises"]]}
+        for t in workout_templates.of(p, set(names))]
+    workouts = []
+    for w in (await db.scalars(select(HealthWorkout).where(HealthWorkout.user_id == uid)
+                               .order_by(HealthWorkout.started_at))).all():
+        rows = (await db.execute(select(HealthWorkoutEntry, HealthExercise.name, HealthExercise.kind).join(
+            HealthExercise, HealthExercise.id == HealthWorkoutEntry.exercise_id)
+            .where(HealthWorkoutEntry.workout_id == w.id).order_by(HealthWorkoutEntry.position))).all()
+        entries = []
+        for e, name, kind in rows:
+            sets = (await db.scalars(select(HealthSet).where(HealthSet.entry_id == e.id).order_by(HealthSet.position))).all()
+            entries.append((e, name, kind, list(sets)))
+        workouts.append((w, entries))
+    bundle = export.Bundle(
+        profile=profile,
+        samples=list((await db.scalars(select(HealthSample).where(
+            HealthSample.user_id == uid, HealthSample.deleted_at.is_(None)).order_by(HealthSample.start_at))).all()),
+        weighins=list((await db.scalars(select(HealthScaleReading).where(HealthScaleReading.user_id == uid)
+                                        .order_by(HealthScaleReading.measured_at))).all()),
+        exercises=ex, workouts=workouts,
+        journal=list((await db.scalars(select(HealthJournal).where(HealthJournal.user_id == uid)
+                                       .order_by(HealthJournal.local_date))).all()),
+        photos=list((await db.scalars(select(HealthPhoto).where(HealthPhoto.user_id == uid)
+                                      .order_by(HealthPhoto.taken_at))).all()),
+    )
+    now = utcnow()
+    return StreamingResponse(export.stream(bundle, now), media_type="application/zip", headers={
+        "Content-Disposition": f'attachment; filename="health-export-{now.date().isoformat()}.zip"',
+        "Cache-Control": "private, no-store"})
+
 
 @router.delete("/me")
 async def delete_everything(user: User = Depends(browser), db: AsyncSession = Depends(get_db)):

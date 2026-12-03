@@ -425,6 +425,7 @@ class HealthProfile(Base):
     # null = the defaults there.
     drinks: Mapped[list | None] = mapped_column(JSONB)
     daily_tasks: Mapped[list | None] = mapped_column(JSONB)
+    workout_templates: Mapped[list | None] = mapped_column(JSONB)  # saved workouts (health/templates.py)
     tasks_from: Mapped[date | None] = mapped_column(Date)  # days before this aren't "missed"
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

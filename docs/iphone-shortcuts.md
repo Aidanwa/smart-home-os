@@ -81,7 +81,7 @@ Time outside needs nothing extra: it comes from the Arrive/Leave automations in 
 
 ### Activity from the Health app
 
-One Shortcut sends each day's steps, walking distance, flights climbed, walking speed and step length. It sends today and yesterday every time, so a run that happens while the phone is locked (when iOS won't let Shortcuts read Health) is made up by the next one. Sending a day again replaces its totals.
+One Shortcut sends each day's steps, walking distance, flights climbed, walking speed and step length, and the night that ended that morning. It sends today and yesterday every time, so a run that happens while the phone is locked (when iOS won't let Shortcuts read Health) is made up by the next one. Sending a day again replaces its totals.
 
 New Shortcut, named **Send health to the house**:
 
@@ -97,8 +97,16 @@ New Shortcut, named **Send health to the house**:
       - **Flights Climbed** → Sum → **Flights**
       - **Walking Speed** → Average → **Speed**
       - **Walking Step Length** → Average → **Step length**
-   8. **Format Date**: *Day start*, Date Format Custom, `yyyy-MM-dd`, no time.
-   9. **Get Contents of URL**:
+   8. Sleep (skip this step if you don't track sleep). The iPhone records it without a watch once Health → Browse → Sleep → **Sleep Schedule** is on and, under Options, **Track Time in Bed with iPhone** is on.
+      1. **Adjust Date**: Add 14 hours to *Day start*. Rename it **Sleep cutoff**.
+      2. **Find Health Samples** where Type is **Sleep Analysis** and End Date is between *Day start* and *Sleep cutoff*, sorted by Start Date, Oldest First, Limit off. (Mornings only, so an afternoon nap isn't counted as the night.)
+      3. **Text** (leave it empty) → **Set Variable** *Sleep start*. Then the same for *Sleep end*. A night with nothing recorded sends these blank, which the hub skips.
+      4. **If** *Health Samples* has any value:
+         - **Get First Item** from *Health Samples* → **Get Details of Health Sample**: Start Date → **Format Date**: ISO 8601, Include ISO 8601 Time on → **Set Variable** *Sleep start*.
+         - **Get Last Item** from *Health Samples* → **Get Details of Health Sample**: End Date → **Format Date**: ISO 8601, Include ISO 8601 Time on → **Set Variable** *Sleep end*.
+      5. **End If**.
+   9. **Format Date**: *Day start*, Date Format Custom, `yyyy-MM-dd`, no time.
+   10. **Get Contents of URL**:
       - URL: `https://<pi-host>.<tailnet>.ts.net:8000/api/health/day`
       - Method: POST, header `Authorization` = `Bearer shos_…`
       - Request Body: JSON, with these fields:
@@ -114,8 +122,12 @@ New Shortcut, named **Send health to the house**:
         | `speed_unit` | Text | `mph` (or `km/h`) |
         | `step_length` | Number | *Step length* |
         | `length_unit` | Text | `in` (or `cm`) |
+        | `sleep_start` | Text | *Sleep start* |
+        | `sleep_end` | Text | *Sleep end* |
 
    The units must match what the Health app shows for each (Health → Browse → Activity / Mobility). The hub converts them.
+
+   Sleep is saved as time in bed, from the first sample's start to the last one's end (getting up in the night is included), and counts towards the morning it ends. It shows in Health → Trends. A 422 "it ends on …" means the night picked doesn't end on that day.
 2. End Repeat.
 
 Run it once by hand. The reply is `{"day": …, "added": …, "replaced": …}`; a 422 says which value it didn't accept. A day with nothing recorded sends blanks, which the hub skips.

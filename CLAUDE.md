@@ -45,7 +45,7 @@ No hot reload; Docker is the loop. Deploy: push from the PC, then on the Pi `cd 
 3. `docker compose run --rm -T --no-deps gateway sh -c "cd /app/shared && uv run --no-sync alembic upgrade head && uv run --no-sync alembic check"`. "No new upgrade operations detected" means the migration matches the models.
 4. `docker compose up -d gateway`.
 
-The current head is `a4d2e8c6f1b3` (home residents; not yet applied on the Pi). `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
+The current head is `c9e4b2a7d1f8` (saved workouts; **not yet applied on the Pi**; the one before, `a4d2e8c6f1b3` home residents, is applied). Apply a migration before deploying code whose models need it: `Home.residents` is loaded eagerly, so the code running without its table broke every home profile read and stopped the scheduler at startup. `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
 
 **Dependencies:** `uv add <pkg> --package gateway|agent|shared`; `npm install` in the frontend.
 
@@ -146,7 +146,10 @@ Each person's own fitness and wellbeing data: weigh-ins, body composition, steps
 - **Routines:** a `health` condition compares one of the owner's own measures (`health/store.py` MEASURES) to a value or their goal. Only the owner may add or change one, and the skip reason never includes the value, because admins can see every routine's runs. The editor offers it only to people with health on.
 - **Drinks** (`health/drinks.py`, `health_profiles.drinks`, null = defaults): one-tap caffeine/alcohol logging, one default per kind; a log is a sample of amount × servings labelled with the drink. `POST /samples` returns the new `ids` for Undo.
 - **Daily tasks** (`health/tasks.py`, `health_profiles.daily_tasks`, default journal + check-in; steps/outside need a goal). `GET /today` judges each day: done, missed, `no_data` (nothing arrived, e.g. steps never synced: never counted against them), open (today). Days before `tasks_from` (set when health is turned on) don't count. Today celebrates once per device per day (`localStorage`).
-- **Workouts:** the logger keeps its draft in `localStorage` until Finish (confirmed). `GET /workouts/{id}/analysis` (`health/lifts.py`) compares each exercise with earlier sessions: last time, records (Epley e1RM, top weight, volume, reps for bodyweight; pace and distance for cardio).
+- **Workouts:** the logger keeps its draft (`components/health/workoutDraft.ts`) in `localStorage` until Finish (confirmed). The draft carries the workout's id, so a Finish retried after a lost reply returns the saved one instead of saving twice. A draft can start from a saved workout (`health/templates.py`, `health_profiles.workout_templates`: exercises and set counts, never weights; none built in) or repeat a past one; empty set boxes show last session's numbers and take them when ticked. Ticking a set starts the rest timer (`health/rest_timer.py`, in memory): the hub pushes "Rest over", because iOS pauses the page's own countdown. `GET /workouts/{id}/analysis` (`health/lifts.py`) compares each exercise with earlier sessions: last time, records (Epley e1RM, top weight, volume, reps for bodyweight; pace and distance for cardio).
+- **Export:** `GET /api/health/export` (browser only, works while off; `health/export.py`) streams a zip of everything, with the journal decrypted and the photos, without writing to disk. Health settings → Download my data.
+- **Sleep** comes from the iPhone's Sleep data through the activity Shortcut (`POST /day`, `sleep_start`/`sleep_end`): time in bed, counted towards the day it ends (a span's `local_date` comes from its end).
+- **Backups:** photos are mirrored nightly to `~/backups/health_photos` (deploy/pi/smarthome-backup.sh), not put in the bundle.
 - Housekeeping runs every 30 minutes where the scheduler holds its lock.
 
 ## Agent (`services/agent`)

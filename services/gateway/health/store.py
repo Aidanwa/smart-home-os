@@ -90,7 +90,9 @@ async def add_samples(db: AsyncSession, user_id: uuid.UUID, samples: list[NewSam
         tz = zone(s.tz, home_tz)
         row = {
             "user_id": user_id, "metric": s.metric, "start_at": s.start, "end_at": s.end, "value": float(s.value),
-            "label": s.label, "source": source, "local_date": local_day(s.start, tz), "tz": tz.key,
+            "label": s.label, "source": source, "tz": tz.key,
+            # a span (sleep) counts towards the day it ends: the night before Tuesday is Tuesday's sleep
+            "local_date": local_day(s.end if METRICS[s.metric].has_end and s.end else s.start, tz),
             "dedupe_key": s.key,
         }
         if s.key is None:

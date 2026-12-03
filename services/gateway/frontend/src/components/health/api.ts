@@ -87,6 +87,9 @@ export interface ExerciseSession {
   distance_m: number | null; duration_s: number | null; stats: LiftStats;
 }
 
+/** A saved workout: exercises and how many set rows to start with. No weights: the logger shows last time's. */
+export interface WorkoutTemplate { id: string; name: string; exercises: { exercise_id: string; sets: number }[] }
+
 export interface JournalDay { date: string; words: number; updated_at: string | null }
 export interface Photo { id: string; taken_at: string; date: string; angle: string | null; size_bytes: number }
 

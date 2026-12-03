@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Dumbbell, Eye, EyeOff, ListChecks, Play, Plus, Trash2 } from 'lucide-react';
+import { Bookmark, Dumbbell, Eye, EyeOff, ListChecks, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { fmtDistance, fmtDuration, fmtPace, kgTo, round, useUnits } from '../../lib/units';
 import {
@@ -7,6 +7,8 @@ import {
   type Exercise, type Workout, type WorkoutAnalysis,
 } from './api';
 import { WorkoutAnalysisView } from './WorkoutAnalysis';
+import { SaveAsDialog, SavedWorkoutsDialog } from './SavedWorkouts';
+import { draftFromWorkout, startDraft, templateExercises, type Draft } from './workoutDraft';
 
 function mondayOf(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number);
@@ -19,6 +21,10 @@ export function WorkoutsView({ today, go, hasDraft }: { today: string; go: (p: s
   const [list, setList] = useState<Workout[] | null>(null);
   const [open, setOpen] = useState<Workout | null>(null);
   const [exercises, setExercises] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [replacing, setReplacing] = useState<Draft | null>(null);
+  // Starting from a saved or past workout; asks first if one is in progress.
+  const start = (d: Draft) => { if (hasDraft) setReplacing(d); else startDraft(d, go); };
 
   const load = useCallback(async () => {
     const ws = await getJSON<Workout[]>('/api/health/workouts?days=120', 'load your workouts');
@@ -44,6 +50,9 @@ export function WorkoutsView({ today, go, hasDraft }: { today: string; go: (p: s
       <div className="flex gap-2">
         <button type="button" className={`${primaryBtn} flex-1 flex items-center justify-center gap-2`} onClick={() => go('workouts/new')}>
           {hasDraft ? <><Play size={16} /> Resume workout</> : <><Plus size={16} /> Start workout</>}
+        </button>
+        <button type="button" className={`${quietBtn} flex items-center gap-2`} onClick={() => setSaved(true)}>
+          <Bookmark size={16} /> <span className="hidden sm:inline">Saved</span>
         </button>
         <button type="button" className={`${quietBtn} flex items-center gap-2`} onClick={() => setExercises(true)}>
           <ListChecks size={16} /> <span className="hidden sm:inline">Exercises</span>
@@ -89,15 +98,23 @@ export function WorkoutsView({ today, go, hasDraft }: { today: string; go: (p: s
         );
       })}
 
-      <WorkoutDialog workout={open} onClose={() => setOpen(null)} units={units} />
+      <WorkoutDialog workout={open} onClose={() => setOpen(null)} units={units}
+        onAgain={w => { setOpen(null); start(draftFromWorkout(w, units)); }} />
       <ExercisesDialog open={exercises} onOpenChange={setExercises} />
+      <SavedWorkoutsDialog open={saved} onOpenChange={setSaved} onStart={start} />
+      <ConfirmDialog open={!!replacing} onOpenChange={o => !o && setReplacing(null)} title="Replace the workout in progress?"
+        description="The one you’re logging now is discarded." confirmLabel="Replace" destructive
+        onConfirm={() => { if (replacing) startDraft(replacing, go); }} />
     </div>
   );
 }
 
-function WorkoutDialog({ workout, onClose, units }: { workout: Workout | null; onClose: () => void; units: ReturnType<typeof useUnits> }) {
+function WorkoutDialog({ workout, onClose, units, onAgain }: {
+  workout: Workout | null; onClose: () => void; units: ReturnType<typeof useUnits>; onAgain: (w: Workout) => void;
+}) {
   const [analysis, setAnalysis] = useState<WorkoutAnalysis | null>(null);
   const [confirm, setConfirm] = useState(false);
+  const [saveAs, setSaveAs] = useState(false);
   const showAnalysis = async () => {
     if (workout) setAnalysis(await getJSON<WorkoutAnalysis>(`/api/health/workouts/${workout.id}/analysis`, 'compare the workout'));
   };
@@ -134,7 +151,15 @@ function WorkoutDialog({ workout, onClose, units }: { workout: Workout | null; o
                 {workout.notes && <li className="text-xs text-neutral-400 italic">{workout.notes}</li>}
               </ul>
             )}
-            <div className="mt-6 flex gap-2">
+            <div className="mt-5 flex flex-wrap gap-x-4 gap-y-2">
+              <button type="button" onClick={() => onAgain(workout)} className="text-sm text-blue-300 hover:text-blue-200 inline-flex items-center gap-1.5 min-h-9">
+                <RotateCcw size={14} /> Do again
+              </button>
+              <button type="button" onClick={() => setSaveAs(true)} className="text-sm text-blue-300 hover:text-blue-200 inline-flex items-center gap-1.5 min-h-9">
+                <Bookmark size={14} /> Save as a workout
+              </button>
+            </div>
+            <div className="mt-3 flex gap-2">
               <button type="button" onClick={() => setConfirm(true)} aria-label="Delete workout"
                 className="min-h-11 px-3 rounded-xl text-neutral-400 hover:text-red-300 hover:bg-neutral-800"><Trash2 size={16} /></button>
               {!analysis && <button type="button" className={`${quietBtn} flex-1`} onClick={showAnalysis}>Compare with earlier</button>}
@@ -142,6 +167,7 @@ function WorkoutDialog({ workout, onClose, units }: { workout: Workout | null; o
             </div>
             <ConfirmDialog open={confirm} onOpenChange={setConfirm} title="Delete this workout?" description="Its sets go too. This can’t be undone."
               confirmLabel="Delete" destructive onConfirm={del} />
+            <SaveAsDialog open={saveAs} onOpenChange={setSaveAs} exercises={templateExercises(workout.entries)} />
           </>
         )}
       </DialogContent>

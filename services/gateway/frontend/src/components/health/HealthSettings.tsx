@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Plus, Star, Trash2 } from 'lucide-react';
+import { Download, Plus, Star, Trash2 } from 'lucide-react';
 import { ConfirmDialog } from '../ui/dialog';
 import { NumberField } from '../routines/NumberField';
 import { kgTo, round, toKg, useUnits } from '../../lib/units';
@@ -141,6 +141,7 @@ export function HealthSettings({ profile, onProfile }: { profile: Profile; onPro
     </div>
     <div className="space-y-4">
       <DrinksEditor />
+      <ExportData />
       <DeleteAll />
     </div>
     </div>
@@ -194,6 +195,20 @@ function DrinksEditor() {
         </div>
       ))}
       {dirty && <div className="mt-4 flex justify-end"><button type="button" className={primaryBtn} onClick={save}>Save drinks</button></div>}
+    </section>
+  );
+}
+
+function ExportData() {
+  return (
+    <section className={`${card} flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3`}>
+      <div>
+        <h2 className="text-sm font-medium text-neutral-100">Download my data</h2>
+        <p className="text-xs text-neutral-500 mt-0.5">A zip of everything here: readings, weigh-ins and workouts as spreadsheets (CSV), your journal as text files, and your photos. Keep it somewhere private.</p>
+      </div>
+      <a href="/api/health/export" download className={`${primaryBtn} inline-flex items-center justify-center gap-2 shrink-0`}>
+        <Download size={16} /> Download
+      </a>
     </section>
   );
 }

@@ -9,12 +9,13 @@ interface Props {
   allowNegative?: boolean;  // phone decimal keypads have no minus key, so use the full keyboard
   className?: string;
   ariaLabel?: string;
+  placeholder?: string;
 }
 
 /** A number box that leaves your typing alone. While focused it shows exactly what you typed
  *  ("", "-", "68.") and only reports values that are valid and in range; on blur it clamps an
  *  out-of-range number or restores the last good value if the box is empty or invalid. */
-export function NumberField({ value, onChange, min = -Infinity, max = Infinity, integer = false, allowNegative = false, className, ariaLabel }: Props) {
+export function NumberField({ value, onChange, min = -Infinity, max = Infinity, integer = false, allowNegative = false, className, ariaLabel, placeholder }: Props) {
   const [draft, setDraft] = useState<string | null>(null);  // null = not editing
 
   const parse = (text: string) => {
@@ -28,6 +29,7 @@ export function NumberField({ value, onChange, min = -Infinity, max = Infinity, 
       type="text"
       inputMode={allowNegative ? 'text' : integer ? 'numeric' : 'decimal'}
       aria-label={ariaLabel}
+      placeholder={placeholder}
       className={className}
       value={draft ?? (value === null ? '' : String(value))}
       onFocus={e => setDraft(e.target.value)}

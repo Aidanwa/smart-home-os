@@ -14,6 +14,8 @@ User-made labels for grouping routines beyond the built-in "when it runs" and "r
 
 Built, but nobody has seen it work for real yet:
 
+- **Health, added 2026-12-02:** the rest timer's "Rest over" push on the iPhone (with the app in the background), Download my data on the iPhone, saved workouts and Do again, and the first nightly mirror of health photos (`~/backups/health_photos` on the Pi, `health_photos\` in the PC backup folder).
+
 - **Notifications, the untested parts.** Confirmed so far: turning them on in the iPhone app, the test send, the Notify action, and Ask the agent replies. Not yet seen: the routine failed/missed/partial alerts, tapping one to open that routine's history, and one-time reminders made by the agent ("remind me at 6 to take the bins out").
 - **Web search in the agent** (OpenAI's built-in tool, Settings → Agent). Confirmed 2026-11-30 with real OpenAI calls on all three models in Settings, using a fake lamp tool: searching, links in plain search replies, and searching then calling a tool and finishing the reply. Not yet seen: the toggle and search chips in the app, a real device action after a search, and a Siri answer without links. **Known gap:** a reply after a search and then a tool call can have no source links (seen on gpt-5.4-mini), because the citations only come with text written in the same response as the search. OpenAI requires links, so keep the sources from the search and add them to the final reply.
 
@@ -109,6 +111,11 @@ The gateway records readings, changes, gaps and causes (CLAUDE.md, "History"), b
 - Wake-on-LAN: "turn on my PC" from the agent or a routine.
 - Pi-hole (already on the Pi): "pause ad blocking for 5 minutes" as an agent tool, plus blocked-query stats.
 
+### Health
+
+- **Ready-made reminders:** a switch in Health settings such as "Remind me at 9 pm if the journal or check-in isn't done" that makes the routine (a time trigger, a health condition, a notify step) instead of building it by hand.
+- **Weekly recap without the assistant:** a Sunday push or a card on Today with the week's workouts, new records, weight change from weekly averages, average caffeine, total drinks, and days done versus missed. Plain text, so no OpenAI cost.
+
 ### Digital wardrobe
 
 - A wardrobe table, filled one item at a time in the UI or in bulk from a CSV import.
@@ -120,8 +127,7 @@ Waiting on something outside the code:
 - Roku (ECP) playback triggers: put the stick's play/pause/app state in the twin as `roku:<serial>` so device triggers can dim lights on play and raise them on pause. Small: a poller, `ROKU_HOST` in `.env`, and a picker entry. No card, agent tool or routine action, because the stick can't control TV power or volume and its remote already covers navigation. **On hold because there's no TV room with lights set up yet.**
 - Health (CLAUDE.md, Health). The backend and the Health tab are deployed (2026-12-02); the scale service isn't running yet. No watch for now (dropped 2026-12-02); sleep has a metric but nothing fills it yet.
   1. **Scale, when it arrives:** [scale/README.md](../scale/README.md), including the Bluetooth test with Aidan's OK.
-  2. iPhone Shortcuts for steps and walking metrics ([docs/iphone-shortcuts.md](iphone-shortcuts.md), section 6), untested.
-  3. Back up `volumes/health_photos` (the nightly bundle doesn't include it yet).
+  2. iPhone Shortcuts for steps, walking metrics and sleep ([docs/iphone-shortcuts.md](iphone-shortcuts.md), section 6), untested.
 
 ## Decided against
 

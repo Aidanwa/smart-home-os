@@ -7,6 +7,10 @@
 #   - /etc/mosquitto (broker config + password file)
 #   - Pi-hole Teleporter export
 # Writes ~$OWNER/backups/smarthome-YYYY-MM-DD.tar.gz (mode 600), keeps 14 days.
+# Health progress photos aren't in the bundle (they'd be copied again every night): they're mirrored
+# to ~$OWNER/backups/health_photos/, so only new ones are written. A photo deleted in the app moves to
+# health_photos-deleted/<date>/ and is gone after 14 days. The files are encrypted with a key derived
+# from JWT_SECRET_KEY, so they need a bundle's .env to be read.
 # OWNER comes from /etc/smarthome-os.conf (see smarthome-os.conf.example).
 # Run from root's crontab; logs to /var/log/smarthome-backup.log.
 set -u
@@ -59,6 +63,20 @@ if ! (cd "$STAGE/pihole" && pihole-FTL --teleporter > /dev/null 2>&1) || [ -z "$
     log "ERROR: pihole teleporter failed"; failed="$failed pihole"
 fi
 
+# 6. Health photos: mirror, so only new files are written (the SD card is slow)
+PHOTOS="$REPO/volumes/health_photos"
+if [ -d "$PHOTOS" ]; then
+    if rsync -a --delete --backup --backup-dir="$DEST/health_photos-deleted/$STAMP" "$PHOTOS/" "$DEST/health_photos/"; then
+        chown -R "$OWNER:$OWNER" "$DEST/health_photos"
+        if [ -d "$DEST/health_photos-deleted" ]; then
+            chown -R "$OWNER:$OWNER" "$DEST/health_photos-deleted"
+            find "$DEST/health_photos-deleted" -mindepth 1 -maxdepth 1 -type d -mtime +$((KEEP_DAYS - 1)) -exec rm -rf {} +
+        fi
+    else
+        log "ERROR: health photos copy failed"; failed="$failed photos"
+    fi
+fi
+
 # Bundle (even if a step failed, keep whatever we got)
 if tar -C "$STAGE" -czf "$OUT.tmp" . && mv "$OUT.tmp" "$OUT"; then
     chown "$OWNER:$OWNER" "$OUT"; chmod 600 "$OUT"
@@ -75,4 +93,5 @@ if [ -n "$failed" ]; then
     log "PARTIAL: $OUT ($size), failed:$failed; $count bundles kept"
     exit 1
 fi
-log "ok: $OUT ($size); $count bundles kept"
+photos=$(find "$DEST/health_photos" -type f 2>/dev/null | wc -l)
+log "ok: $OUT ($size); $count bundles kept; $photos health photos"

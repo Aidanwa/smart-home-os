@@ -50,7 +50,8 @@ _ALL = [
     # time
     Metric("screen_time", "min", "sum", 0, 1440),
     Metric("time_outside", "min", "sum", 0, 1440, manual=False),  # from home/away history (health/outside.py)
-    Metric("sleep", "min", "sum", 0, 1440, has_end=True),  # not used yet: for a future wearable or typing it in
+    # time in bed from the iPhone's Sleep data (POST /day), counted towards the morning it ends
+    Metric("sleep", "min", "sum", 0, 1440, has_end=True),
 ]
 
 METRICS: dict[str, Metric] = {m.key: m for m in _ALL}

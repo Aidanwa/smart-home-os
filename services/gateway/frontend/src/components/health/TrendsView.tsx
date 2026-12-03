@@ -6,7 +6,8 @@ import { movingAverage, SERIES, type Point } from './chartUtil';
 
 const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']] as const;
 const METRICS = ['weight', 'body_fat', 'muscle_mass', 'steps', 'walking_distance', 'flights', 'caffeine', 'alcohol',
-  'mood', 'energy', 'stress', 'time_outside', 'screen_time'];
+  'mood', 'energy', 'stress', 'time_outside', 'screen_time', 'sleep'];
+const fmtHours = (h: number) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`; };
 
 type Daily = Record<string, Record<string, number>>;
 type Grain = 'day' | 'week' | 'month';
@@ -72,6 +73,7 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
   const fatPts = series(d, days, 'body_fat', range <= 30 ? 'week' : 'month', 'avg');
   const steps = series(d, days, 'steps', grain, 'perDay');
   const outside = series(d, days, 'time_outside', grain, 'perDay');
+  const sleep = series(d, days, 'sleep', grain, 'avg', v => v / 60);  // nights with data only: a missing night isn't 0
   const caffeine = series(d, days, 'caffeine', grain, 'perDay');
   const alcohol = series(d, days, 'alcohol', grain, 'perDay');
   const dist = series(d, days, 'walking_distance', grain, 'perDay', v => mTo(v, units.distance));
@@ -116,6 +118,12 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
             <ChartCard title="Steps" subtitle={`${per}${goals.steps ? ` · goal ${goals.steps.toLocaleString()}` : ''}`}
               table={table(steps, v => Math.round(v).toLocaleString())}>
               <BarChart label="Steps" points={steps} goal={goals.steps} fmt={v => Math.round(v).toLocaleString()} />
+            </ChartCard>
+          )}
+          {has('sleep') && (
+            <ChartCard title="Sleep (hours)" subtitle={`Time in bed from your iPhone, counted on the morning it ends${grain === 'day' ? '' : `, ${grain}ly average`}`}
+              table={table(sleep, fmtHours)}>
+              <BarChart label="Sleep" points={sleep} fmt={fmtHours} />
             </ChartCard>
           )}
           {has('walking_distance') && (

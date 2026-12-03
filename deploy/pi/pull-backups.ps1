@@ -1,7 +1,7 @@
 # Pulls nightly smart-home-os backup bundles from the Pi to the folder this script lives in.
 # Run by the Task Scheduler task "SmartHome Backup Pull" (at logon + daily 9:00, catches up if missed).
 # Read-only on the Pi: it only lists and copies files from ~/backups there.
-# Keeps 30 days of bundles here (the Pi itself keeps 14).
+# Keeps 30 days of bundles here (the Pi itself keeps 14), and a copy of the health photo mirror.
 
 $ErrorActionPreference = "Continue"
 $dir      = $PSScriptRoot      # keep this script in the backup folder
@@ -42,6 +42,34 @@ Get-ChildItem $dir -Filter "smarthome-*.tar.gz" | ForEach-Object {
         }
     }
 }
+
+# 4. Health photos: copy new ones from the Pi's mirror. Ones no longer there (deleted in the app)
+#    move to health_photos-deleted\<date>\ here and are gone after $keepDays days.
+$photoDir = Join-Path $dir "health_photos"
+$gone = Join-Path $dir "health_photos-deleted"
+$remotePhotos = & $ssh @opts $remote "ls ~/backups/health_photos 2>/dev/null"
+if ($LASTEXITCODE -eq 0) {
+    New-Item -ItemType Directory -Force $photoDir | Out-Null
+    $want = @($remotePhotos | Where-Object { $_ -match '^[A-Za-z0-9._-]+$' })
+    $newPhotos = 0
+    foreach ($f in $want) {
+        $dest = Join-Path $photoDir $f
+        if (Test-Path $dest) { continue }
+        & $scp @opts -q "${remote}:~/backups/health_photos/$f" "$dest.part"
+        if ($LASTEXITCODE -eq 0) { Move-Item -Force "$dest.part" $dest; $newPhotos++ }
+        else { Remove-Item -ErrorAction SilentlyContinue "$dest.part"; Log "ERROR: failed to copy photo $f"; $failed++ }
+    }
+    $today = Join-Path $gone (Get-Date -Format 'yyyy-MM-dd')
+    Get-ChildItem $photoDir -File | Where-Object { $want -notcontains $_.Name -and $_.Name -notlike '*.part' } | ForEach-Object {
+        New-Item -ItemType Directory -Force $today | Out-Null
+        Move-Item -Force $_.FullName $today
+    }
+    if (Test-Path $gone) {
+        Get-ChildItem $gone -Directory | Where-Object { $_.Name -match '^\d{4}-\d{2}-\d{2}$' -and
+            [datetime]::ParseExact($_.Name, 'yyyy-MM-dd', $null) -lt $cutoff } | Remove-Item -Recurse -Force
+    }
+    if ($newPhotos) { Log "pulled $newPhotos health photos" }
+} else { Log "ERROR: could not list health photos"; $failed++ }
 
 $total = (Get-ChildItem $dir -Filter "smarthome-*.tar.gz").Count
 Log "done: $pulled pulled, $failed failed, $total bundles on PC"
