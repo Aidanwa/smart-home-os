@@ -96,7 +96,7 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
   const removeSample = async (s: Sample) => {
     if (s.weighin_id) {
       const ok = await send('POST', `/api/health/scale/${s.weighin_id}/not-me`, undefined, 'give that weigh-in back');
-      if (ok) { toast.success('Not yours: it’s unclaimed again'); healthChanged(); }
+      if (ok) { toast.success('Weigh-in removed: it’s unclaimed again'); healthChanged(); }
       return;
     }
     const ok = await send('DELETE', `/api/health/samples/${s.id}`, undefined, 'remove that');
@@ -319,9 +319,10 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
                   <span className="text-neutral-500"> · {sampleValue(s, units.weight)}</span>
                 </span>
                 <span className="hidden sm:inline text-[11px] text-neutral-600">{SOURCE[s.source] ?? s.source}</span>
-                <button type="button" onClick={() => removeSample(s)} aria-label={s.weighin_id ? 'Not my weigh-in' : 'Remove'}
+                <button type="button" onClick={() => removeSample(s)} aria-label={s.weighin_id ? 'Remove weigh-in (not mine)' : 'Remove'}
+                  title={s.weighin_id ? 'Not mine: remove this weigh-in' : 'Remove'}
                   className="shrink-0 min-h-9 px-2 rounded-lg text-neutral-500 hover:text-red-300 hover:bg-neutral-800 text-xs">
-                  {s.weighin_id ? 'Not me' : <Trash2 size={15} />}
+                  <Trash2 size={15} />
                 </button>
               </li>
             ))}
