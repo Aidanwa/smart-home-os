@@ -125,8 +125,8 @@ The gateway records readings, changes, gaps and causes (CLAUDE.md, "History"), b
 Waiting on something outside the code:
 
 - Roku (ECP) playback triggers: put the stick's play/pause/app state in the twin as `roku:<serial>` so device triggers can dim lights on play and raise them on pause. Small: a poller, `ROKU_HOST` in `.env`, and a picker entry. No card, agent tool or routine action, because the stick can't control TV power or volume and its remote already covers navigation. **On hold because there's no TV room with lights set up yet.**
-- Health (CLAUDE.md, Health). The backend and the Health tab are deployed (2026-12-02); the scale service isn't running yet. No watch for now (dropped 2026-12-02); sleep has a metric and the activity Shortcut can send it, but the iPhone alone no longer records sleep (2026-12-03), so nothing fills it without a watch.
-  1. **Scale, when it arrives:** [scale/README.md](../scale/README.md), including the Bluetooth test with Aidan's OK.
+- Health (CLAUDE.md, Health). The backend and the Health tab are deployed (2026-12-02). No watch for now (dropped 2026-12-02); sleep has a metric and the activity Shortcut can send it, but the iPhone alone no longer records sleep (2026-12-03), so nothing fills it without a watch.
+  1. **Scale:** set up and running on the Pi since 2026-12-03 ([scale/README.md](../scale/README.md)); the first test weigh-ins were matched, with body composition, and Zigbee and Wi-Fi weren't affected. Keep it returnable until it has worked for several days, watching `docker logs home_scale` and Z2M's `NRestarts`. A "device not found" connect error right after a wake-up is harmless (the next advertisement gets through).
   2. iPhone activity Shortcut ([docs/iphone-shortcuts.md](iphone-shortcuts.md), section 6): steps and walking metrics verified 2026-12-03 (manual run, today and yesterday). Still to check: the alarm and 9 PM automations.
 
 ## Decided against
