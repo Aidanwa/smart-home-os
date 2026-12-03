@@ -255,7 +255,7 @@ async def write_profile(body: ProfileIn, request: Request, caller: Caller = Depe
 
 class DrinkIn(BaseModel):
     id: str | None = Field(None, max_length=40)
-    kind: Literal["caffeine", "alcohol"]
+    kind: Literal["caffeine", "alcohol", "water"]
     name: str = Field(min_length=1, max_length=40)
     amount: float
     serving: str | None = Field(None, max_length=20)
@@ -268,7 +268,7 @@ class DrinksIn(BaseModel):
 
 @router.get("/drinks")
 async def read_drinks(caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
-    """Your quick-log drinks: caffeine in mg per serving, alcohol in standard drinks per serving."""
+    """Your quick-log drinks: caffeine in mg, alcohol in standard drinks, water in glasses, per serving."""
     return {"drinks": drink_list.of(await get_profile(db, caller.id))}
 
 
@@ -337,6 +337,32 @@ async def today_status(request: Request, caller: Caller = Depends(app_only), db:
     """Today's daily tasks, the last few days (done / partial / missed), the streak and this week's
     workouts against the goal."""
     return await daily_tasks.status(db, caller.id, await get_profile(db, caller.id), _tz(request), utcnow(), days)
+
+
+@router.put("/rest-day")
+async def mark_rest_day(request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    """Mark today a rest day: the workout task counts as done. Only today: a day that ended with
+    neither a workout nor a rest day was skipped."""
+    tz, now = _tz(request), utcnow()
+    today = local_day(now, tz)
+    await _clear_rest_day(db, caller.id, today)
+    db.add(HealthSample(user_id=caller.id, metric="rest_day", start_at=now, value=1.0, label="Rest day",
+                        source="app", tz=tz.key, local_date=today))
+    await db.commit()
+    return {"date": today.isoformat(), "rest_day": True}
+
+
+@router.delete("/rest-day")
+async def unmark_rest_day(request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    today = local_day(utcnow(), _tz(request))
+    await _clear_rest_day(db, caller.id, today)
+    await db.commit()
+    return {"date": today.isoformat(), "rest_day": False}
+
+
+async def _clear_rest_day(db: AsyncSession, user_id: uuid.UUID, day: date) -> None:
+    await db.execute(delete(HealthSample).where(HealthSample.user_id == user_id, HealthSample.metric == "rest_day",
+                                                HealthSample.local_date == day))
 
 
 # ---------------------------------------------------------------- samples

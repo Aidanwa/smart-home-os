@@ -1,6 +1,6 @@
 /** The weekly recap (/api/health/recap, health/recap.py on the hub). Weights in kg, distances in m. */
 
-export type LineKey = 'workouts' | 'records' | 'weight' | 'tasks' | 'caffeine' | 'alcohol' | 'steps' | 'outside' | 'mood' | 'sleep';
+export type LineKey = 'workouts' | 'records' | 'weight' | 'tasks' | 'caffeine' | 'alcohol' | 'water' | 'steps' | 'outside' | 'mood' | 'sleep';
 
 export interface RecapRecord {
   exercise: string; kind: string; prs: string[]; workout_id: string; date: string;
@@ -21,6 +21,7 @@ export interface Recap {
   tasks: { days: { date: string; status: string }[]; done: number; judged: number; missed: number } | null;
   caffeine: { avg_mg: number; days: number; prev_avg_mg: number | null } | null;
   alcohol: { total: number; free_days: number; prev_total: number } | null;
+  water: ({ avg: number; goal: number | null; goal_days: number } & Avg) | null;
   steps: ({ avg: number } & Avg) | null;
   outside: ({ avg_min: number } & Avg) | null;
   mood: ({ avg: number } & Avg) | null;

@@ -125,6 +125,11 @@ function Line({ k, label, r, units }: { k: LineKey; label: string; r: Recap; uni
   } else if (k === 'alcohol' && r.alcohol) {
     value = plural(r.alcohol.total, 'drink');
     sub = [`${plural(r.alcohol.free_days, 'alcohol-free day')}`, `${r.alcohol.prev_total} last week`].join(' · ');
+  } else if (k === 'water' && r.water) {
+    const w = r.water;
+    value = `${round(w.avg, 1)} glasses a day`;
+    sub = [`on ${plural(w.days, 'day')}`, w.goal ? `goal met on ${plural(w.goal_days, 'day')}` : null,
+      diff(w.avg, w.prev, v => `${round(v, 1)} glasses`)].filter(Boolean).join(' · ');
   } else if (k === 'steps' && r.steps) {
     value = `${Math.round(r.steps.avg).toLocaleString()} a day`;
     sub = [`on ${plural(r.steps.days, 'day')}`, diff(r.steps.avg, r.steps.prev, v => Math.round(v).toLocaleString())].filter(Boolean).join(' · ');

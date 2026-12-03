@@ -43,6 +43,7 @@ _ALL = [
     # drinks
     Metric("caffeine", "mg", "sum", 0, 2000),
     Metric("alcohol", "drinks", "sum", 0, 50),  # standard drinks (14 g of alcohol)
+    Metric("water", "glasses", "sum", 0, 50),  # 8 fl oz (about 240 ml) each
     # check-in, 1-5 each
     Metric("mood", "score", "avg", 1, 5, integer=True),
     Metric("energy", "score", "avg", 1, 5, integer=True),
@@ -52,6 +53,9 @@ _ALL = [
     Metric("time_outside", "min", "sum", 0, 1440, manual=False),  # from home/away history (health/outside.py)
     # time in bed from the iPhone's Sleep data (POST /day), counted towards the morning it ends
     Metric("sleep", "min", "sum", 0, 1440, has_end=True),
+    # a day marked as a planned rest day (value 1), which ticks off the workout task; only
+    # PUT /api/health/rest-day writes it (health/tasks.py)
+    Metric("rest_day", "day", "last", 1, 1, manual=False, integer=True),
 ]
 
 METRICS: dict[str, Metric] = {m.key: m for m in _ALL}
@@ -78,6 +82,7 @@ GOALS = {
     "workouts_per_week": (1, 21),
     "outside_minutes": (1, 1440),       # per day
     "steps": (1, 100_000),              # per day
+    "water_glasses": (1, 40),           # per day
 }
 DEFAULT_GOALS = {"journal_words": 250}
 

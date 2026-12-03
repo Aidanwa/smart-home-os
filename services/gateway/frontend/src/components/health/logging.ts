@@ -1,8 +1,13 @@
 import { toast } from 'sonner';
 import { healthChanged, send, type Drink } from './api';
 
+/** Allowed amount per serving (health/drinks.py KINDS). */
+export const AMOUNT_RANGE = { caffeine: [1, 1000], alcohol: [0.1, 10], water: [0.1, 10] } as const;
+
 export const fmtAmount = (kind: Drink['kind'], v: number) =>
-  kind === 'caffeine' ? `${Math.round(v)} mg` : `${+v.toFixed(1)} drink${v === 1 ? '' : 's'}`;
+  kind === 'caffeine' ? `${Math.round(v)} mg`
+    : kind === 'water' ? `${+v.toFixed(1)} glass${v === 1 ? '' : 'es'}`
+      : `${+v.toFixed(1)} drink${v === 1 ? '' : 's'}`;
 
 /** Save one reading, with Undo in the toast. */
 export async function logSamples(samples: { metric: string; value: number; label?: string | null }[], said: string) {

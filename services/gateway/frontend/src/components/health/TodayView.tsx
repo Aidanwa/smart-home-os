@@ -17,7 +17,7 @@ import { Sparkline } from './charts';
 const CELEBRATED = 'health-celebrated-day';
 
 const METRIC_NAMES: Record<string, string> = {
-  caffeine: 'Caffeine', alcohol: 'Drinks', mood: 'Mood', energy: 'Energy', stress: 'Stress', steps: 'Steps',
+  caffeine: 'Caffeine', alcohol: 'Drinks', water: 'Water', mood: 'Mood', energy: 'Energy', stress: 'Stress', steps: 'Steps',
   walking_distance: 'Walking distance', flights: 'Flights', walking_speed: 'Walking speed', step_length: 'Step length',
   weight: 'Weight', screen_time: 'Screen time', sleep: 'Sleep',
 };
@@ -86,6 +86,13 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
     if (ok) { toast.success(mine ? 'Weigh-in added to yours' : 'Hidden'); healthChanged(); }
   };
 
+  const restDay = async (on: boolean) => {
+    const ok = await send(on ? 'PUT' : 'DELETE', '/api/health/rest-day', undefined, on ? 'mark a rest day' : 'undo the rest day');
+    if (!ok) return;
+    healthChanged();
+    if (on) toast.success('Rest day', { action: { label: 'Undo', onClick: () => { void restDay(false); } } });
+  };
+
   const removeSample = async (s: Sample) => {
     if (s.weighin_id) {
       const ok = await send('POST', `/api/health/scale/${s.weighin_id}/not-me`, undefined, 'give that weigh-in back');
@@ -114,7 +121,7 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
   };
   const thisWeek = avg(23, 30), lastWeek = avg(16, 23);
   const fat = [...weights].reverse().find(w => w.body_fat !== undefined)?.body_fat;
-  const logRows = samples.filter(s => !s.deleted && s.metric !== 'time_outside' && (!s.weighin_id || s.metric === 'weight'));
+  const logRows = samples.filter(s => !s.deleted && s.metric !== 'time_outside' && s.metric !== 'rest_day' && (!s.weighin_id || s.metric === 'weight'));
 
   return (
     <div className="space-y-4">
@@ -168,10 +175,16 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
             const progress = t.key === 'journal' ? `${t.value ?? 0} / ${t.target} words`
               : t.key === 'steps' ? `${t.value === null ? '–' : Math.round(t.value).toLocaleString()} / ${t.target?.toLocaleString()}`
               : t.key === 'outside' ? `${t.value === null ? '–' : Math.round(t.value)} / ${t.target} min`
+              : t.key === 'workout' ? (t.status === 'done'
+                ? (t.value ? `${t.value} workout${t.value === 1 ? '' : 's'}` : 'Rest day')
+                : `${status.week.workouts} of ${status.week.goal} this week`)
               : t.status === 'done' ? 'Done' : 'Not yet';
-            const action = t.status === 'done' ? null
-              : t.key === 'journal' ? { text: 'Write', run: () => go('journal') }
-              : t.key === 'checkin' ? { text: 'Check in', run: () => setCheckin(true) } : null;
+            const actions = t.key === 'workout'
+              ? (t.status === 'done' ? (t.rest_day && !t.value ? [{ text: 'Undo', run: () => restDay(false) }] : [])
+                : [{ text: 'Rest day', run: () => restDay(true) }, { text: 'Log', run: () => go('workouts/new') }])
+              : t.status === 'done' ? []
+              : t.key === 'journal' ? [{ text: 'Write', run: () => go('journal') }]
+              : t.key === 'checkin' ? [{ text: 'Check in', run: () => setCheckin(true) }] : [];
             const pct = t.target && t.value !== null ? Math.min(100, (t.value / t.target) * 100) : null;
             return (
               <li key={t.key} className="flex items-center gap-3 py-3">
@@ -186,13 +199,18 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
                       <div className="h-full rounded-full bg-blue-500" style={{ width: `${pct}%` }} />
                     </div>
                   )}
+                  {t.key === 'workout' && t.status !== 'done' && (
+                    <p className="text-[11px] text-neutral-600 mt-1">A workout or a planned rest day. Neither by tonight counts as skipped.</p>
+                  )}
                   {t.status !== 'done' && (t.key === 'steps' || t.key === 'outside' || t.key === 'weigh_in') && (
                     <p className="text-[11px] text-neutral-600 mt-1">
                       {t.key === 'steps' ? 'Arrives from your iPhone Shortcut.' : t.key === 'outside' ? 'Counted from home/away.' : 'Step on the scale.'}
                     </p>
                   )}
                 </div>
-                {action && <button type="button" onClick={action.run} className="shrink-0 min-h-9 px-3 rounded-lg text-xs font-medium bg-neutral-800 hover:bg-neutral-700 text-neutral-200">{action.text}</button>}
+                {actions.map(a => (
+                  <button key={a.text} type="button" onClick={a.run} className="shrink-0 min-h-9 px-3 rounded-lg text-xs font-medium bg-neutral-800 hover:bg-neutral-700 text-neutral-200">{a.text}</button>
+                ))}
               </li>
             );
           })}
@@ -253,6 +271,8 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2">
           <DrinkButton kind="caffeine" drinks={drinks} today={total('caffeine')} onDrinks={setDrinks} />
           <DrinkButton kind="alcohol" drinks={drinks} today={total('alcohol')} onDrinks={setDrinks} />
+          <DrinkButton kind="water" drinks={drinks} today={total('water')} onDrinks={setDrinks}
+            className="sm:col-span-2 lg:col-span-1 xl:col-span-2" />
         </div>
         <div className="mt-2 grid grid-cols-3 gap-2">
           <QuickTile icon={<CheckinIcon size={20} className="text-sky-300" />} text="Check-in" onClick={() => setCheckin(true)} />
@@ -323,6 +343,7 @@ function sampleValue(s: Sample, wu: 'lb' | 'kg'): string {
   if (s.metric === 'weight') return fmtWeight(s.value, wu);
   if (s.metric === 'caffeine') return `${Math.round(s.value)} mg`;
   if (s.metric === 'alcohol') return `${+s.value.toFixed(1)} drink${s.value === 1 ? '' : 's'}`;
+  if (s.metric === 'water') return `${+s.value.toFixed(1)} glass${s.value === 1 ? '' : 'es'}`;
   if (s.metric === 'mood' || s.metric === 'energy' || s.metric === 'stress') return `${s.value} / 5`;
   if (s.unit === 'min') return `${Math.round(s.value)} min`;
   if (s.unit === 'count') return Math.round(s.value).toLocaleString();

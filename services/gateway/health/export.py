@@ -22,7 +22,7 @@ from health.metrics import METRICS
 README = """Your health data from the smart home hub, exported {when} (UTC).
 
 profile.json   Your health settings: height, birth date, goals, drinks, daily tasks, saved workouts.
-samples.csv    Every reading: weight and body composition, steps, sleep, caffeine, alcohol,
+samples.csv    Every reading: weight and body composition, steps, sleep, caffeine, alcohol, water,
                check-ins and the rest. "unit" says what "value" is in.
 weighins.csv   The scale's weigh-ins that are yours (weight in kg, impedance in ohms).
 exercises.csv  Your exercise list.

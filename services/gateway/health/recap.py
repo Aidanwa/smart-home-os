@@ -23,6 +23,7 @@ LINES = {  # key: label (in the order they're shown)
     "tasks": "Daily tasks",
     "caffeine": "Caffeine",
     "alcohol": "Alcohol",
+    "water": "Water",
     "steps": "Steps",
     "outside": "Time outside",
     "mood": "Mood",
@@ -100,7 +101,7 @@ async def week(db: AsyncSession, user_id: uuid.UUID, start: date, tz: ZoneInfo, 
     today = local_day(now, tz)
     profile = await get_profile(db, user_id)
     goals = goals_of(profile)
-    data = await daily(db, user_id, ["weight", "caffeine", "alcohol", "steps", "time_outside", "mood", "sleep"], prev, end)
+    data = await daily(db, user_id, ["weight", "caffeine", "alcohol", "water", "steps", "time_outside", "mood", "sleep"], prev, end)
     this = (start, end)
     before = (prev, start - timedelta(days=1))
 
@@ -138,6 +139,11 @@ async def week(db: AsyncSession, user_id: uuid.UUID, start: date, tz: ZoneInfo, 
     out["alcohol"] = ({"total": round(sum(alc), 1), "free_days": max(0, elapsed - drinking_days),
                        "prev_total": round(sum(alc_prev), 1) if alc_prev else 0} if alc or alc_prev else None)
 
+    wat = _per_day(data, "water", *this)
+    out["water"] = ({"avg": _avg(wat), "days": len(wat), "goal": goals.get("water_glasses"),
+                     "goal_days": sum(1 for v in wat if goals.get("water_glasses") and v >= goals["water_glasses"]),
+                     "prev": _avg(_per_day(data, "water", *before))} if wat else None)
+
     for key, metric, field in (("steps", "steps", "avg"), ("outside", "time_outside", "avg_min"),
                                ("mood", "mood", "avg"), ("sleep", "sleep", "avg_min")):
         vals = _per_day(data, metric, *this)
@@ -174,6 +180,8 @@ def headline(r: dict, lines: list[str], ui: dict) -> str:
             parts.append(f"{round(v['avg_mg'])} mg caffeine a day")
         elif key == "alcohol":
             parts.append(f"{v['total']:g} drink{'' if v['total'] == 1 else 's'}")
+        elif key == "water":
+            parts.append(f"{v['avg']:.1f} glasses of water a day")
         elif key == "steps":
             parts.append(f"{round(v['avg']):,} steps a day")
         elif key == "outside":

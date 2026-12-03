@@ -1,12 +1,13 @@
 """Each person's drinks list for one-tap logging (health_profiles.drinks; null = DEFAULTS).
 
 A drink is {"id", "kind", "name", "amount", "serving", "default"}: amount is caffeine in mg per
-serving, or standard drinks (14 g of alcohol) per serving. Logging one saves a caffeine or
-alcohol sample of amount × servings, labelled with the drink's name.
+serving, standard drinks (14 g of alcohol) per serving, or glasses of water (8 fl oz) per serving.
+Logging one saves a caffeine, alcohol or water sample of amount × servings, labelled with the
+drink's name.
 """
 import re
 
-KINDS = {"caffeine": (1, 1000), "alcohol": (0.1, 10)}
+KINDS = {"caffeine": (1, 1000), "alcohol": (0.1, 10), "water": (0.1, 10)}
 MAX_DRINKS = 40
 
 DEFAULTS = [
@@ -21,11 +22,20 @@ DEFAULTS = [
     {"id": "wine", "kind": "alcohol", "name": "Wine", "amount": 1, "serving": "glass", "default": False},
     {"id": "cocktail", "kind": "alcohol", "name": "Cocktail", "amount": 1.5, "serving": "glass", "default": False},
     {"id": "shot", "kind": "alcohol", "name": "Shot", "amount": 1, "serving": "shot", "default": False},
+    {"id": "water-glass", "kind": "water", "name": "Glass", "amount": 1, "serving": "glass", "default": True},
+    {"id": "water-bottle", "kind": "water", "name": "Bottle", "amount": 2, "serving": "bottle", "default": False},
 ]
+ADDED_LATER = ("water",)  # kinds a list saved before they existed gets the defaults of
 
 
 def of(profile) -> list[dict]:
-    return [dict(d) for d in (profile.drinks if profile is not None and profile.drinks is not None else DEFAULTS)]
+    if profile is None or profile.drinks is None:
+        return [dict(d) for d in DEFAULTS]
+    out = [dict(d) for d in profile.drinks]
+    for kind in ADDED_LATER:  # also brings them back if every one was removed, which leaves the button useless anyway
+        if not any(d.get("kind") == kind for d in out):
+            out += [dict(d) for d in DEFAULTS if d["kind"] == kind]
+    return out
 
 
 def check(drinks: list[dict]) -> list[dict]:

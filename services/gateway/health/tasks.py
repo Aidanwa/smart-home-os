@@ -3,7 +3,9 @@ DEFAULT), and how each day went.
 
 A task on a day is "done", "missed", "no_data" (nothing arrived to judge it by, e.g. steps that never
 synced: not held against them), "open" (today, not done yet) or "off" (it needs a goal that isn't
-set). A day is "done" (nothing missed or open, something done), "partial" (some done, some missed),
+set, or the workout task on a day the week's workout goal was already met). The workout task is done
+by a workout that day or by marking the day a rest day (today only); neither by the end of the day
+is a skipped day, so missed. A day is "done" (nothing missed or open, something done), "partial" (some done, some missed),
 "missed", "open" (today), "none" (nothing to judge) or "before" (before tasks_from).
 """
 import uuid
@@ -24,7 +26,10 @@ TASKS = {
     "steps": ("Steps", "steps"),
     "outside": ("Time outside", "outside_minutes"),
     "weigh_in": ("Weigh-in", None),
+    "water": ("Water", "water_glasses"),
+    "workout": ("Workout", "workouts_per_week"),  # or a rest day (PUT /rest-day)
 }
+METRICS = ["steps", "time_outside", "mood", "energy", "stress", "weight", "water", "rest_day"]
 DEFAULT = ["journal", "checkin"]
 STREAK_DAYS = 366
 
@@ -47,14 +52,37 @@ def check(keys: list[str], goals: dict) -> list[str]:
     return out
 
 
-def _judge(task: str, day: date, today: date, values: dict, words: int, goals: dict) -> tuple[str, float | None, float | None]:
+async def workouts_by_day(db: AsyncSession, user_id: uuid.UUID, first: date, last: date) -> dict[date, int]:
+    """How many workouts each day, from the Monday of first's week (the workout task needs the
+    week so far) to last."""
+    rows = (await db.execute(select(HealthWorkout.local_date, func.count()).where(
+        HealthWorkout.user_id == user_id, HealthWorkout.local_date.between(week_start(first), last))
+        .group_by(HealthWorkout.local_date))).all()
+    return {d: n for d, n in rows}
+
+
+def _week_before(workouts: dict[date, int], day: date) -> int:
+    d, n = week_start(day), 0
+    while d < day:
+        n += workouts.get(d, 0)
+        d += timedelta(days=1)
+    return n
+
+
+def _judge(task: str, day: date, today: date, values: dict, words: int, goals: dict,
+           workouts: dict[date, int]) -> tuple[str, float | None, float | None]:
     """(status, value, target)"""
     is_today = day == today
     goal_key = TASKS[task][1]
     target = goals.get(goal_key) if goal_key else None
     if goal_key and not target:
         return "off", None, None
-    if task == "journal":
+    if task == "workout":  # value: workouts that day; a rest day is done with value 0
+        if _week_before(workouts, day) >= target:
+            return "off", None, None  # the week's goal was already met: nothing to do today
+        value = float(workouts.get(day, 0))
+        done = value > 0 or "rest_day" in values
+    elif task == "journal":
         value: float | None = words
         done = words >= target
     elif task == "checkin":
@@ -63,6 +91,9 @@ def _judge(task: str, day: date, today: date, values: dict, words: int, goals: d
     elif task == "weigh_in":
         value = 1.0 if "weight" in values else 0.0
         done = value > 0
+    elif task == "water":  # logged by hand, so nothing logged is none drunk, not missing data
+        value = float(values.get("water", 0))
+        done = value >= target
     else:
         value = values.get("steps" if task == "steps" else "time_outside")
         if value is None:
@@ -90,17 +121,18 @@ async def status(db: AsyncSession, user_id: uuid.UUID, profile: HealthProfile | 
     keys = of(profile)
     since = (profile.tasks_from if profile is not None else None) or today
     first = today - timedelta(days=STREAK_DAYS)
-    values = await daily(db, user_id, ["steps", "time_outside", "mood", "energy", "stress", "weight"], first, today)
+    values = await daily(db, user_id, METRICS, first, today)
     live = await outside.minutes_away(db, user_id, today, tz, now)
     if live is not None:
         values.setdefault(today, {})["time_outside"] = live
     words = dict((await db.execute(select(HealthJournal.local_date, HealthJournal.word_count).where(
         HealthJournal.user_id == user_id, HealthJournal.local_date >= first))).all())
+    workouts = await workouts_by_day(db, user_id, first, today)
 
     def judge_day(day: date) -> dict:
         if day < since:
             return {"date": day.isoformat(), "status": "before", "tasks": {}}
-        tasks = {k: _judge(k, day, today, values.get(day, {}), words.get(day, 0), goals) for k in keys}
+        tasks = {k: _judge(k, day, today, values.get(day, {}), words.get(day, 0), goals, workouts) for k in keys}
         return {"date": day.isoformat(), "status": _day_status([t[0] for t in tasks.values()]),
                 "tasks": {k: t[0] for k, t in tasks.items()}}
 
@@ -117,11 +149,11 @@ async def status(db: AsyncSession, user_id: uuid.UUID, profile: HealthProfile | 
         i += 1
     today_tasks = []
     for k in keys:
-        st, value, target = _judge(k, today, today, values.get(today, {}), words.get(today, 0), goals)
-        today_tasks.append({"key": k, "label": TASKS[k][0], "status": st, "value": value, "target": target})
+        st, value, target = _judge(k, today, today, values.get(today, {}), words.get(today, 0), goals, workouts)
+        today_tasks.append({"key": k, "label": TASKS[k][0], "status": st, "value": value, "target": target,
+                            **({"rest_day": "rest_day" in values.get(today, {})} if k == "workout" else {})})
     week_from = week_start(today)
-    workouts = await db.scalar(select(func.count()).select_from(HealthWorkout).where(
-        HealthWorkout.user_id == user_id, HealthWorkout.local_date >= week_from)) or 0
+    this_week = sum(n for d, n in workouts.items() if d >= week_from)
     goal = goals.get("workouts_per_week")
     days_left = 7 - (today - week_from).days  # including today
     return {
@@ -130,8 +162,8 @@ async def status(db: AsyncSession, user_id: uuid.UUID, profile: HealthProfile | 
         "all_done": recent[-1]["status"] == "done",
         "days": recent,
         "streak": streak,
-        "week": {"workouts": workouts, "goal": goal, "days_left": days_left,
-                 "behind": bool(goal) and goal - workouts > days_left},
+        "week": {"workouts": this_week, "goal": goal, "days_left": days_left,
+                 "behind": bool(goal) and goal - this_week > days_left},
     }
 
 
@@ -143,15 +175,16 @@ async def open_today(db: AsyncSession, user_id: uuid.UUID, profile: HealthProfil
     if profile is not None and profile.tasks_from is not None and today < profile.tasks_from:
         return []
     goals = goals_of(profile)
-    values = (await daily(db, user_id, ["steps", "time_outside", "mood", "energy", "stress", "weight"], today, today)).get(today, {})
+    values = (await daily(db, user_id, METRICS, today, today)).get(today, {})
     live = await outside.minutes_away(db, user_id, today, tz, now)
     if live is not None:
         values["time_outside"] = live
     words = await db.scalar(select(HealthJournal.word_count).where(
         HealthJournal.user_id == user_id, HealthJournal.local_date == today)) or 0
+    workouts = await workouts_by_day(db, user_id, today, today)
     out = []
     for k in of(profile):
-        st, value, _ = _judge(k, today, today, values, words, goals)
+        st, value, _ = _judge(k, today, today, values, words, goals, workouts)
         if st == "open" and not (k in ("steps", "outside") and value is None):
             out.append(TASKS[k][0])
     return out
@@ -172,13 +205,14 @@ async def days_between(db: AsyncSession, user_id: uuid.UUID, profile: HealthProf
     goals = goals_of(profile)
     keys = of(profile)
     since = (profile.tasks_from if profile is not None else None) or today
-    values = await daily(db, user_id, ["steps", "time_outside", "mood", "energy", "stress", "weight"], first, last)
+    values = await daily(db, user_id, METRICS, first, last)
     if first <= today <= last:
         live = await outside.minutes_away(db, user_id, today, tz, now)
         if live is not None:
             values.setdefault(today, {})["time_outside"] = live
     words = dict((await db.execute(select(HealthJournal.local_date, HealthJournal.word_count).where(
         HealthJournal.user_id == user_id, HealthJournal.local_date.between(first, last)))).all())
+    workouts = await workouts_by_day(db, user_id, first, last)
     out = []
     day = first
     while day <= last:
@@ -187,7 +221,7 @@ async def days_between(db: AsyncSession, user_id: uuid.UUID, profile: HealthProf
         elif day < since:
             status_ = "before"
         else:
-            status_ = _day_status([_judge(k, day, today, values.get(day, {}), words.get(day, 0), goals)[0] for k in keys])
+            status_ = _day_status([_judge(k, day, today, values.get(day, {}), words.get(day, 0), goals, workouts)[0] for k in keys])
         out.append({"date": day.isoformat(), "status": status_})
         day += timedelta(days=1)
     return out

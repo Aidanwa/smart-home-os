@@ -1,34 +1,45 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronDown, Coffee, Minus, Plus, Smile, Wine } from 'lucide-react';
+import { ChevronDown, Coffee, GlassWater, Minus, Plus, Smile, Wine } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { dialogButton } from '../ui/dialog-styles';
 import { NumberField } from '../routines/NumberField';
 import { fieldInput, send, type Drink } from './api';
-import { fmtAmount, logDrink, logSamples } from './logging';
+import { AMOUNT_RANGE, fmtAmount, logDrink, logSamples } from './logging';
 
-const UNIT = { caffeine: 'mg', alcohol: 'drinks' } as const;
+const UNIT = { caffeine: 'mg', alcohol: 'drinks', water: 'glasses' } as const;
+const ICON = { caffeine: Coffee, alcohol: Wine, water: GlassWater } as const;
+const ICON_COLOR = { caffeine: 'text-amber-400', alcohol: 'text-rose-400', water: 'text-sky-400' } as const;
+const CHOOSE = { caffeine: 'Choose a caffeine drink', alcohol: 'Choose a drink', water: 'Choose a water amount' } as const;
+const TITLE = { caffeine: 'Caffeine', alcohol: 'A drink', water: 'Water' } as const;
+const DESCRIPTION = {
+  caffeine: 'Pick what you’re having. Amounts are caffeine per serving.',
+  alcohol: 'Amounts are standard drinks per serving.',
+  water: 'Amounts are 8 oz glasses per serving.',
+} as const;
+const AMOUNT_LABEL = { caffeine: 'Caffeine (mg)', alcohol: 'Standard drinks', water: 'Glasses (8 oz)' } as const;
+const NAME_HINT = { caffeine: 'e.g. Bang', alcohol: 'e.g. IPA', water: 'e.g. Big bottle' } as const;
 
 
 /** One tap logs the default drink; the arrow opens the list. */
-export function DrinkButton({ kind, drinks, today, onDrinks }: {
-  kind: Drink['kind']; drinks: Drink[]; today: number; onDrinks: (d: Drink[]) => void;
+export function DrinkButton({ kind, drinks, today, onDrinks, className = '' }: {
+  kind: Drink['kind']; drinks: Drink[]; today: number; onDrinks: (d: Drink[]) => void; className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const mine = drinks.filter(d => d.kind === kind);
   const def = mine.find(d => d.default) ?? mine[0];
-  const Icon = kind === 'caffeine' ? Coffee : Wine;
+  const Icon = ICON[kind];
   return (
-    <div className="flex rounded-2xl border border-neutral-800 bg-neutral-900/60 overflow-hidden min-w-0">
+    <div className={`flex rounded-2xl border border-neutral-800 bg-neutral-900/60 overflow-hidden min-w-0 ${className}`}>
       <button type="button" disabled={!def} onClick={() => def && logDrink(def, 1)}
         className="flex-1 min-w-0 flex items-center gap-3 px-3.5 py-3 text-left hover:bg-neutral-800/60 active:bg-neutral-800 disabled:opacity-50">
-        <Icon size={20} className={kind === 'caffeine' ? 'text-amber-400 shrink-0' : 'text-rose-400 shrink-0'} />
+        <Icon size={20} className={`${ICON_COLOR[kind]} shrink-0`} />
         <span className="min-w-0">
           <span className="block text-sm font-medium text-neutral-100 truncate">{def ? `+ ${def.name}` : 'No drinks'}</span>
           <span className="block text-xs text-neutral-500 truncate">{fmtAmount(kind, today)} today</span>
         </span>
       </button>
-      <button type="button" onClick={() => setOpen(true)} aria-label={kind === 'caffeine' ? 'Choose a caffeine drink' : 'Choose a drink'}
+      <button type="button" onClick={() => setOpen(true)} aria-label={CHOOSE[kind]}
         className="w-11 shrink-0 flex items-center justify-center border-l border-neutral-800 text-neutral-400 hover:bg-neutral-800/60 hover:text-neutral-200">
         <ChevronDown size={18} />
       </button>
@@ -79,10 +90,8 @@ function DrinkDialog({ open, onOpenChange, kind, drinks, onDrinks }: {
   return (
     <Dialog open={open} onOpenChange={close}>
       <DialogContent>
-        <DialogTitle>{kind === 'caffeine' ? 'Caffeine' : 'A drink'}</DialogTitle>
-        <DialogDescription>
-          {kind === 'caffeine' ? 'Pick what you’re having. Amounts are caffeine per serving.' : 'Amounts are standard drinks per serving.'}
-        </DialogDescription>
+        <DialogTitle>{TITLE[kind]}</DialogTitle>
+        <DialogDescription>{DESCRIPTION[kind]}</DialogDescription>
         {!adding ? (
           <>
             <div className="mt-4 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Drink">
@@ -123,18 +132,18 @@ function DrinkDialog({ open, onOpenChange, kind, drinks, onDrinks }: {
             <div className="mt-4 space-y-3">
               <label className="block">
                 <span className="block text-xs font-medium text-neutral-400 mb-1">Name</span>
-                <input className={fieldInput} value={name} maxLength={40} autoFocus placeholder={kind === 'caffeine' ? 'e.g. Bang' : 'e.g. IPA'}
+                <input className={fieldInput} value={name} maxLength={40} autoFocus placeholder={NAME_HINT[kind]}
                   onChange={e => setName(e.target.value)} />
               </label>
               <div className="grid grid-cols-2 gap-3">
                 <label className="block">
-                  <span className="block text-xs font-medium text-neutral-400 mb-1">{kind === 'caffeine' ? 'Caffeine (mg)' : 'Standard drinks'}</span>
-                  <NumberField value={amount} onChange={setAmount} min={kind === 'caffeine' ? 1 : 0.1} max={kind === 'caffeine' ? 1000 : 10}
+                  <span className="block text-xs font-medium text-neutral-400 mb-1">{AMOUNT_LABEL[kind]}</span>
+                  <NumberField value={amount} onChange={setAmount} min={AMOUNT_RANGE[kind][0]} max={AMOUNT_RANGE[kind][1]}
                     integer={kind === 'caffeine'} className={fieldInput} ariaLabel={UNIT[kind]} />
                 </label>
                 <label className="block">
                   <span className="block text-xs font-medium text-neutral-400 mb-1">Serving (optional)</span>
-                  <input className={fieldInput} value={serving} maxLength={20} placeholder="can, cup, shot…" onChange={e => setServing(e.target.value)} />
+                  <input className={fieldInput} value={serving} maxLength={20} placeholder={kind === 'water' ? 'bottle, cup…' : 'can, cup, shot…'} onChange={e => setServing(e.target.value)} />
                 </label>
               </div>
               {kind === 'alcohol' && <p className="text-xs text-neutral-500">A standard drink is about a 12 oz beer, 5 oz of wine or a 1.5 oz shot.</p>}

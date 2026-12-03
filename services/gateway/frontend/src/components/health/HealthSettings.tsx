@@ -5,12 +5,14 @@ import { ConfirmDialog } from '../ui/dialog';
 import { NumberField } from '../routines/NumberField';
 import { HealthReminders } from './HealthReminders';
 import { kgTo, round, toKg, useUnits } from '../../lib/units';
+import { AMOUNT_RANGE } from './logging';
 import { card, fieldInput, getJSON, healthChanged, primaryBtn, sectionTitle, send, type Drink, type GoalKey, type Profile, type TaskKey } from './api';
 
 const GOALS: { key: GoalKey; label: string; unit: string; min: number; max: number }[] = [
   { key: 'journal_words', label: 'Journal words a day', unit: 'words', min: 1, max: 10000 },
   { key: 'steps', label: 'Steps a day', unit: 'steps', min: 1, max: 100000 },
   { key: 'outside_minutes', label: 'Time outside a day', unit: 'min', min: 1, max: 1440 },
+  { key: 'water_glasses', label: 'Glasses of water a day', unit: 'glasses', min: 1, max: 40 },
   { key: 'workouts_per_week', label: 'Workouts a week', unit: '', min: 1, max: 21 },
 ];
 
@@ -172,10 +174,10 @@ function DrinksEditor() {
   return (
     <section className={card}>
       <h2 className={sectionTitle}>Drinks</h2>
-      <p className="text-xs text-neutral-500 mt-1">The star is the one-tap drink. Caffeine is mg per serving; alcohol is standard drinks per serving.</p>
-      {(['caffeine', 'alcohol'] as const).map(kind => (
+      <p className="text-xs text-neutral-500 mt-1">The star is the one-tap drink. Per serving: caffeine in mg, alcohol in standard drinks, water in 8 oz glasses.</p>
+      {(['caffeine', 'alcohol', 'water'] as const).map(kind => (
         <div key={kind} className="mt-4">
-          <p className="text-xs text-neutral-400 mb-1">{kind === 'caffeine' ? 'Caffeine' : 'Alcohol'}</p>
+          <p className="text-xs text-neutral-400 mb-1">{kind === 'caffeine' ? 'Caffeine' : kind === 'alcohol' ? 'Alcohol' : 'Water'}</p>
           <ul className="space-y-1.5">
             {drinks.filter(d => d.kind === kind).map(d => (
               <li key={d.id} className="grid grid-cols-[2.25rem_1fr_5rem_2.25rem] gap-2 items-center">
@@ -184,8 +186,8 @@ function DrinksEditor() {
                   <Star size={16} fill={d.default ? 'currentColor' : 'none'} />
                 </button>
                 <input className={fieldInput} value={d.name} maxLength={40} aria-label="Name" onChange={e => edit(d.id, { name: e.target.value })} />
-                <NumberField value={d.amount} onChange={v => edit(d.id, { amount: v })} min={kind === 'caffeine' ? 1 : 0.1} max={kind === 'caffeine' ? 1000 : 10}
-                  integer={kind === 'caffeine'} className={fieldInput} ariaLabel={kind === 'caffeine' ? 'mg' : 'Standard drinks'} />
+                <NumberField value={d.amount} onChange={v => edit(d.id, { amount: v })} min={AMOUNT_RANGE[kind][0]} max={AMOUNT_RANGE[kind][1]}
+                  integer={kind === 'caffeine'} className={fieldInput} ariaLabel={kind === 'caffeine' ? 'mg' : kind === 'alcohol' ? 'Standard drinks' : 'Glasses'} />
                 <button type="button" aria-label={`Remove ${d.name}`} onClick={() => { setDrinks(ds => ds!.filter(x => x.id !== d.id)); setDirty(true); }}
                   className="size-9 rounded-lg text-neutral-500 hover:text-red-300 hover:bg-neutral-800 flex items-center justify-center"><Trash2 size={15} /></button>
               </li>

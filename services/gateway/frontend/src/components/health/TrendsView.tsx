@@ -6,7 +6,7 @@ import { BarChart, ChartCard, LineChart } from './charts';
 import { movingAverage, SERIES, type Point } from './chartUtil';
 
 const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']] as const;
-const METRICS = ['weight', 'body_fat', 'muscle_mass', 'steps', 'walking_distance', 'flights', 'caffeine', 'alcohol',
+const METRICS = ['weight', 'body_fat', 'muscle_mass', 'steps', 'walking_distance', 'flights', 'caffeine', 'alcohol', 'water',
   'mood', 'energy', 'stress', 'time_outside', 'screen_time', 'sleep'];
 const fmtHours = (h: number) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`; };
 
@@ -77,6 +77,7 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
   const sleep = series(d, days, 'sleep', grain, 'avg', v => v / 60);  // nights with data only: a missing night isn't 0
   const caffeine = series(d, days, 'caffeine', grain, 'perDay');
   const alcohol = series(d, days, 'alcohol', grain, 'perDay');
+  const water = series(d, days, 'water', grain, 'perDay');
   const dist = series(d, days, 'walking_distance', grain, 'perDay', v => mTo(v, units.distance));
   const moodGrain: Grain = range <= 30 ? 'day' : 'week';
   const mood = ['mood', 'energy', 'stress'].map((m, i) => ({
@@ -153,6 +154,12 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
             <ChartCard title="Drinks" subtitle={`${per} · ${round(alcTotal / Math.max(1, Math.ceil(range / 7)), 1)} a week on average`}
               table={table(alcohol, v => `${round(v, 1)}`)}>
               <BarChart label="Drinks" points={alcohol} fmt={v => `${round(v, 1)} drinks`} />
+            </ChartCard>
+          )}
+          {has('water') && (
+            <ChartCard title="Water (glasses)" subtitle={`${per}${goals.water_glasses ? ` · goal ${goals.water_glasses}` : ''}`}
+              table={table(water, v => `${round(v, 1)}`)}>
+              <BarChart label="Water" points={water} goal={goals.water_glasses} fmt={v => `${round(v, 1)} glasses`} />
             </ChartCard>
           )}
           {(has('mood') || has('energy') || has('stress')) && (

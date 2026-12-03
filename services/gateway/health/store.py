@@ -173,6 +173,7 @@ MEASURES = {
     "steps_today": "steps",
     "caffeine_mg_today": None,
     "alcohol_drinks_today": None,
+    "water_glasses_today": "water_glasses",
     "weighins_today": None,
     "open_tasks_today": None,
     "recap_has_data": None,  # 1 when the weekly recap (health/recap.py) has something to say
@@ -207,7 +208,8 @@ async def measure(db: AsyncSession, user_id: uuid.UUID, name: str, now: datetime
     if name == "open_tasks_today":
         from health.tasks import open_today
         return float(len(await open_today(db, user_id, await get_profile(db, user_id), tz, now)))
-    metric = {"steps_today": "steps", "caffeine_mg_today": "caffeine", "alcohol_drinks_today": "alcohol"}.get(name)
+    metric = {"steps_today": "steps", "caffeine_mg_today": "caffeine", "alcohol_drinks_today": "alcohol",
+              "water_glasses_today": "water"}.get(name)
     if metric is None:
         raise ValueError(f"unknown measure {name!r}")
     return float((await daily(db, user_id, [metric], today, today)).get(today, {}).get(metric, 0))

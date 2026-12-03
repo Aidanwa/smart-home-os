@@ -392,11 +392,11 @@ def calendar_tools() -> List[Dict[str, Any]]:
 
 def health_tools() -> List[Dict[str, Any]]:
     from tools.health_api import WORKOUT_FORMAT
-    metrics = ["weight", "steps", "caffeine", "alcohol", "mood", "energy", "stress", "screen_time", "sleep"]
+    metrics = ["weight", "steps", "caffeine", "alcohol", "water", "mood", "energy", "stress", "screen_time", "sleep"]
     tools = [
         {
             "name": "health_get",
-            "description": "The user's own health overview: daily values (steps, caffeine mg, alcohol drinks, mood/energy/stress 1-5, "
+            "description": "The user's own health overview: daily values (steps, caffeine mg, alcohol drinks, water glasses, mood/energy/stress 1-5, "
                            "screen time and time outside in minutes), weight trend (kg), workouts, goals and today's progress. "
                            "For questions about their fitness, habits or a recap. Answer in the units in show_user_in.",
             "parameters": {
@@ -409,7 +409,7 @@ def health_tools() -> List[Dict[str, Any]]:
         {
             "name": "health_log",
             "description": "Record the user's readings: caffeine (mg; coffee about 95, espresso 65, tea 45), alcohol (standard "
-                           "drinks), mood/energy/stress (1-5, ask if unclear), weight (kg), screen_time (minutes), steps.",
+                           "drinks), water (8 oz glasses; a 16.9 oz bottle is about 2), mood/energy/stress (1-5, ask if unclear), weight (kg), screen_time (minutes), steps.",
             "parameters": {
                 "type": "object",
                 "properties": {
