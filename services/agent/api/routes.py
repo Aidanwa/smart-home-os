@@ -112,7 +112,7 @@ async def chat_stream(
     earlier = _active_runs.get(user_id)
     if earlier and not earlier.task.done():
         earlier.listeners.add(websocket)
-        await _send(websocket, json.dumps({"type": "run_active"}))
+        await _send(websocket, json.dumps({"type": "run_active", "queued": earlier.queue}))
 
     try:
         while True:
@@ -121,10 +121,22 @@ async def chat_stream(
             busy = current is not None and not current.task.done()
             if user_text == STOP_MESSAGE:
                 if busy:
+                    current.queue.clear()  # Stop drops what was queued too
                     current.task.cancel()
+                else:
+                    await _send(websocket, "[DONE]")  # the client thought something was running
+                continue
+            if user_text.startswith(UNQUEUE_PREFIX):
+                text = user_text[len(UNQUEUE_PREFIX):]
+                if busy and text in current.queue:
+                    current.queue.remove(text)
                 continue
             if busy:
-                await _send(websocket, json.dumps({"type": "busy"}))
+                # Sent while a reply is coming: it runs after that reply (and any queued before it).
+                current.queue.append(user_text)
+                if websocket is not current.streamer:
+                    current.listeners.add(websocket)
+                await _send(websocket, json.dumps({"type": "queued", "text": user_text}))
                 continue
             run = _Run(streamer=websocket)
             _active_runs[user_id] = run
@@ -144,6 +156,8 @@ async def chat_stream(
 # --- Replies run as tasks, so they finish (and reach the history) even if the browser leaves,
 # --- and the client's STOP_MESSAGE can cancel one.
 STOP_MESSAGE = "[STOP]"
+# "[UNQUEUE] <text>" takes a queued message back before it runs.
+UNQUEUE_PREFIX = "[UNQUEUE] "
 
 
 class _Run:
@@ -151,6 +165,7 @@ class _Run:
         self.task: asyncio.Task | None = None
         self.streamer: WebSocket | None = streamer      # gets the live text and tool events
         self.listeners: set[WebSocket] = set()           # later connections, told when it's done
+        self.queue: list[str] = []                       # messages sent while it was replying
 
 
 _active_runs: Dict[str, _Run] = {}
@@ -170,29 +185,41 @@ async def _run_request(orchestrator: SmartHomeOrchestrator, user_id: str, user_t
         if ws is not None and not await _send(ws, text):
             run.streamer = None  # gone; keep working
 
-    stream = orchestrator.process_intent_stream(user_id, user_text)
     stopped = False
+    text = user_text
     try:
-        async for chunk in stream:
-            if chunk["type"] == "text_chunk":
-                await emit(chunk["content"])
-            elif chunk["type"] == "tool_call":
-                await emit(json.dumps(chunk))
+        while True:
+            stream = orchestrator.process_intent_stream(user_id, text)
+            try:
+                async for chunk in stream:
+                    if chunk["type"] == "text_chunk":
+                        await emit(chunk["content"])
+                    elif chunk["type"] == "tool_call":
+                        await emit(json.dumps(chunk))
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.exception("Internal Orchestration Processing Error")
+                await emit(f"\n[System Error: {str(e)}]")
+            finally:
+                await stream.aclose()  # if the stop landed between chunks, this settles the history
+            if not run.queue:
+                break
+            text = run.queue.pop(0)
+            await emit(json.dumps({"type": "next", "text": text}))
     except asyncio.CancelledError:
         stopped = True
         logger.info(f"Reply stopped by the user: {user_id}")
-    except Exception as e:
-        logger.exception("Internal Orchestration Processing Error")
-        await emit(f"\n[System Error: {str(e)}]")
     finally:
-        await stream.aclose()  # if the stop landed between chunks, this settles the history
+        # Done before any await, so a message arriving from here on starts a new run rather than
+        # joining a queue nobody will read.
+        if _active_runs.get(user_id) is run:
+            del _active_runs[user_id]
         if stopped:
             await emit(json.dumps({"type": "stopped"}))
         await emit("[DONE]")
         for ws in list(run.listeners):
             await _send(ws, json.dumps({"type": "run_done"}))
-        if _active_runs.get(user_id) is run:
-            del _active_runs[user_id]
 
 
 @router.get("/chat/history", response_model=HistoryResponse)

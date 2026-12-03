@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import Markdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { Send, Bot, User, AlertCircle, Trash, Mic, Loader2, Square } from 'lucide-react';
+import { Send, Bot, User, AlertCircle, Trash, Mic, Loader2, Square, X, Clock } from 'lucide-react';
 import { useAgentChat } from '../../hooks/useAgentChat';
 import { ToolCallChip } from './ToolCallChip';
 import { useVoiceInput } from '../../hooks/useVoiceInput';
@@ -27,7 +27,7 @@ const md: Components = {
 };
 
 export const AgentChat: React.FC = () => {
-  const { messages, isConnected, gaveUp, isStreaming, sendMessage, stop, DeleteHistory } = useAgentChat();
+  const { messages, queued, isConnected, gaveUp, isStreaming, sendMessage, unqueue, stop, DeleteHistory } = useAgentChat();
   const [input, setInput] = useState('');
   const [stopping, setStopping] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -41,24 +41,27 @@ export const AgentChat: React.FC = () => {
 
   const { isListening, isProcessing, startListening, stopRecording } = useVoiceInput({
     onTranscription: (transcribedText) => {
-      // If a reply is still coming, keep the words in the box instead of losing them.
+      // If it couldn't be sent, keep the words in the box instead of losing them.
       if (!sendMessage(transcribedText)) setInput(prev => (prev ? `${prev} ${transcribedText}` : transcribedText));
     }
   });
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [messages, queued]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || isStreaming || !isConnected) return;
+    if (!input.trim() || !isConnected) return;
+    // While a reply is coming, this queues it to run next.
     if (sendMessage(input)) setInput('');
   };
 
   const handleStop = () => {
     setStopping(true);
-    stop();
+    // Stop drops the queue too; put those messages back in the box so they aren't lost.
+    const dropped = stop();
+    if (dropped.length) setInput(prev => [...dropped, prev].filter(s => s.trim()).join(' '));
   };
 
   const handleDelete = (e: React.FormEvent) => {
@@ -153,6 +156,23 @@ export const AgentChat: React.FC = () => {
                 </div>
               );
             })}
+            {queued.map((q) => (
+              <div key={q.id} className="flex gap-3 max-w-[85%] ml-auto flex-row-reverse">
+                <div className="shrink-0 h-8 w-8 rounded-full flex items-center justify-center bg-neutral-800 text-neutral-500">
+                  <Clock size={16} />
+                </div>
+                <div className="min-w-0 flex items-start gap-1 p-3 pr-1.5 rounded-2xl rounded-tr-none text-sm leading-relaxed break-words whitespace-pre-wrap bg-blue-600/25 text-blue-100 border border-dashed border-blue-500/40">
+                  <div className="min-w-0">
+                    {q.text}
+                    <p className="mt-1 text-xs text-blue-200/60">Queued: runs after this reply</p>
+                  </div>
+                  <button type="button" onClick={() => unqueue(q.id)} aria-label="Remove from the queue"
+                    className="shrink-0 -my-1.5 p-2 rounded-full text-blue-200/70 hover:text-white hover:bg-blue-500/20 transition-colors">
+                    <X size={14} />
+                  </button>
+                </div>
+              </div>
+            ))}
             <div ref={messagesEndRef} />
           </div>
         )}
@@ -166,10 +186,10 @@ export const AgentChat: React.FC = () => {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             aria-label="Message"
-            placeholder={isListening ? 'Listening… (speak now)' : isProcessing ? 'Transcribing…' : isStreaming ? 'Type your next message…' : isConnected ? 'Message your home agent…' : gaveUp ? 'Disconnected: reopen the Agent tab to retry' : 'Reconnecting…'}
-            // You can type while a reply arrives; sending waits for it (or for Stop).
+            placeholder={isListening ? 'Listening… (speak now)' : isProcessing ? 'Transcribing…' : isStreaming ? 'Queue a message…' : isConnected ? 'Message your home agent…' : gaveUp ? 'Disconnected: reopen the Agent tab to retry' : 'Reconnecting…'}
+            // Messages sent while a reply arrives are queued and run after it.
             disabled={!isConnected || isListening || isProcessing}
-            className={`w-full bg-neutral-800 border ${isListening ? 'border-red-500/50' : 'border-transparent'} focus:border-neutral-700 rounded-full pl-5 pr-24 py-3 text-sm focus:ring-1 focus:ring-blue-500 outline-none disabled:opacity-50 transition-all text-neutral-100 placeholder:text-neutral-500`}
+            className={`w-full bg-neutral-800 border ${isListening ? 'border-red-500/50' : 'border-transparent'} focus:border-neutral-700 rounded-full pl-5 ${isStreaming && input.trim() ? 'pr-32' : 'pr-24'} py-3 text-sm focus:ring-1 focus:ring-blue-500 outline-none disabled:opacity-50 transition-all text-neutral-100 placeholder:text-neutral-500`}
           />
 
           <div className="absolute right-2 flex items-center gap-1">
@@ -177,7 +197,7 @@ export const AgentChat: React.FC = () => {
               type="button"
               onClick={toggleMic}
               aria-label={isListening ? 'Stop recording' : 'Speak a message'}
-              disabled={!isConnected || isStreaming || isProcessing}
+              disabled={!isConnected || isProcessing}
               className={`p-2 rounded-full transition-all ${
                 isListening
                   ? 'bg-red-500/20 text-red-500 animate-pulse'
@@ -187,6 +207,16 @@ export const AgentChat: React.FC = () => {
               {isProcessing ? <Loader2 size={18} className="animate-spin" /> : <Mic size={18} />}
             </button>
 
+            {isStreaming && input.trim() && (
+              <button
+                type="submit"
+                aria-label="Queue this message"
+                disabled={!isConnected}
+                className="p-2 rounded-full bg-blue-600 text-white disabled:opacity-50 hover:bg-blue-500 transition-colors"
+              >
+                <Send size={16} />
+              </button>
+            )}
             {isStreaming ? (
               <button
                 type="button"

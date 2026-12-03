@@ -30,6 +30,14 @@ const retryable = (code: number) => code !== 1008 && code !== 1011;
 
 /** Sent to the agent to cancel the reply in progress (see services/agent/api/routes.py). */
 const STOP_MESSAGE = '[STOP]';
+/** Followed by a queued message's text: takes it back before it runs. */
+const UNQUEUE_PREFIX = '[UNQUEUE] ';
+
+/** A message sent while a reply was coming; the agent runs it after that reply. */
+export interface QueuedMessage {
+  id: string;
+  text: string;
+}
 
 let seq = 0;
 const newId = () => `m${Date.now()}-${seq++}`;
@@ -79,6 +87,12 @@ function useAgentChatState(enabled: boolean, visible: boolean) {
     streamingRef.current = v;
     setIsStreamingState(v);
   };
+  const [queued, setQueuedState] = useState<QueuedMessage[]>([]);
+  const queuedRef = useRef<QueuedMessage[]>([]);
+  const setQueued = (next: QueuedMessage[]) => {
+    queuedRef.current = next;
+    setQueuedState(next);
+  };
   const [gaveUp, setGaveUp] = useState(false);  // stopped retrying (see retryable)
   const [unread, setUnread] = useState(false);
   const visibleRef = useRef(visible);
@@ -117,8 +131,16 @@ function useAgentChatState(enabled: boolean, visible: boolean) {
       if (!isMounted) return;
 
       if (data === '[DONE]') {
-        setIsStreaming(false);
         setMessages(prev => prev.map(m => (m.isStreaming ? { ...m, isStreaming: false } : m)));
+        // A message sent just as the reply ended reached the agent as a new one, not a queued
+        // one (it answers queued ones with "queued"), so it's starting now.
+        const [first, ...rest] = queuedRef.current;
+        if (first) {
+          setQueued(rest);
+          setMessages(prev => [...prev, { id: first.id, text: first.text, sender: 'user' }]);
+          return;
+        }
+        setIsStreaming(false);
         replyFinished();
         return;
       }
@@ -175,16 +197,43 @@ function useAgentChatState(enabled: boolean, visible: boolean) {
             case 'run_active':
               // A reply from an earlier visit is still being worked on; it lands in the history.
               setIsStreaming(true);
+              setQueued(Array.isArray(p.queued) ? (p.queued as string[]).map(text => ({ id: newId(), text })) : []);
               setMessages(prev => [...prev, { id: newId(), text: '', sender: 'agent', isStreaming: true, placeholder: true }]);
               return;
             case 'run_done':
               setIsStreaming(false);
+              setQueued([]);  // whatever was queued has run, and is in the history
               loadHistory();
               replyFinished();
               return;
-            case 'busy':
-              setMessages(prev => [...prev, { id: newId(), text: 'Still working on the last message. Wait for it, or press Stop.', sender: 'system' }]);
+            case 'next': {
+              // The agent moved on to the next queued message.
+              const text = String(p.text ?? '');
+              const q = queuedRef.current;
+              const i = q.findIndex(m => m.text === text);
+              const id = i >= 0 ? q[i].id : newId();
+              if (i >= 0) setQueued(q.filter((_, j) => j !== i));
+              setIsStreaming(true);
+              setMessages(prev => [
+                ...prev.map(m => (m.isStreaming ? { ...m, isStreaming: false } : m)),
+                { id, text, sender: 'user' },
+              ]);
               return;
+            }
+            case 'queued': {
+              // We thought the agent was idle and showed it as sent, but it was still busy
+              // (e.g. a reply started from another device): show it as queued instead.
+              const text = String(p.text ?? '');
+              if (queuedRef.current.some(m => m.text === text)) return;
+              setMessages(prev => {
+                for (let i = prev.length - 1; i >= 0; i--) {
+                  if (prev[i].sender === 'user' && prev[i].text === text) return [...prev.slice(0, i), ...prev.slice(i + 1)];
+                }
+                return prev;
+              });
+              setQueued([...queuedRef.current, { id: newId(), text }]);
+              return;
+            }
           }
         }
       }
@@ -208,7 +257,11 @@ function useAgentChatState(enabled: boolean, visible: boolean) {
           setIsConnected(true);
           setGaveUp(false);
           // The agent finishes replies even with nobody connected, so catch up on what we missed.
-          if (reconnected) loadHistory();
+          // Queued messages are either in the history now or come back with run_active.
+          if (reconnected) {
+            setQueued([]);
+            loadHistory();
+          }
         },
         onClose: (code) => {
           if (!isMounted) return;
@@ -239,18 +292,33 @@ function useAgentChatState(enabled: boolean, visible: boolean) {
     };
   }, [enabled, authenticatedFetch]);
 
+  /** Sends now, or queues it if a reply is still coming. False if it couldn't be sent. */
   const sendMessage = useCallback((text: string) => {
-    if (streamingRef.current) return false;
-    if (sockRef.current?.send(text)) {
+    if (!sockRef.current?.send(text)) return false;
+    if (streamingRef.current) {
+      setQueued([...queuedRef.current, { id: newId(), text }]);
+    } else {
       setMessages(prev => [...prev, { id: newId(), text, sender: 'user' }]);
       setIsStreaming(true);
-      return true;
     }
-    return false;
+    return true;
   }, []);
 
-  const stop = useCallback(() => {
-    if (streamingRef.current) sockRef.current?.send(STOP_MESSAGE);
+  /** Takes a queued message back before it runs. */
+  const unqueue = useCallback((id: string) => {
+    const item = queuedRef.current.find(m => m.id === id);
+    if (!item) return;
+    sockRef.current?.send(UNQUEUE_PREFIX + item.text);
+    setQueued(queuedRef.current.filter(m => m !== item));
+  }, []);
+
+  /** Stops the reply and drops the queue; returns the queued texts so they aren't lost. */
+  const stop = useCallback((): string[] => {
+    if (!streamingRef.current) return [];
+    const dropped = queuedRef.current.map(m => m.text);
+    setQueued([]);
+    sockRef.current?.send(STOP_MESSAGE);
+    return dropped;
   }, []);
 
   const DeleteHistory = useCallback(async () => {
@@ -264,7 +332,7 @@ function useAgentChatState(enabled: boolean, visible: boolean) {
     }
   }, [authenticatedFetch]);
 
-  return { messages, isConnected, gaveUp, isStreaming, unread, sendMessage, stop, DeleteHistory };
+  return { messages, queued, isConnected, gaveUp, isStreaming, unread, sendMessage, unqueue, stop, DeleteHistory };
 }
 
 type AgentChatState = ReturnType<typeof useAgentChatState>;
