@@ -54,6 +54,7 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
   const units = useUnits();
   const [draft, setDraft] = useState<Draft>(() => readDraft() ?? emptyDraft());
   const [picking, setPicking] = useState(false);
+  const [pickerSearch, setPickerSearch] = useState('');
   const [confirmFinish, setConfirmFinish] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [saveAs, setSaveAs] = useState(false);
@@ -189,6 +190,7 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
       <div className="grid gap-3 xl:grid-cols-2 items-start">
       {draft.entries.map(e => (
         <EntryCard key={e.key} e={e} update={f => update(e.key, f)} sameAsLast={() => sameAsLast(e)} toggleDone={i => toggleDone(e, i)}
+          finishExercise={() => { update(e.key, x => ({ ...x, open: false })); setPickerSearch(''); if (draft.rest_until) skipRest(); }}
           remove={() => setDraft(d => ({ ...d, entries: d.entries.filter(x => x.key !== e.key) }))} />
       ))}
       </div>
@@ -231,7 +233,7 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
         </div>
       )}
 
-      <ExercisePicker open={picking} onOpenChange={setPicking} onPick={addExercise} />
+      <ExercisePicker open={picking} onOpenChange={setPicking} onPick={addExercise} query={pickerSearch} onQueryChange={setPickerSearch} />
       <SaveAsDialog open={saveAs} onOpenChange={setSaveAs} exercises={templateExercises(draft.entries)} />
       <ConfirmDialog open={confirmFinish} onOpenChange={setConfirmFinish} title="Finish workout?"
         description={`${counted.length} exercise${counted.length === 1 ? '' : 's'}${setCount ? ` · ${setCount} set${setCount === 1 ? '' : 's'}` : ''} · ${fmtDuration(elapsed)}. Sets without reps are left out.`}
@@ -253,9 +255,9 @@ function toLocalInput(iso: string) {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-function EntryCard({ e, update, remove, sameAsLast, toggleDone }: {
+function EntryCard({ e, update, remove, sameAsLast, toggleDone, finishExercise }: {
   e: DraftEntry; update: (f: (e: DraftEntry) => DraftEntry) => void; remove: () => void; sameAsLast: () => void;
-  toggleDone: (i: number) => void;
+  toggleDone: (i: number) => void; finishExercise: () => void;
 }) {
   const units = useUnits();
   const numIn = 'w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-2 text-sm text-center text-neutral-100 placeholder:text-neutral-600 focus:outline-none focus:border-neutral-600';
@@ -331,8 +333,8 @@ function EntryCard({ e, update, remove, sameAsLast, toggleDone }: {
             </div>
           )}
           <div>
-            <span className="block text-xs text-neutral-500 mb-1">Effort (1 easy – 10 all-out)</span>
-            <div className="grid grid-cols-10 gap-1" role="radiogroup" aria-label="Effort">
+            <span className="block text-xs text-neutral-500 mb-1">RPE (1 easy – 10 all-out)</span>
+            <div className="grid grid-cols-10 gap-1" role="radiogroup" aria-label="RPE">
               {Array.from({ length: 10 }, (_, i) => i + 1).map(n => (
                 <button key={n} type="button" role="radio" aria-checked={e.effort === n}
                   onClick={() => update(x => ({ ...x, effort: x.effort === n ? null : n }))}
@@ -342,6 +344,10 @@ function EntryCard({ e, update, remove, sameAsLast, toggleDone }: {
               ))}
             </div>
           </div>
+          <button type="button" onClick={finishExercise}
+            className="w-full min-h-10 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-medium text-neutral-200 flex items-center justify-center gap-1.5">
+            <Check size={14} strokeWidth={3} /> Finish exercise
+          </button>
         </div>
       )}
     </section>
@@ -349,10 +355,16 @@ function EntryCard({ e, update, remove, sameAsLast, toggleDone }: {
 }
 
 /** Search your exercises (recent first), or add a new one. */
-export function ExercisePicker({ open, onOpenChange, onPick }: { open: boolean; onOpenChange: (o: boolean) => void; onPick: (e: Exercise) => void }) {
+export function ExercisePicker({ open, onOpenChange, onPick, query, onQueryChange }: {
+  open: boolean; onOpenChange: (o: boolean) => void; onPick: (e: Exercise) => void;
+  /** Optional: the search text, kept by the caller (the logger clears it on "Finish exercise"). */
+  query?: string; onQueryChange?: (q: string) => void;
+}) {
   const [list, setList] = useState<Exercise[] | null>(null);
   const [recent, setRecent] = useState<string[]>([]);
-  const [q, setQ] = useState('');
+  const [ownQ, setOwnQ] = useState('');
+  const q = query ?? ownQ;
+  const setQ = onQueryChange ?? setOwnQ;
   const [adding, setAdding] = useState(false);
   const [newKind, setNewKind] = useState<'strength' | 'cardio'>('strength');
   const [newCat, setNewCat] = useState('push');

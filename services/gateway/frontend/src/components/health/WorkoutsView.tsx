@@ -140,7 +140,7 @@ function WorkoutDialog({ workout, onClose, units, onAgain }: {
               <ul className="mt-4 space-y-3">
                 {workout.entries.map(e => (
                   <li key={e.id}>
-                    <p className="text-sm font-medium text-neutral-100">{e.exercise}{e.effort ? <span className="text-xs text-neutral-500 font-normal"> · effort {e.effort}/10</span> : null}</p>
+                    <p className="text-sm font-medium text-neutral-100">{e.exercise}{e.effort ? <span className="text-xs text-neutral-500 font-normal"> · RPE {e.effort}</span> : null}</p>
                     <p className="text-xs text-neutral-400 mt-0.5">
                       {e.kind === 'cardio'
                         ? `${fmtDistance(e.distance_m, units.distance)} · ${fmtDuration(e.duration_s)} · ${fmtPace(e.pace_s_per_km, units.distance)}`
