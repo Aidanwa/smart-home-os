@@ -33,7 +33,6 @@ Ideas considered but not built:
 - a stale-sensor guard ("no report from X for N hours");
 - rate-of-change triggers ("humidity +10 in 10 min");
 - webhook triggers (home/away has its own endpoint already, `POST /api/presence/me`);
-- colour (`xy`/`hue`) in device actions;
 - a run-as switch in the editor;
 - a leaving-home / bedtime check: push "3 lights and the space heater are still on" (presence triggers exist: "Everyone has left" → check → notify);
 - **Vacation mode** (Aidan, 2026-12-03): one switch that pauses everything home-related while away: routines about the house (lights, schedules, room/motion triggers) and their notifications, so nothing fires or pings for an empty home. Things that aren't about the house (health reminders, birthdays) keep going. To decide: which routines count as "home" (all but `health:*` presets? a per-routine opt-out?), whether it's per person or household, an end date that turns it off by itself, and whether "system down" and security-type alerts should still come through. Optionally, lights on and off at randomized times around sunset so the house looks lived in (build on the "Nobody is home" condition).
@@ -85,34 +84,27 @@ The gateway has recorded since 2026-11-30 (CLAUDE.md, "History"), but nothing re
 - More LLM providers: Claude, Gemini, local Ollama (only OpenAI exists; `core/provider_factory.py`).
 - Token tracking with cost analytics, and prices shown next to each model in Settings.
 - Better prompting in general.
+- **MCP:**
+  - *Server:* expose the hub as an MCP server so outside assistants (Claude Desktop, Claude Code, phone apps) can read device state and control the house as a user. Serve it from the gateway (e.g. `/mcp`, streamable HTTP over the tailnet) so it inherits auth and the access filter; authenticate with an API token (or a new `mcp`-scoped one) and record cause `shortcut` or a new `mcp`. Start with the device, group and routine tools; health and calendar only behind the same per-person switches as the agent.
+  - *Client:* let the agent call outside MCP servers as tools. Each server's schemas would go with every message (see the token cost in CLAUDE.md, Agent), so only per person, off by default, with a short allow-list of tools.
 
 ### Voice
 
 **Parked (2026-11-30).** Don't run more voice tests, or any live OpenAI test, unless Aidan asks. The goal is a cheap speaker in several rooms, with a reliable wake word and spoken replies. Nothing is built, and no speaker has been tested. Prices and firmware notes are from 2026-11-30, so recheck them.
 
-- **Pi 4 speed, using computer-generated test clips (about 3 s each, 16 clips per condition).** Errors are wrong words for clear / noise / echo + noise, and include formatting such as "6.30" for "six thirty". Real voices and real mics weren't tested. The app was nearly idle, and Zigbee2MQTT didn't restart.
-  - Whisper `tiny.en` (used now): 2.3–2.7 s, 1% / 4% / 6%, 345 MB. It sometimes changed the meaning ("dimmer" became "different").
-  - `base.en`: 4.5–4.6 s, 3% / 3% / 2%, 463 MB. `small.en`: 14–15 s, 955 MB, no errors, but only 4 clips per condition. Both are too slow.
-  - Piper TTS (1.8.0, GPL-3.0): the first audio was ready in 0.3–0.8 s, using about 265 MB. Each second of speech took 0.36 s to make with `en_US-lessac-medium` and 0.26 s with `en_US-amy-low`. Loading takes about 6 s, so keep it loaded. Not done: choose a voice, check its license, and time the FLAC conversion.
-  - Total: about 3.4–4.3 s, including an assumed 0.8 s to notice the end of speech, plus the assistant and network. The assistant's delay **wasn't measured** because OpenAI had no credits.
-- **Make replies faster first** (goal: 3–4 s in total). Try speech-to-text made for short commands (goal: under 1 s), handle simple device commands without the LLM, and start speaking once the first sentence is ready. Cloud speech-to-text would send recordings off the network, so it needs Aidan's OK. Faster voice input over a WebSocket, instead of one upload per recording, would also help.
-- **Speakers, in the order to try them.** Buy one returnable unit first.
-  1. **Waveshare ESP32-S3-AUDIO-Board-EN** (no battery, $16–18 plus shipping). Owners report that it comes with a speaker, and one says a case too, but the package list doesn't mention either. Use [jyoushiki's firmware](https://github.com/jyoushiki/esphome-waveshare-esp32-s3-audio-va), which has echo cancellation and four wake words, and start with only "OK Nabu". Mute is software only. Owner reports are mixed (quiet mic, trouble with music, crashes on some firmware). The ready-made firmware has no API encryption, no update password was found, and its `start_va` action can turn on the mic. For daily use, build our own on the PC with a key and update password for each board and without that action.
-  2. **Home Assistant Voice Preview Edition** ($59–69; ameriDroid had it on preorder with no date). It has an XMOS audio chip, a physical mic mute and an encrypted API. Its wake word isn't perfect either. One reviewer, without giving a test method, reported missing under 5% at 3 m in a quiet room and 20–25% with a range hood on.
-  3. **Pi Zero 2 W** with a mic and speaker, running openWakeWord. This gives the most control and takes the most setup.
-  - **Not PineVoice** ($50) for wake words. It uses Wyoming, which is simpler to connect but has no login or encryption. No echo cancellation was found, one owner's wake word never worked, and reports conflict on whether retail units can be reflashed. It could still work as a push-to-talk speaker.
-- **Home Assistant probably isn't needed** for the first two. Both use ESPHome's native API (port 6053), which `aioesphomeapi` can use, and it can also set the Voice Preview Edition's encryption key. [voice-esp32-openclaw](https://github.com/darrenjrobinson/voice-esp32-openclaw) (MIT) does this on an ESP32-S3-BOX-3, but no example was found for either of these two. Only one voice client can connect to a speaker at a time. On the Waveshare and Voice Preview Edition, wake words start only once one connects, so they stop working if the hub is down.
-- **What we'd build:** a separate voice service with CPU and memory limits. It would:
-  - reconnect to speakers, notice the end of speech and limit recording length;
-  - handle STT and TTS, and reuse the agent's `voice=true` reply mode if it fits;
-  - serve replies as 48 kHz mono FLAC with a `Content-Length` (the example's speaker rejected chunked responses), using short-lived random links on a LAN-only port. Only the gateway publishes a port today, so this needs Aidan's OK;
-  - know each speaker's room, and choose one when several hear the wake word (owners report 2–4 answering at once);
-  - use a limited account with no access to fitness data or personal memory, and confirm sensitive actions. Keep speakers on a trusted network with no internet access.
-- **Before buying more,** suggested targets for one speaker:
-  - Wake word: at least 18 of 20 tries at 3, 6 and 10 ft in a quiet room, and 16 of 20 with music or TV on. Test music from the speaker itself and from another speaker separately, because echo cancellation only removes its own sound.
-  - At most one false alarm a day, over several days with normal TV use.
-  - 20 replies in a row without cutting out, freezing or setting off its own wake word.
-  - Reconnects after the Wi-Fi, hub or speaker restarts, and runs for several days without crashing. Then test two speakers together.
+- **Pi 4 timings** (synthetic ~3 s clips, 16 per condition; word errors for clear / noise / echo + noise; real voices and mics not tested):
+  - Whisper `tiny.en` (current): 2.3–2.7 s, 1% / 4% / 6%, 345 MB; sometimes changes meaning ("dimmer" → "different"). `base.en`: 4.5 s, 3% / 3% / 2%, 463 MB. `small.en`: 14–15 s, 955 MB. Both too slow.
+  - Piper TTS (1.8.0, GPL-3.0): first audio in 0.3–0.8 s, ~265 MB, 0.26–0.36 s per second of speech (`en_US-amy-low` / `en_US-lessac-medium`); loading takes ~6 s, so keep it loaded. Voice, licence and FLAC timing not settled.
+  - Total ~3.4–4.3 s plus the assistant, whose delay wasn't measured (no OpenAI credits).
+- **Make replies faster first** (goal 3–4 s total): STT made for short commands (< 1 s), simple device commands without the LLM, speak from the first sentence, stream audio over a WebSocket. Cloud STT sends recordings off the network: needs Aidan's OK.
+- **Speakers, in order to try** (buy one returnable unit first):
+  1. **Waveshare ESP32-S3-AUDIO-Board-EN** ($16–18) with [jyoushiki's firmware](https://github.com/jyoushiki/esphome-waveshare-esp32-s3-audio-va) (echo cancellation, start with "OK Nabu"). Mixed owner reports (quiet mic, music trouble, crashes). That firmware has no API encryption or update password and a `start_va` action that opens the mic, so build our own with per-board keys and without it.
+  2. **Home Assistant Voice Preview Edition** ($59–69): XMOS audio chip, hardware mic mute, encrypted API; one untested review reports <5% missed wake words at 3 m quiet, 20–25% with a range hood on.
+  3. **Pi Zero 2 W** + mic and speaker with openWakeWord: most control, most setup.
+  - Not PineVoice ($50) for wake words: Wyoming has no auth or encryption, no echo cancellation found, mixed reports. Fine as push-to-talk.
+- **No Home Assistant needed** for the first two: ESPHome's native API (port 6053) works with `aioesphomeapi` (example: [voice-esp32-openclaw](https://github.com/darrenjrobinson/voice-esp32-openclaw), MIT, on an ESP32-S3-BOX-3). One client per speaker, and their wake words only run while it's connected, so they stop if the hub is down.
+- **What we'd build:** a separate voice service with CPU and memory limits that reconnects to speakers, detects end of speech, caps recording length, does STT/TTS (reusing the agent's `voice=true` mode), serves replies as 48 kHz mono FLAC with `Content-Length` (chunked was rejected) from short-lived links on a LAN-only port (a new published port: needs Aidan's OK), knows each speaker's room and picks one when several hear the wake word, and uses a limited account (no health or memory, confirm sensitive actions). Speakers on a trusted network with no internet.
+- **Pass bar before buying more:** wake word 18/20 at 3, 6 and 10 ft quiet and 16/20 with music or TV (test the speaker's own music and another source separately); at most one false alarm a day over several days; 20 replies in a row without cutting out or self-triggering; reconnects after Wi-Fi, hub or speaker restarts; days without crashing. Then two speakers together.
 
 ### Devices and Zigbee
 
@@ -120,7 +112,7 @@ The gateway has recorded since 2026-11-30 (CLAUDE.md, "History"), but nothing re
 - Scenes for groups and rooms.
 - Power-on behaviour per bulb (what it does when power comes back). The old chips were removed because they did nothing; this would make them real.
 - Automatic or scheduled firmware updates. Manual install from the device drawer already works.
-- Device options in the drawer: render each device's `definition.options` from `bridge/devices` as inputs (plugs: `power_calibration`, `*_precision`, `state_action`; Hue bulbs: `transition`, `color_sync`; thermometer: `temperature_calibration` (in °F in the UI); Hue dimmer: `simulated_brightness`). Current values are in `bridge/info` → `config.devices[ieee]`; save with `bridge/request/device/options`.
+- More device options in the drawer (only the default `transition` is offered now): render each device's `definition.options` from `bridge/devices` as inputs (plugs: `power_calibration`, `*_precision`, `state_action`; Hue bulbs: `transition`, `color_sync`; thermometer: `temperature_calibration` (in °F in the UI); Hue dimmer: `simulated_brightness`). Current values are in `bridge/info` → `config.devices[ieee]`; save with `bridge/request/device/options`.
 - A collapsed "Zigbee details" section in the drawer, for debugging: network address, endpoints with input/output clusters, bindings, and configured reporting intervals (all in `bridge/devices` → `endpoints`; the gateway drops them today).
 - Mesh info: a device's parent router and its neighbours' link LQI, from `bridge/request/networkmap`. It's slow (tens of seconds), so a "Scan network" button, not something that loads with the drawer.
 
@@ -130,9 +122,7 @@ The gateway has recorded since 2026-11-30 (CLAUDE.md, "History"), but nothing re
 ### Connections
 
 - NWS active weather alerts → push to everyone (the home profile already stores the NWS grid).
-- Calendar (phases 1–4 built: Radicale synced with the iPhone, assistant tools, birthdays, routine triggers/conditions). Still open, details under "Later" in [calendar.md](calendar.md):
-  - **A Calendar tab**: an agenda list first, perhaps a "Today" strip on Home.
-  - **A household calendar**: one calendar the whole household shares (Radicale's `[sharing]` or a linked collection, `from_file` rights, a `calendar` member permission). Decide whether it's wanted first.
+- Calendar: a Calendar tab, a household calendar, read-only feeds and more; details under "Later" in [calendar.md](calendar.md).
 - Wake-on-LAN: "turn on my PC" from the agent or a routine.
 - Pi-hole (already on the Pi): "pause ad blocking for 5 minutes" as an agent tool, plus blocked-query stats.
 
@@ -149,9 +139,10 @@ The gateway has recorded since 2026-11-30 (CLAUDE.md, "History"), but nothing re
 Waiting on something outside the code:
 
 - Roku (ECP) playback triggers: put the stick's play/pause/app state in the twin as `roku:<serial>` so device triggers can dim lights on play and raise them on pause. Small: a poller, `ROKU_HOST` in `.env`, and a picker entry. No card, agent tool or routine action, because the stick can't control TV power or volume and its remote already covers navigation. **On hold because there's no TV room with lights set up yet.**
-- Health (CLAUDE.md, Health). The backend and the Health tab are deployed (2026-12-02). No watch for now (dropped 2026-12-02); sleep has a metric and the activity Shortcut can send it, but the iPhone alone no longer records sleep (2026-12-03), so nothing fills it without a watch.
-  1. **Scale:** set up and running on the Pi since 2026-12-03 ([scale/README.md](../scale/README.md)); the first test weigh-ins were matched, with body composition, and Zigbee and Wi-Fi weren't affected. Keep it returnable until it has worked for several days, watching `docker logs home_scale` and Z2M's `NRestarts`. A "device not found" connect error right after a wake-up is harmless (the next advertisement gets through).
-  2. iPhone activity Shortcut ([docs/iphone-shortcuts.md](iphone-shortcuts.md), section 6): steps and walking metrics verified 2026-12-03 (manual run, today and yesterday). Still to check: the alarm and 9 PM automations.
+- Health:
+  - **Sleep** has a metric and the activity Shortcut sends it, but the iPhone alone doesn't record sleep and there's no watch (dropped 2026-12-02), so it stays empty.
+  - **Scale** running since 2026-12-03 ([scale/README.md](../scale/README.md)); first weigh-ins matched with body composition, Zigbee and Wi-Fi unaffected. Keep it returnable until it has worked for several days (watch `docker logs home_scale` and Z2M's `NRestarts`).
+  - **Activity Shortcut** ([iphone-shortcuts.md](iphone-shortcuts.md), section 6): manual runs verified 2026-12-03; the alarm and 9 PM automations not yet seen.
 
 ## Decided against
 

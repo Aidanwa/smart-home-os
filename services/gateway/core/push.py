@@ -7,7 +7,7 @@ JWT). The push service (Apple, Google, Mozilla) can't read it; the app's service
 shows it.
 
 Config (.env): VAPID_PRIVATE_KEY is the base64url raw 32-byte P-256 private key (see
-docs/runningstuff.md for the one-liner that makes it). VAPID_SUBJECT defaults to
+deploy/pi/make-vapid-key.sh makes it). VAPID_SUBJECT defaults to
 https://<TLS_HOST>. Without a key, push is off and the API says so.
 
 Retries: if the push service can't be reached, or answers "try later" (408, 425, 429, 5xx), the

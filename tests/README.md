@@ -4,7 +4,7 @@ Checks run by hand against the live stack. There's no unit test suite (see "Veri
 
 ## layout/: phone and desktop layout check
 
-Opens each tab (Home, Agent, Rooms, Routines, Settings, plus Settings → Admin with the first account expanded) of the deployed dashboard in headless Chrome at 360×740, 390×844 and 1280×800. It saves a screenshot of each and fails if:
+Opens each tab (Home, Agent, Rooms, Routines, Settings, plus Settings → Admin with the first account expanded, and every Health section if the test account has Health on) of the deployed dashboard in headless Chrome at 360×740, 390×844 and 1280×800. It saves a screenshot of each and fails if:
 
 - the page scrolls sideways, or anything sticks out past the right edge (except inside a sideways-scrolling strip);
 - the phone bottom nav isn't pinned to the bottom of the screen, or `main` runs under it;

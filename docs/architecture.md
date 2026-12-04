@@ -1,60 +1,51 @@
+# Architecture
+
+Everything runs on one Raspberry Pi. Outside callers reach only the gateway, over Tailscale HTTPS. The agent has no port of its own and acts on the house by calling the gateway's REST API as the user. Details per part: CLAUDE.md.
 
 ```mermaid
-flowchart TD
-    %% Edge and UI
-    subgraph Clients["Physical & Web Clients"]
-        Edge["Smart Node W/Speaker+Mic<br/>(Pi/ESP32: Wakeword, STT, TTS)"]
-        UI["Web Client UI<br/>(React/Vite SPA)"]
+flowchart LR
+    subgraph Phones["Phones and browsers"]
+        UI["Web app / PWA<br/>(React SPA, cookie JWT)"]
+        SC["iPhone Shortcuts<br/>(Siri, arrive/leave, Health; API token)"]
+        CAL["iPhone Calendar<br/>(CalDAV, calendar password)"]
     end
 
-    %% Agent Service
-    subgraph AgentContainer["Agent Container"]
-        Agent["Agent Service<br/>(LLM Orchestrator & Tools)"]
+    subgraph Pi["Raspberry Pi"]
+        subgraph Compose["docker compose"]
+            GW["gateway :8000<br/>API, SPA, auth, device control,<br/>scheduler, day curves, history,<br/>health, calendar, web push"]
+            AG["agent :8001<br/>LLM loop + tools, Whisper"]
+            PG[("postgres<br/>users, routines, curves,<br/>history, health")]
+            RD[("redis<br/>digital twin, caches,<br/>push queue")]
+            RAD[("radicale<br/>.ics per person")]
+            SCALE["scale (profile)<br/>BLE → MQTT"]
+        end
+        MQ["Mosquitto :1884"]
+        Z2M["Zigbee2MQTT"]
     end
 
-    %% Gateway Service
-    subgraph GatewayContainer["Gateway Container"]
-        Gateway["Gateway Service<br/>(API, MqttBus, Auth, SPA host,<br/>routine scheduler)"]
-    end
+    ZB["Zigbee devices"]
+    BLE["Smart scale"]
+    OAI["OpenAI"]
+    SP["Spotify API"]
+    WX["api.weather.gov"]
+    PUSH["Web Push (Apple/Google)"]
 
-    %% Data & Infra
-    subgraph Infrastructure["Data & Infrastructure"]
-        Postgres[("PostgreSQL<br/>(Users, prefs, secrets, rooms,<br/>home, routines + run log)")]
-        Redis[("Redis<br/>(Digital twin, device metadata,<br/>Spotify cache)")]
-        MQTT["MQTT Broker + Z2M<br/>(on Pi '<pi-host>', outside compose)"]
-        Hardware["Zigbee Hardware<br/>(Lights, Sensors)"]
-    end
-
-    %% Flow: Edge/UI to Agent (edge node is planned, not built yet)
-    Edge -. "planned" .-> Agent
-    UI -- "REST + WS (HTTPS, cookie JWT)" --> Gateway
-    Gateway -- "Proxies /api/agent/* (REST + WS)" --> Agent
-    Gateway -- "Scheduler: /internal/* (Spotify tools, 'ask the agent' runs; internal-scope JWT)" --> Agent
-
-    %% Flow: Agent to Gateway (agent mints a short-lived JWT for the user)
-    Agent -- "1. GET /api/devices (home state)" --> Gateway
-    Agent -- "2. POST /api/devices/{id}/set" --> Gateway
-    Agent -- "3. /api/routines (rt_* tools)" --> Gateway
-    Agent -- "Prefs, secrets, memory, home profile" --> Postgres
-    Agent -- "Spotify playlist cache" --> Redis
-
-    %% Flow: Gateway to Data
-    Gateway -- "Users, prefs, secrets, rooms, home, routines" --> Postgres
-    Gateway -- "Digital twin (state by IEEE address)" --> Redis
-
-    %% Flow: Gateway to Hardware
-    Gateway -- "Publish RPC Command" --> MQTT
-    MQTT -- "Broadcast State Change" --> Gateway
-    MQTT <--> Hardware
-
-    %% Styling
-    classDef client fill:#f9f9f9,stroke:#333,stroke-width:2px;
-    classDef service fill:#e1f5fe,stroke:#0288d1,stroke-width:2px;
-    classDef db fill:#e8f5e9,stroke:#388e3c,stroke-width:2px;
-    classDef broker fill:#fff3e0,stroke:#f57c00,stroke-width:2px;
-    
-    class Edge,UI client;
-    class Agent,Gateway service;
-    class Postgres,Redis db;
-    class MQTT,Hardware broker;
+    UI -- "HTTPS + WS" --> GW
+    SC -- "Bearer shos_…" --> GW
+    CAL -- "/dav" --> GW
+    GW -- "proxy /api/agent, /internal/*" --> AG
+    AG -- "REST as the user" --> GW
+    AG -- "memory, secrets" --> PG
+    GW --> PG
+    GW --> RD
+    GW -- "X-Remote-User (calendar_net)" --> RAD
+    GW <-- "MQTT" --> MQ
+    SCALE -- "health/scale/raw" --> MQ
+    Z2M <-- "MQTT" --> MQ
+    Z2M <-- "USB coordinator" --> ZB
+    BLE -.-> SCALE
+    AG --> OAI
+    AG --> SP
+    AG --> WX
+    GW --> PUSH
 ```
