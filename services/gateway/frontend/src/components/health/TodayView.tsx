@@ -382,7 +382,16 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
 
       {/* Today's log */}
       <section className={`${card} order-4`}>
-        <h2 className={sectionTitle}>Today’s log{logRows.length > LOG_SHOWN ? ` · ${logRows.length}` : ''}</h2>
+        {/* The show all/fewer toggle lives in the header, so it stays put when the list grows. */}
+        <div className="flex items-center justify-between gap-3 min-h-9">
+          <h2 className={sectionTitle}>Today’s log{logRows.length > LOG_SHOWN ? ` · ${logRows.length}` : ''}</h2>
+          {logRows.length > LOG_SHOWN && (
+            <button type="button" onClick={() => setLogAll(a => !a)} aria-expanded={logAll}
+              className="-mr-2 min-h-9 px-2.5 rounded-lg text-xs font-medium text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800 flex items-center gap-1">
+              {logAll ? <>Show fewer <ChevronUp size={14} /></> : <>Show all <ChevronDown size={14} /></>}
+            </button>
+          )}
+        </div>
         {logRows.length === 0 ? <p className="mt-2 text-sm text-neutral-500">Nothing logged yet today.</p> : (
           <ul className="mt-2 divide-y divide-neutral-800/70">
             {(logAll ? logRows : logRows.slice(0, LOG_SHOWN)).map(s => (
@@ -401,12 +410,6 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
               </li>
             ))}
           </ul>
-        )}
-        {logRows.length > LOG_SHOWN && (
-          <button type="button" onClick={() => setLogAll(a => !a)} aria-expanded={logAll}
-            className="mt-1 w-full min-h-9 rounded-lg text-xs font-medium text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800 flex items-center justify-center gap-1">
-            {logAll ? <>Show fewer <ChevronUp size={14} /></> : <>Show all {logRows.length} <ChevronDown size={14} /></>}
-          </button>
         )}
       </section>
 
