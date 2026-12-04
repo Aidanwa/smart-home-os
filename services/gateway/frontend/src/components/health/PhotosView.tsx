@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Camera, Columns2, Lock, Trash2 } from 'lucide-react';
+import { Camera, Columns2, EyeOff, Lock, Trash2 } from 'lucide-react';
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { request } from '../../lib/api';
 import { card, dayLabel, getJSON, primaryBtn, quietBtn, send, type Photo } from './api';
@@ -78,7 +78,7 @@ export function PhotosView() {
   return (
     <div className="space-y-4">
       <section className={card}>
-        <p className="text-xs text-neutral-500 mb-2 flex items-center gap-1.5"><Lock size={12} /> Encrypted on the hub and only shown here.</p>
+        <p className="text-xs text-neutral-500 mb-2 flex items-center gap-1.5"><Lock size={12} /> Encrypted on the hub and only shown here. Tap a photo to see it.</p>
         <div className="flex flex-wrap gap-1.5 mb-3" role="radiogroup" aria-label="Angle">
           {ANGLES.map(([a, label]) => (
             <button key={a} type="button" role="radio" aria-checked={angle === a} onClick={() => setAngle(a)}
@@ -105,7 +105,9 @@ export function PhotosView() {
           <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-2">
             {ps.map(p => (
               <button key={p.id} type="button" onClick={() => setView(p)} className="relative aspect-[3/4] overflow-hidden rounded-xl bg-neutral-900">
-                <img src={src(p.id)} alt={`${p.angle ?? 'Progress'} photo, ${dayLabel(p.date, 'long')}`} loading="lazy" className="h-full w-full object-cover" />
+                {/* Always blurred here, so opening the tab in public shows nothing; a tap opens it sharp. */}
+                <img src={src(p.id)} alt={`${p.angle ?? 'Progress'} photo, ${dayLabel(p.date, 'long')}`} loading="lazy" className="h-full w-full object-cover blur-2xl scale-125" />
+                <EyeOff size={18} className="absolute inset-0 m-auto text-white/70" aria-hidden />
                 {p.angle && <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1.5 py-0.5 text-[10px] text-neutral-200 capitalize">{p.angle}</span>}
               </button>
             ))}
