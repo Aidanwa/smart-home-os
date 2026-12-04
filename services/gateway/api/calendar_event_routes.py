@@ -11,6 +11,7 @@ Who may do what (like health):
 - Never log event text.
 """
 import json
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -27,6 +28,8 @@ from calendars import birthdays, events, radicale
 from core.security import token_source
 from shared.database.core import get_db
 from shared.database.models import User, UserPreference
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/calendar", tags=["Calendar"])
 
@@ -188,6 +191,20 @@ async def put_birthday(body: BirthdayIn, request: Request, caller: Caller = Depe
     return {"result": result, "name": body.name.strip()}
 
 
+NAME_KEYS = ("name", "full name", "fullname", "contact", "person")
+DATE_KEYS = ("birthday", "birthdate", "birth date", "date of birth", "bday", "date")
+
+
+def _person(d: dict) -> dict | None:
+    """{name, birthday} from a dictionary whose keys may be spelled or capitalised differently."""
+    keys = {str(k).strip().lower(): v for k, v in d.items()}
+    name = next((keys[k] for k in NAME_KEYS if keys.get(k) not in (None, "")), None)
+    when = next((keys[k] for k in DATE_KEYS if keys.get(k) not in (None, "")), None)
+    if name is None and when is None:
+        return None
+    return {"name": name, "birthday": when}
+
+
 def _people(raw, depth: int = 0) -> list[dict]:
     """The people in an import, in whatever shape iPhone Shortcuts sent them: a list of
     {name, birthday}, a list inside a list, one dictionary, a JSON string, or dictionaries as text,
@@ -195,7 +212,11 @@ def _people(raw, depth: int = 0) -> list[dict]:
     if depth > 4:
         return []
     if isinstance(raw, dict):
-        return [raw] if "name" in raw or "birthday" in raw else []
+        one = _person(raw)
+        if one is not None:
+            return [one]
+        # A dictionary of dictionaries ({"0": {...}, "1": {...}}).
+        return [p for v in raw.values() if isinstance(v, (dict, list, str)) for p in _people(v, depth + 1)]
     if isinstance(raw, list):
         return [p for item in raw for p in _people(item, depth + 1)]
     if isinstance(raw, str):
@@ -221,6 +242,26 @@ def _people(raw, depth: int = 0) -> list[dict]:
     return []
 
 
+def _shape(raw, depth: int = 0) -> str:
+    """What arrived, without any names or dates: types, counts, dictionary keys and how text starts."""
+    if depth > 2:
+        return "…"
+    if isinstance(raw, dict):
+        keys = ", ".join(str(k)[:30] for k in list(raw)[:8])
+        inner = ""
+        first = next(iter(raw.values()), None)
+        if first is not None:
+            inner = f", first value {_shape(first, depth + 1)}"
+        return f"a dictionary with keys [{keys}]{inner}"
+    if isinstance(raw, list):
+        return f"a list of {len(raw)}" + (f", the first {_shape(raw[0], depth + 1)}" if raw else "")
+    if isinstance(raw, str):
+        t = raw.strip()
+        start = t[:1] if t[:1] in "{[\"" else ("a letter" if t[:1].isalpha() else (t[:1] or "nothing"))
+        return f"text of {len(t)} characters in {len(t.splitlines())} lines, starting with {start}"
+    return type(raw).__name__
+
+
 @router.post("/birthdays/import")
 async def import_birthdays(request: Request, caller: Caller = Depends(adder)):
     """From the Contacts Shortcut (docs/iphone-shortcuts.md): adds and updates, never deletes.
@@ -232,8 +273,9 @@ async def import_birthdays(request: Request, caller: Caller = Depends(adder)):
         raise HTTPException(422, 'Send JSON: {"people": [{"name": ..., "birthday": "YYYY-MM-DD"}, ...]}.')
     found = _people(raw.get("people") if isinstance(raw, dict) and "people" in raw else raw)
     if not found:
-        shape = type(raw.get("people") if isinstance(raw, dict) else raw).__name__
-        raise HTTPException(422, f'No people found in what was sent (people was a {shape}). '
+        shape = _shape(raw)
+        logger.warning("Birthday import found nobody; it got %s", shape)  # structure only, never names or dates
+        raise HTTPException(422, f"No people found in what was sent. It got {shape}. "
                                  'Expected {"people": [{"name": ..., "birthday": "YYYY-MM-DD"}, ...]}.')
     if len(found) > birthdays.MAX_IMPORT:
         raise HTTPException(422, f"At most {birthdays.MAX_IMPORT} people at a time.")
