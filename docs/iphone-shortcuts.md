@@ -162,19 +162,19 @@ Copies every contact's birthday into your **Birthdays** calendar, each as a year
 
 New Shortcut, named **Send birthdays to the house**:
 
-1. **Find All Contacts** (no filter; turn Limit off).
+1. **Find Contacts** where **Birthday** *is after* 1 January 1600, Limit off. This picks only contacts with a birthday, including ones saved without a year, so no If is needed.
 2. **Repeat with Each** item in *Contacts*. Inside the repeat:
-   1. **If** *Repeat Item* → **Birthday** has any value:
-      1. **Format Date**: *Repeat Item* → Birthday, Date Format Custom, `yyyy-MM-dd`. (A contact saved without a year comes through as 1604 or this year; the hub treats both as "year unknown".)
-      2. **Dictionary** with two Text keys: `name` = *Repeat Item* → Name, `birthday` = *Formatted Date*.
-      3. **Add to Variable** *People*.
-   2. **End If**.
+   1. **Format Date**: *Repeat Item* → Birthday (tap *Repeat Item* and pick Birthday), Date Format Custom, `yyyy-MM-dd`. A contact saved without a year comes through as 1604 or this year; the hub treats both as "year unknown".
+   2. **Dictionary** with two Text keys: `name` = *Repeat Item* → Name, `birthday` = *Formatted Date*.
+   3. **Add to Variable** *People*.
 3. **End Repeat**.
 4. **Get Contents of URL**:
    - URL: `https://<pi-host>.<tailnet>.ts.net:8000/api/calendar/birthdays/import`
    - Method: POST, header `Authorization` = `Bearer shos_…`
-   - Request Body: JSON, one key `people`, type **Array**, value the variable *People*.
+   - Request Body: JSON, one key `people` (type Text or Array; both work), set to the *People* variable token, not the word "People".
 5. **Show Result** (optional): it answers with how many were added, updated and unchanged, and the names whose date couldn't be read.
+
+If the hub answers "No people found… text of 0 characters", *People* was empty: put a **Quick Look** of *People* before step 4 to check, and make sure step 1 found contacts (Shortcuts needs Contacts access). Any capitalisation of `name`/`birthday` works, and so do `full name` and `birthdate`.
 
 The birthday's title is "<name>’s birthday". To change one later, edit it in the Calendar app, or ask the assistant (with Settings → Agent → Calendar on): "Sam's birthday is the 5th, not the 4th", "remember Sam wants a Kindle".
 
