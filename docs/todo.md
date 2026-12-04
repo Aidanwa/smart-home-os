@@ -43,7 +43,7 @@ Ideas considered but not built:
 The gateway has recorded since 2026-11-30 (CLAUDE.md, "History"), but nothing reads it yet. What's there (2026-12-03): plug power, energy, voltage, current, frequency and power factor (4 plugs), temperature, humidity, light level, battery, signal strength, brightness and warmth; on/off, doors, motion, presence, room occupancy, home/away and button presses, most with a cause (app, routine, Shortcut); daily on-time per light and plug; and gaps (hub restarts, Zigbee outages, devices not answering).
 
 **Check first:**
-- **Size:** about 7,800 readings and 1.6 MB a day after 3 days, above the rough estimate of 7,200 and 1 MB. Decide whether that's fine, or drop the plugs' `ac_frequency`/`power_factor` (about 2,300 a day, rarely useful). Cleanup only starts deleting once readings are 30 days old (about 2026-12-31): check it then.
+- **Size:** about 7,800 readings and 1.6 MB a day after 3 days, above the rough estimate of 7,200 and 1 MB; the plugs write about 6,900 of them. Their 5-minute rows are now kept 10 days instead of 30 (hourly summaries of power and energy stay), which cuts the readings kept from about 230,000 to about 95,000. Check the first cleanups: plug rows from about 2026-12-11 (deployed with the next gateway image), everything else from about 2026-12-31.
 - **Unclean shutdowns:** 14 hub gaps say `crashed` and 8 `stopped`. Probably deploys where shutdown takes longer than Docker's 10 s stop timeout, so the gateway is killed before history saves its stop time. Find out why (or raise `stop_grace_period`); crashes are recorded correctly either way, but a real crash should stand out.
 - Not seen yet: a change caused by the assistant.
 

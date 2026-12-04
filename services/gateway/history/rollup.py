@@ -21,6 +21,12 @@ logger = logging.getLogger(__name__)
 # How long things are kept. Full detail goes early; hourly and daily summaries, gaps and names stay.
 # Both must be well over store.REWIND.
 READINGS_KEPT = timedelta(days=30)
+# Plugs report every few seconds and have six series each, most of all the 5-minute rows. Their hourly
+# summaries (average, min and max power, energy used) are kept, so their detail goes sooner. Must stay
+# over store.REWIND + ENERGY_LOOKBACK, because redoing an hour reads these rows.
+PLUG_READINGS_KEPT = timedelta(days=10)
+PLUG_PROPERTY = "power"                   # a device with a power reading counts as a plug
+assert PLUG_READINGS_KEPT > store.REWIND + ENERGY_LOOKBACK, "plug detail must outlive a rewind"
 BUSY_EVENTS_KEPT = timedelta(days=90)     # motion, presence and room occupancy: by far the most events
 EVENTS_KEPT = timedelta(days=365)
 BUSY_FIELDS = ("occupancy", "presence", "pir_detection", "occupied")
@@ -151,6 +157,14 @@ _DELETE_READINGS = text("""
     DELETE FROM history_readings WHERE ctid = ANY(ARRAY(
         SELECT ctid FROM history_readings WHERE bucket_start < :before LIMIT :n))""")
 
+# A plug's gauges and energy (not its brightness-style settings, which aren't summarised).
+_DELETE_PLUG_READINGS = text("""
+    DELETE FROM history_readings WHERE ctid = ANY(ARRAY(
+        SELECT r.ctid FROM history_readings r JOIN history_series s ON s.id = r.series_id
+        WHERE r.bucket_start < :before AND s.kind IN ('gauge', 'counter')
+          AND s.ieee IN (SELECT ieee FROM history_series WHERE property = :plug)
+        LIMIT :n))""")
+
 # Keeps each subject and field's latest event before the cutoff, so there's always a known state
 # from the cutoff on (and the overall latest event is never deleted).
 _DELETE_EVENTS = text("""
@@ -181,8 +195,10 @@ async def cleanup(now: datetime, tz: ZoneInfo, lock: asyncio.Lock) -> None:
         status = await db.get(HistoryStatus, 1)
     if status is None:
         return
-    readings = await _in_batches(_DELETE_READINGS, {
-        "before": min(now - READINGS_KEPT, status.hourly_done_to - ENERGY_LOOKBACK)}, lock)
+    summarised = status.hourly_done_to - ENERGY_LOOKBACK
+    readings = await _in_batches(_DELETE_READINGS, {"before": min(now - READINGS_KEPT, summarised)}, lock)
+    readings += await _in_batches(_DELETE_PLUG_READINGS, {
+        "before": min(now - PLUG_READINGS_KEPT, summarised), "plug": PLUG_PROPERTY}, lock)
     totalled = day_bounds(status.daily_done_to, tz)[0].astimezone(timezone.utc)
     events = 0
     for is_busy, kept in ((True, BUSY_EVENTS_KEPT), (False, EVENTS_KEPT)):
