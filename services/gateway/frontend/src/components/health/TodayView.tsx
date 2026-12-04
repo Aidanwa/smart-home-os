@@ -199,9 +199,6 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
                       <div className="h-full rounded-full bg-blue-500" style={{ width: `${pct}%` }} />
                     </div>
                   )}
-                  {t.key === 'workout' && t.status !== 'done' && (
-                    <p className="text-[11px] text-neutral-600 mt-1">A workout or a planned rest day. Neither by tonight counts as skipped.</p>
-                  )}
                   {t.status !== 'done' && (t.key === 'steps' || t.key === 'outside' || t.key === 'weigh_in') && (
                     <p className="text-[11px] text-neutral-600 mt-1">
                       {t.key === 'steps' ? 'Arrives from your iPhone Shortcut.' : t.key === 'outside' ? 'Counted from home/away.' : 'Step on the scale.'}
