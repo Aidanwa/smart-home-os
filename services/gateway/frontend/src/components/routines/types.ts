@@ -102,18 +102,19 @@ export type LeafCondition =
   | { type: 'holiday'; when: 'today' | 'tomorrow'; is_holiday: boolean; country: string; subdiv: string | null };
 
 export type HealthMeasure = 'journal_words_today' | 'checkins_today' | 'workouts_this_week' | 'outside_minutes_today'
-  | 'steps_today' | 'caffeine_mg_today' | 'alcohol_drinks_today' | 'weighins_today' | 'open_tasks_today' | 'recap_has_data' | 'water_glasses_today';
+  | 'steps_today' | 'caffeine_mg_today' | 'alcohol_drinks_today' | 'weighins_today' | 'open_tasks_today' | 'recap_has_data' | 'water_glasses_today' | 'creatine_grams_today';
 
 export const HEALTH_MEASURE_TEXT: Record<HealthMeasure, string> = {
   journal_words_today: 'journal words today', checkins_today: 'check-ins today', workouts_this_week: 'workouts this week',
   outside_minutes_today: 'minutes outside today', steps_today: 'steps today', caffeine_mg_today: 'caffeine today (mg)',
   alcohol_drinks_today: 'drinks today', weighins_today: 'weigh-ins today', open_tasks_today: 'daily tasks still open', recap_has_data: 'weekly recap has data (1 = yes)',
   water_glasses_today: 'glasses of water today',
+  creatine_grams_today: 'grams of creatine today',
 };
 
 /** Measures that can be compared with the person's goal (value null). */
 export const HEALTH_MEASURE_GOAL: Partial<Record<HealthMeasure, true>> = {
-  journal_words_today: true, workouts_this_week: true, outside_minutes_today: true, steps_today: true, water_glasses_today: true,
+  journal_words_today: true, workouts_this_week: true, outside_minutes_today: true, steps_today: true, water_glasses_today: true, creatine_grams_today: true,
 };
 
 /** "journal words today is less than your goal" */

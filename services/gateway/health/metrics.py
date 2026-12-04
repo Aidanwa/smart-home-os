@@ -44,6 +44,8 @@ _ALL = [
     Metric("caffeine", "mg", "sum", 0, 2000),
     Metric("alcohol", "drinks", "sum", 0, 50),  # standard drinks (14 g of alcohol)
     Metric("water", "glasses", "sum", 0, 50),  # 8 fl oz (about 240 ml) each
+    # supplements, logged like drinks (health/drinks.py)
+    Metric("creatine", "g", "sum", 0, 100),
     # check-in, 1-5 each
     Metric("mood", "score", "avg", 1, 5, integer=True),
     Metric("energy", "score", "avg", 1, 5, integer=True),
@@ -83,6 +85,7 @@ GOALS = {
     "outside_minutes": (1, 1440),       # per day
     "steps": (1, 100_000),              # per day
     "water_glasses": (1, 40),           # per day
+    "creatine_grams": (1, 50),          # per day
 }
 DEFAULT_GOALS = {"journal_words": 250}
 

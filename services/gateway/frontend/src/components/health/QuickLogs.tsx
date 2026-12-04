@@ -1,24 +1,25 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronDown, Coffee, GlassWater, Minus, Plus, Smile, Wine } from 'lucide-react';
+import { ChevronDown, Coffee, GlassWater, Minus, Pill, Plus, Smile, Wine } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { dialogButton } from '../ui/dialog-styles';
 import { NumberField } from '../routines/NumberField';
 import { fieldInput, send, type Drink } from './api';
 import { AMOUNT_RANGE, fmtAmount, logDrink, logSamples } from './logging';
 
-const UNIT = { caffeine: 'mg', alcohol: 'drinks', water: 'glasses' } as const;
-const ICON = { caffeine: Coffee, alcohol: Wine, water: GlassWater } as const;
-const ICON_COLOR = { caffeine: 'text-amber-400', alcohol: 'text-rose-400', water: 'text-sky-400' } as const;
-const CHOOSE = { caffeine: 'Choose a caffeine drink', alcohol: 'Choose a drink', water: 'Choose a water amount' } as const;
-const TITLE = { caffeine: 'Caffeine', alcohol: 'A drink', water: 'Water' } as const;
+const UNIT = { caffeine: 'mg', alcohol: 'drinks', water: 'glasses', creatine: 'g' } as const;
+const ICON = { caffeine: Coffee, alcohol: Wine, water: GlassWater, creatine: Pill } as const;
+const ICON_COLOR = { caffeine: 'text-amber-400', alcohol: 'text-rose-400', water: 'text-sky-400', creatine: 'text-lime-300' } as const;
+const CHOOSE = { caffeine: 'Choose a caffeine drink', alcohol: 'Choose a drink', water: 'Choose a water amount', creatine: 'Choose a creatine amount' } as const;
+const TITLE = { caffeine: 'Caffeine', alcohol: 'A drink', water: 'Water', creatine: 'Creatine' } as const;
 const DESCRIPTION = {
   caffeine: 'Pick what you’re having. Amounts are caffeine per serving.',
   alcohol: 'Amounts are standard drinks per serving.',
   water: 'Amounts are 8 oz glasses per serving.',
+  creatine: 'Amounts are grams per serving.',
 } as const;
-const AMOUNT_LABEL = { caffeine: 'Caffeine (mg)', alcohol: 'Standard drinks', water: 'Glasses (8 oz)' } as const;
-const NAME_HINT = { caffeine: 'e.g. Bang', alcohol: 'e.g. IPA', water: 'e.g. Big bottle' } as const;
+const AMOUNT_LABEL = { caffeine: 'Caffeine (mg)', alcohol: 'Standard drinks', water: 'Glasses (8 oz)', creatine: 'Creatine (g)' } as const;
+const NAME_HINT = { caffeine: 'e.g. Bang', alcohol: 'e.g. IPA', water: 'e.g. Big bottle', creatine: 'e.g. Gummies' } as const;
 
 
 /** One tap logs the default drink; the arrow opens the list. */
@@ -143,7 +144,7 @@ function DrinkDialog({ open, onOpenChange, kind, drinks, onDrinks }: {
                 </label>
                 <label className="block">
                   <span className="block text-xs font-medium text-neutral-400 mb-1">Serving (optional)</span>
-                  <input className={fieldInput} value={serving} maxLength={20} placeholder={kind === 'water' ? 'bottle, cup…' : 'can, cup, shot…'} onChange={e => setServing(e.target.value)} />
+                  <input className={fieldInput} value={serving} maxLength={20} placeholder={kind === 'water' ? 'bottle, cup…' : kind === 'creatine' ? 'scoop, gummy…' : 'can, cup, shot…'} onChange={e => setServing(e.target.value)} />
                 </label>
               </div>
               {kind === 'alcohol' && <p className="text-xs text-neutral-500">A standard drink is about a 12 oz beer, 5 oz of wine or a 1.5 oz shot.</p>}

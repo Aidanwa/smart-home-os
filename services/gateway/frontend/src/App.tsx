@@ -4,10 +4,10 @@ import { useState, useMemo, useEffect, type ComponentProps } from 'react';
 import { useDevices, type DeviceState } from './hooks/useDevices';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import {
-  Lightbulb, Moon, Zap, Thermometer, ToggleRight, Box, Gamepad2, DoorOpen, MapPinOff, PowerOff, ChevronDown, Plug, RefreshCw, PersonStanding
+  Lightbulb, Moon, Zap, Thermometer, ToggleRight, Box, Gamepad2, DoorOpen, MapPinOff, Power, PowerOff, ChevronDown, Plug, RefreshCw, PersonStanding
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { getDeviceCategory, getDeviceKind, isPresenceSensor } from './lib/deviceUtils';
+import { getDeviceCategory, isPresenceSensor } from './lib/deviceUtils';
 import { CARD_GRID, useCardStyle } from './lib/cardStyle';
 import { useRoomIndex } from './hooks/useRoomIndex';
 import { formatFloorName } from './components/rooms/constants';
@@ -151,30 +151,41 @@ function AuthenticatedDashboard() {
     return Object.values(groups).filter(section => section.devices.length > 0);
   }, [devices, sortMode, roomIndex]);
 
-  // "Lights off" for a section. Lights only: plugs often run things that
-  // shouldn't be cut (a fridge, the router). Undo turns the same lights back on.
-  const lightsOn = (list: Array<{ name: string; state: DeviceState }>) =>
-    list.filter(d => getDeviceKind(d.state) === 'light' && d.state.state === 'ON')
+  // "Lights on" / "Lights off" for a section. Bulbs only: not night lights, and not plugs (they
+  // often run things that shouldn't be cut, like a fridge or the router), even a dimmer plug that
+  // reports brightness. Undo puts the same lights back.
+  const bulbsIn = (list: Array<{ name: string; state: DeviceState }>, state: 'ON' | 'OFF') =>
+    list.filter(d => getDeviceCategory(d.state) === 'Lights' && d.state.power === undefined && d.state.energy === undefined
+      && d.state.state === state)
       .map(d => (d.state.friendly_name as string | undefined) ?? d.name);
   const setLights = async (names: string[], on: boolean) => {
     const ok = await Promise.all(names.map(n => sendCommand(n, { state: on ? 'ON' : 'OFF' }, `turn ${on ? 'on' : 'off'} ${n}`)));
     return names.filter((_, i) => ok[i]);
   };
-  const lightsOff = async (names: string[], where: string) => {
-    const done = await setLights(names, false);
-    if (done.length) toast.success(`Turned off ${done.length} light${done.length === 1 ? '' : 's'}${where}`, {
-      action: { label: 'Undo', onClick: () => { setLights(done, true); } },
+  const switchLights = async (names: string[], on: boolean, where: string) => {
+    const done = await setLights(names, on);
+    if (done.length) toast.success(`Turned ${on ? 'on' : 'off'} ${done.length} light${done.length === 1 ? '' : 's'}${where}`, {
+      action: { label: 'Undo', onClick: () => { setLights(done, !on); } },
     });
   };
   const sectionAction = (section: DeviceSection) => {
-    const names = lightsOn(section.devices);
-    if (names.length === 0 || !section.title) return undefined;
+    const off = bulbsIn(section.devices, 'OFF'), on = bulbsIn(section.devices, 'ON');
+    if ((off.length === 0 && on.length === 0) || !section.title) return undefined;
     const where = section.id.startsWith('room-') && section.id !== 'room-none' ? ` in ${section.title}` : '';
+    const btn = 'flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium text-neutral-300 bg-neutral-900 border border-neutral-800 hover:bg-neutral-800';
     return (
-      <button onClick={() => lightsOff(names, where)}
-        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium text-neutral-300 bg-neutral-900 border border-neutral-800 hover:bg-neutral-800">
-        <PowerOff size={13} /> Lights off
-      </button>
+      <div className="flex items-center gap-1.5">
+        {off.length > 0 && (
+          <button onClick={() => switchLights(off, true, where)} className={btn} aria-label={`Turn on ${off.length} light${off.length === 1 ? '' : 's'}${where}`}>
+            <Power size={13} /> <span className="hidden sm:inline">Lights</span> on
+          </button>
+        )}
+        {on.length > 0 && (
+          <button onClick={() => switchLights(on, false, where)} className={btn} aria-label={`Turn off ${on.length} light${on.length === 1 ? '' : 's'}${where}`}>
+            <PowerOff size={13} /> <span className="hidden sm:inline">Lights</span> off
+          </button>
+        )}
+      </div>
     );
   };
   const deviceCount = Object.keys(devices).filter(k => k !== 'bridge').length;
@@ -187,7 +198,9 @@ function AuthenticatedDashboard() {
       {/* Decoupled High-Speed Modular Navigation System */}
       <Nav activeTab={activeTab} setActiveTab={setActiveTab} badges={{ routines: routineAlerts }} health={health} hidden={hiddenTabs} />
 
-      <main className="flex-1 min-h-0 flex flex-col overflow-hidden w-full relative">
+      {/* The top inset keeps tab headers out from under the iPhone's status bar (viewport-fit=cover):
+          Rooms' header starts at the very top and showed up blurred under it. */}
+      <main className="flex-1 min-h-0 flex flex-col overflow-hidden w-full relative pt-[env(safe-area-inset-top)]">
         <ConnectionBanner status={realtime} />
 
         {/* A crash inside one tab shows a message there instead of blanking the app.
@@ -195,7 +208,7 @@ function AuthenticatedDashboard() {
         <ErrorBoundary key={activeTab} label={`${activeTab} tab`}>
         {activeTab === 'home' && (
           // CHANGED: Moved the padding and scroll into the specific home container
-          <div className="flex-1 overflow-y-auto p-6 md:p-10 animate-in fade-in duration-500">
+          <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-10 animate-in fade-in duration-500">
             <header className="mb-8 flex flex-col md:flex-row md:justify-between md:items-center gap-4">
               <div className="min-w-0 space-y-1.5">
                 <div className="flex items-center justify-between gap-3 min-w-0">
@@ -205,23 +218,24 @@ function AuthenticatedDashboard() {
                 </div>
                 <PresenceChip userId={user?.id} />
               </div>
-              <div className="flex flex-wrap items-center gap-2">
+              {/* One line on a phone: tighter padding there, and the add button says just "Add". */}
+              <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                 {/* Grouping only applies to the device list; groups have their own order. */}
                 {dashboardView === 'devices' && (
                   <label className="relative flex items-center">
                     <span className="sr-only">Group devices</span>
                     <select value={sortMode} onChange={(e) => setSortMode(e.target.value as typeof sortMode)}
-                      className="appearance-none h-10 pl-3 pr-8 rounded-xl bg-neutral-900/50 border border-neutral-800 text-sm font-medium text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
+                      className="appearance-none h-10 pl-2.5 sm:pl-3 pr-7 sm:pr-8 rounded-xl bg-neutral-900/50 border border-neutral-800 text-sm font-medium text-neutral-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400">
                       <option value="type">By type</option>
                       <option value="room">By room</option>
                       <option value="alphabetical">A–Z</option>
                     </select>
-                    <ChevronDown size={16} className="absolute right-2.5 text-neutral-500 pointer-events-none" />
+                    <ChevronDown size={16} className="absolute right-2 sm:right-2.5 text-neutral-500 pointer-events-none" />
                   </label>
                 )}
-                <div className="flex bg-neutral-900/50 p-1 rounded-xl border border-neutral-800">
-                  <button onClick={() => setDashboardView('devices')} className={`px-4 py-1.5 rounded-lg text-sm font-medium ${dashboardView === 'devices' ? 'bg-neutral-700 text-white' : 'text-neutral-400'}`}>Devices</button>
-                  <button onClick={() => setDashboardView('groups')} className={`px-4 py-1.5 rounded-lg text-sm font-medium ${dashboardView === 'groups' ? 'bg-neutral-700 text-white' : 'text-neutral-400'}`}>Groups</button>
+                <div className="flex shrink-0 bg-neutral-900/50 p-1 rounded-xl border border-neutral-800">
+                  <button onClick={() => setDashboardView('devices')} className={`px-2 sm:px-4 py-1.5 rounded-lg text-sm font-medium ${dashboardView === 'devices' ? 'bg-neutral-700 text-white' : 'text-neutral-400'}`}>Devices</button>
+                  <button onClick={() => setDashboardView('groups')} className={`px-2 sm:px-4 py-1.5 rounded-lg text-sm font-medium ${dashboardView === 'groups' ? 'bg-neutral-700 text-white' : 'text-neutral-400'}`}>Groups</button>
                 </div>
                 {/* Devices only; hidden rather than unmounted so a pairing window keeps announcing joins on Groups */}
                 <div className={dashboardView === 'devices' ? 'contents' : 'hidden'}>
@@ -257,7 +271,7 @@ function AuthenticatedDashboard() {
                     <div className="max-w-md mx-auto mt-10 text-center space-y-3 p-6 rounded-2xl border border-dashed border-neutral-800">
                       <Plug size={28} className="mx-auto text-neutral-600" />
                       <p className="text-neutral-200 font-medium">No devices yet</p>
-                      <p className="text-sm text-neutral-500">Tap <strong className="text-neutral-300">Add device</strong> above, then put the device into pairing mode (often a long press, or switching it off and on a few times).</p>
+                      <p className="text-sm text-neutral-500">Tap <strong className="text-neutral-300">Add</strong> above, then put the device into pairing mode (often a long press, or switching it off and on a few times).</p>
                     </div>
                   ) : (
                     <>

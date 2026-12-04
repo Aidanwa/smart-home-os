@@ -1,13 +1,26 @@
 import { useEffect, useState } from 'react';
-import { CalendarRange } from 'lucide-react';
+import { CalendarRange, Info } from 'lucide-react';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { kgTo, mTo, round, useUnits } from '../../lib/units';
 import { addDays, CATEGORY_TEXT, getJSON, type Profile, type Workout } from './api';
 import { BarChart, ChartCard, LineChart } from './charts';
 import { movingAverage, SERIES, type Point } from './chartUtil';
 
 const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']] as const;
-const METRICS = ['weight', 'body_fat', 'fat_free_mass', 'muscle_mass','steps', 'walking_distance', 'flights', 'caffeine', 'alcohol', 'water',
+const METRICS = ['weight', 'body_fat', 'fat_free_mass', 'muscle_mass','steps', 'walking_distance', 'flights', 'caffeine', 'alcohol', 'water', 'creatine',
   'mood', 'energy', 'stress', 'time_outside', 'screen_time', 'sleep'];
+// What each chart means, behind the ⓘ button rather than under every chart.
+const ABOUT: [string, string][] = [
+  ['Averages', 'At 7 and 30 days each bar is a day. At 90 days bars are weekly averages, and at a year monthly averages, of the daily totals.'],
+  ['Weight', 'Dots are single weigh-ins; the line is the 7-day average, which smooths out water and food swings.'],
+  ['Body fat, fat and lean mass', 'Estimated by the scale from a weak current through your feet, so single readings jump around: they’re shown as weekly averages (monthly at 90 days and up). Lean mass is everything that isn’t fat: muscle, water, bone and organs. The change is the first average in the range against the last.'],
+  ['Sleep', 'Time in bed from the Health app, counted on the morning it ends. Nights with no data are left out, not counted as zero.'],
+  ['Steps, distance, time outside', 'Steps and distance come from your iPhone Shortcut; time outside from your home/away history.'],
+  ['Caffeine, drinks, water, creatine', 'What you logged on Today. Drinks are standard drinks (14 g of alcohol), water is 8 oz glasses.'],
+  ['Mood, energy and stress', 'Your check-ins, 1 to 5, averaged per day (per week at 90 days and up).'],
+  ['Dashed line', 'Your goal, where you’ve set one in health settings.'],
+];
+
 const fmtHours = (h: number) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`; };
 
 type Daily = Record<string, Record<string, number>>;
@@ -42,6 +55,7 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
   const [daily, setDaily] = useState<Daily | null>(null);
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [loading, setLoading] = useState(false);
+  const [about, setAbout] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -96,6 +110,7 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
   const caffeine = series(d, days, 'caffeine', grain, 'perDay');
   const alcohol = series(d, days, 'alcohol', grain, 'perDay');
   const water = series(d, days, 'water', grain, 'perDay');
+  const creatine = series(d, days, 'creatine', grain, 'perDay');
   const dist = series(d, days, 'walking_distance', grain, 'perDay', v => mTo(v, units.distance));
   const moodGrain: Grain = range <= 30 ? 'day' : 'week';
   const mood = ['mood', 'energy', 'stress'].map((m, i) => ({
@@ -120,29 +135,32 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
             </button>
           ))}
         </div>
-        <a href="#health/recap" className="ml-auto min-h-9 px-3 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white">
+        <button type="button" onClick={() => setAbout(true)} aria-label="What the charts show"
+          className="ml-auto size-9 inline-flex items-center justify-center rounded-lg text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800">
+          <Info size={17} />
+        </button>
+        <a href="#health/recap" className=" min-h-9 px-3 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white">
           <CalendarRange size={14} /> Weekly recap
         </a>
       </div>
       {daily === null ? <div className="h-48 rounded-2xl bg-neutral-900/60 animate-pulse" /> : (
         <div className="grid gap-4 xl:grid-cols-2 items-start">
           {has('weight') && (
-            <ChartCard title={`Weight (${units.weight})`} subtitle="Dots are weigh-ins; the line is the 7-day average"
+            <ChartCard title={`Weight (${units.weight})`}
               table={table(weightDays, v => `${round(v, 1)} ${units.weight}`)}>
               <LineChart label="Weight" fmt={v => `${round(v, 1)} ${units.weight}`}
                 series={[{ name: '7-day average', color: SERIES[0], points: weightAvg }]} dots={{ color: '#a3a3a3', points: weightDays }} />
             </ChartCard>
           )}
           {has('body_fat') && (
-            <ChartCard title="Body fat (%)" subtitle={`${range <= 30 ? 'Weekly' : 'Monthly'} average. The scale estimates it, so daily values jump around.`}
+            <ChartCard title="Body fat (%)" subtitle={`${range <= 30 ? 'Weekly' : 'Monthly'} average`}
               table={table(fatPts, v => `${round(v, 1)}%`)}>
               <LineChart label="Body fat" fmt={v => `${round(v, 1)}%`} series={[{ name: 'Body fat', color: SERIES[0], points: fatPts }]} />
             </ChartCard>
           )}
           {Object.keys(mass).length > 0 && (
             <ChartCard title={`Fat and lean mass (${units.weight})`}
-              subtitle={`${compGrain === 'week' ? 'Weekly' : 'Monthly'} average, estimated by the scale. Lean is everything that isn't fat: muscle, water, bone and organs.`
-                + (fatChange && leanChange ? ` Over this range: fat ${fatChange}, lean ${leanChange}.` : '')}
+              subtitle={fatChange && leanChange ? `Fat ${fatChange} · lean ${leanChange}` : `${compGrain === 'week' ? 'Weekly' : 'Monthly'} average`}
               table={{
                 head: [compGrain === 'week' ? 'Week of' : 'Month', 'Fat', 'Lean'],
                 rows: fatMass.map((p, i) => [p.date, p.value, leanMass[i]?.value] as const)
@@ -161,7 +179,7 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
             </ChartCard>
           )}
           {has('sleep') && (
-            <ChartCard title="Sleep (hours)" subtitle={`Time in bed from the Health app, counted on the morning it ends${grain === 'day' ? '' : `, ${grain}ly average`}`}
+            <ChartCard title="Sleep (hours)" subtitle={grain === 'day' ? 'Time in bed' : `Time in bed, ${grain}ly average`}
               table={table(sleep, fmtHours)}>
               <BarChart label="Sleep" points={sleep} fmt={fmtHours} />
             </ChartCard>
@@ -193,6 +211,12 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
             <ChartCard title="Water (glasses)" subtitle={`${per}${goals.water_glasses ? ` · goal ${goals.water_glasses}` : ''}`}
               table={table(water, v => `${round(v, 1)}`)}>
               <BarChart label="Water" points={water} goal={goals.water_glasses} fmt={v => `${round(v, 1)} glasses`} />
+            </ChartCard>
+          )}
+          {has('creatine') && (
+            <ChartCard title="Creatine (g)" subtitle={`${per}${goals.creatine_grams ? ` · goal ${goals.creatine_grams}` : ''}`}
+              table={table(creatine, v => `${round(v, 1)} g`)}>
+              <BarChart label="Creatine" points={creatine} goal={goals.creatine_grams} fmt={v => `${round(v, 1)} g`} />
             </ChartCard>
           )}
           {(has('mood') || has('energy') || has('stress')) && (
@@ -231,6 +255,20 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
           )}
         </div>
       )}
+      <Dialog open={about} onOpenChange={setAbout}>
+        <DialogContent>
+          <DialogTitle>About these charts</DialogTitle>
+          <DialogDescription>Tap Table on any chart for the numbers.</DialogDescription>
+          <dl className="mt-4 space-y-3 max-h-[60vh] overflow-y-auto">
+            {ABOUT.map(([t, text]) => (
+              <div key={t}>
+                <dt className="text-sm font-medium text-neutral-200">{t}</dt>
+                <dd className="text-sm text-neutral-400 mt-0.5">{text}</dd>
+              </div>
+            ))}
+          </dl>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

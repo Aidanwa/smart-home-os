@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronLeft, ChevronRight, Lock } from 'lucide-react';
+import { ChevronLeft, ChevronRight, EyeOff, Lock } from 'lucide-react';
 import { addDays, card, dayLabel, getJSON, healthChanged, type JournalDay } from './api';
 
 const words = (t: string) => (t.trim() ? t.trim().split(/\s+/).length : 0);
@@ -11,6 +11,9 @@ export function JournalView({ today, day, goal, go }: { today: string; day: stri
   const [loadedDay, setLoadedDay] = useState<string | null>(null);
   const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [days, setDays] = useState<JournalDay[]>([]);
+  // A page with writing on it opens blurred, like the photos, so opening the tab in public shows
+  // nothing; a tap shows it. It blurs again when you leave the app.
+  const [shownDay, setShownDay] = useState<string | null>(null);
   const saved = useRef('');
   const timer = useRef<number | null>(null);
   const textRef = useRef('');
@@ -46,6 +49,7 @@ export function JournalView({ today, day, goal, go }: { today: string; day: stri
       if (!res.ok && res.status !== 404) toast.error('Couldn’t load that day’s journal');
       saved.current = body?.text ?? '';
       setText(body?.text ?? '');
+      setShownDay(body?.text ? null : day);
       setLoadedDay(day);
       setState('idle');
     })();
@@ -62,18 +66,24 @@ export function JournalView({ today, day, goal, go }: { today: string; day: stri
       const ds = await getJSON<JournalDay[]>('/api/health/journal?days=400', 'load your journal days');
       if (alive && ds) setDays(ds);
     })();
-    const flush = () => { if (document.visibilityState === 'hidden' && textRef.current !== saved.current && loadedDayRef.current) void save(loadedDayRef.current, textRef.current, true); };
+    const flush = () => {
+      if (document.visibilityState !== 'hidden') return;
+      setShownDay(null);
+      if (textRef.current !== saved.current && loadedDayRef.current) void save(loadedDayRef.current, textRef.current, true);
+    };
     document.addEventListener('visibilitychange', flush);
     return () => { alive = false; document.removeEventListener('visibilitychange', flush); };
   }, [save]);
 
   const onType = (t: string) => {
     setText(t);
+    setShownDay(day);
     setState('idle');
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void save(day, t), 1200);
   };
 
+  const hidden = loadedDay === day && shownDay !== day && text.trim() !== '';
   const n = words(text);
   const pct = Math.min(100, (n / goal) * 100);
   const written = new Map(days.map(d => [d.date, d.words]));
@@ -93,12 +103,21 @@ export function JournalView({ today, day, goal, go }: { today: string; day: stri
           <button type="button" aria-label="Next day" disabled={day >= today} onClick={() => go(day >= addDays(today, -1) ? 'journal' : `journal/${addDays(day, 1)}`)}
             className="size-10 rounded-lg text-neutral-400 hover:bg-neutral-800 disabled:opacity-30 flex items-center justify-center"><ChevronRight size={18} /></button>
         </div>
+        <div className="relative">
         <textarea
           value={text} onChange={e => onType(e.target.value)} disabled={loadedDay !== day}
+          aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : undefined}
           onBlur={() => { if (timer.current) window.clearTimeout(timer.current); void save(day, text); }}
           placeholder="Brain dump. Whatever’s on your mind…" aria-label={`Journal for ${dayLabel(day, 'long')}`}
-          className="mt-3 w-full min-h-[50dvh] resize-y bg-transparent text-[15px] leading-relaxed text-neutral-100 placeholder:text-neutral-600 focus:outline-none"
+          className={`mt-3 w-full min-h-[50dvh] resize-y bg-transparent text-[15px] leading-relaxed text-neutral-100 placeholder:text-neutral-600 focus:outline-none ${hidden ? 'blur-md select-none pointer-events-none' : ''}`}
         />
+        {hidden && (
+          <button type="button" onClick={() => setShownDay(day)}
+            className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-sm text-neutral-300">
+            <EyeOff size={20} aria-hidden /> Tap to show
+          </button>
+        )}
+        </div>
         <div className="mt-2">
           <div className="flex justify-between text-xs text-neutral-500 tabular-nums">
             <span>{n.toLocaleString()} word{n === 1 ? '' : 's'}</span>

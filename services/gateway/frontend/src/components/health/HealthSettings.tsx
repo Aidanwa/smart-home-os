@@ -13,6 +13,7 @@ const GOALS: { key: GoalKey; label: string; unit: string; min: number; max: numb
   { key: 'steps', label: 'Steps a day', unit: 'steps', min: 1, max: 100000 },
   { key: 'outside_minutes', label: 'Time outside a day', unit: 'min', min: 1, max: 1440 },
   { key: 'water_glasses', label: 'Glasses of water a day', unit: 'glasses', min: 1, max: 40 },
+  { key: 'creatine_grams', label: 'Creatine a day', unit: 'g', min: 1, max: 50 },
   { key: 'workouts_per_week', label: 'Workouts a week', unit: '', min: 1, max: 21 },
 ];
 
@@ -174,10 +175,10 @@ function DrinksEditor() {
   return (
     <section className={card}>
       <h2 className={sectionTitle}>Drinks</h2>
-      <p className="text-xs text-neutral-500 mt-1">The star is the one-tap drink. Per serving: caffeine in mg, alcohol in standard drinks, water in 8 oz glasses.</p>
-      {(['caffeine', 'alcohol', 'water'] as const).map(kind => (
+      <p className="text-xs text-neutral-500 mt-1">The star is the one-tap drink. Per serving: caffeine in mg, alcohol in standard drinks, water in 8 oz glasses, creatine in grams.</p>
+      {(['caffeine', 'alcohol', 'water', 'creatine'] as const).map(kind => (
         <div key={kind} className="mt-4">
-          <p className="text-xs text-neutral-400 mb-1">{kind === 'caffeine' ? 'Caffeine' : kind === 'alcohol' ? 'Alcohol' : 'Water'}</p>
+          <p className="text-xs text-neutral-400 mb-1">{kind === 'caffeine' ? 'Caffeine' : kind === 'alcohol' ? 'Alcohol' : kind === 'water' ? 'Water' : 'Creatine'}</p>
           <ul className="space-y-1.5">
             {drinks.filter(d => d.kind === kind).map(d => (
               <li key={d.id} className="grid grid-cols-[2.25rem_1fr_5rem_2.25rem] gap-2 items-center">
@@ -187,14 +188,14 @@ function DrinksEditor() {
                 </button>
                 <input className={fieldInput} value={d.name} maxLength={40} aria-label="Name" onChange={e => edit(d.id, { name: e.target.value })} />
                 <NumberField value={d.amount} onChange={v => edit(d.id, { amount: v })} min={AMOUNT_RANGE[kind][0]} max={AMOUNT_RANGE[kind][1]}
-                  integer={kind === 'caffeine'} className={fieldInput} ariaLabel={kind === 'caffeine' ? 'mg' : kind === 'alcohol' ? 'Standard drinks' : 'Glasses'} />
+                  integer={kind === 'caffeine'} className={fieldInput} ariaLabel={kind === 'caffeine' ? 'mg' : kind === 'alcohol' ? 'Standard drinks' : kind === 'water' ? 'Glasses' : 'Grams'} />
                 <button type="button" aria-label={`Remove ${d.name}`} onClick={() => { setDrinks(ds => ds!.filter(x => x.id !== d.id)); setDirty(true); }}
                   className="size-9 rounded-lg text-neutral-500 hover:text-red-300 hover:bg-neutral-800 flex items-center justify-center"><Trash2 size={15} /></button>
               </li>
             ))}
           </ul>
           <button type="button" className="mt-2 text-xs text-blue-300 hover:text-blue-200 inline-flex items-center gap-1"
-            onClick={() => { setDrinks(ds => [...ds!, { id: '', kind, name: '', amount: kind === 'caffeine' ? 100 : 1, serving: null, default: false }]); setDirty(true); }}>
+            onClick={() => { setDrinks(ds => [...ds!, { id: '', kind, name: '', amount: kind === 'caffeine' ? 100 : kind === 'creatine' ? 5 : 1, serving: null, default: false }]); setDirty(true); }}>
             <Plus size={14} /> Add
           </button>
         </div>

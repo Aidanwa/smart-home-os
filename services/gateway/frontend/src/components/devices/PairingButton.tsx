@@ -87,18 +87,19 @@ export function PairingButton({ devices, permitJoin }: Props) {
   if (!pairing) {
     return (
       <button onClick={start} disabled={busy}
-        className="flex items-center gap-2 px-3 py-1.5 rounded-xl border border-neutral-800 bg-neutral-900/50 hover:bg-neutral-800 text-sm font-medium text-neutral-200 disabled:opacity-50 transition-colors">
-        <Plus size={16} /> Add device
+        aria-label="Add device"
+        className="shrink-0 flex items-center gap-1.5 sm:gap-2 h-10 px-2.5 sm:px-3 rounded-xl border border-neutral-800 bg-neutral-900/50 hover:bg-neutral-800 text-sm font-medium text-neutral-200 disabled:opacity-50 transition-colors">
+        <Plus size={16} /> Add<span className="hidden sm:inline"> device</span>
       </button>
     );
   }
 
   return (
-    <div role="status" className="flex items-center gap-2 pl-3 pr-1 py-1 rounded-xl border border-blue-500/60 bg-blue-900/30 text-blue-300">
+    <div role="status" className="shrink-0 flex items-center gap-1.5 sm:gap-2 pl-2.5 sm:pl-3 pr-1 py-1 rounded-xl border border-blue-500/60 bg-blue-900/30 text-blue-300">
       <Radio size={16} className="animate-pulse shrink-0" />
       <span className="text-sm font-medium tabular-nums">
-        Pairing {mmss(remaining)}
-        {joined.length > 0 && <span className="text-blue-200"> · {joined.length} joined</span>}
+        <span className="hidden sm:inline">Pairing </span>{mmss(remaining)}
+        {joined.length > 0 && <span className="text-blue-200"> · {joined.length}<span className="hidden sm:inline"> joined</span></span>}
       </span>
       <button onClick={stop} disabled={busy} aria-label="Stop pairing"
         className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-blue-800/50 text-xs font-medium disabled:opacity-50">

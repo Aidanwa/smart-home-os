@@ -255,7 +255,7 @@ async def write_profile(body: ProfileIn, request: Request, caller: Caller = Depe
 
 class DrinkIn(BaseModel):
     id: str | None = Field(None, max_length=40)
-    kind: Literal["caffeine", "alcohol", "water"]
+    kind: Literal["caffeine", "alcohol", "water", "creatine"]
     name: str = Field(min_length=1, max_length=40)
     amount: float
     serving: str | None = Field(None, max_length=20)
@@ -268,7 +268,7 @@ class DrinksIn(BaseModel):
 
 @router.get("/drinks")
 async def read_drinks(caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
-    """Your quick-log drinks: caffeine in mg, alcohol in standard drinks, water in glasses, per serving."""
+    """Your quick-log drinks: caffeine in mg, alcohol in standard drinks, water in glasses, creatine in grams, per serving."""
     return {"drinks": drink_list.of(await get_profile(db, caller.id))}
 
 

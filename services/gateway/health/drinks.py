@@ -1,13 +1,13 @@
 """Each person's drinks list for one-tap logging (health_profiles.drinks; null = DEFAULTS).
 
 A drink is {"id", "kind", "name", "amount", "serving", "default"}: amount is caffeine in mg per
-serving, standard drinks (14 g of alcohol) per serving, or glasses of water (8 fl oz) per serving.
-Logging one saves a caffeine, alcohol or water sample of amount × servings, labelled with the
-drink's name.
+serving, standard drinks (14 g of alcohol) per serving, glasses of water (8 fl oz) per serving, or
+grams of creatine per serving (not a drink, but logged the same way). Logging one saves a sample of
+amount × servings, labelled with the drink's name.
 """
 import re
 
-KINDS = {"caffeine": (1, 1000), "alcohol": (0.1, 10), "water": (0.1, 10)}
+KINDS = {"caffeine": (1, 1000), "alcohol": (0.1, 10), "water": (0.1, 10), "creatine": (0.5, 30)}
 MAX_DRINKS = 40
 
 DEFAULTS = [
@@ -24,8 +24,9 @@ DEFAULTS = [
     {"id": "shot", "kind": "alcohol", "name": "Shot", "amount": 1, "serving": "shot", "default": False},
     {"id": "water-glass", "kind": "water", "name": "Glass", "amount": 1, "serving": "glass", "default": True},
     {"id": "water-bottle", "kind": "water", "name": "Bottle", "amount": 2, "serving": "bottle", "default": False},
+    {"id": "creatine-scoop", "kind": "creatine", "name": "Scoop", "amount": 5, "serving": "scoop", "default": True},
 ]
-ADDED_LATER = ("water",)  # kinds a list saved before they existed gets the defaults of
+ADDED_LATER = ("water", "creatine")  # kinds a list saved before they existed gets the defaults of
 
 
 def of(profile) -> list[dict]:

@@ -13,11 +13,16 @@ import { clock, useReminders } from './reminders';
 import { RecapCard } from './RecapCard';
 import { CheckinDialog, CheckinIcon, DrinkButton } from './QuickLogs';
 import { Sparkline } from './charts';
+import { SERIES } from './chartUtil';
 
 const CELEBRATED = 'health-celebrated-day';
 
+// The weight card: the scale's estimates for the latest weigh-in.
+const BODY = ['weight', 'body_fat', 'muscle_mass', 'bone_mass', 'body_water'] as const;
+type BodyKey = typeof BODY[number];
+
 const METRIC_NAMES: Record<string, string> = {
-  caffeine: 'Caffeine', alcohol: 'Drinks', water: 'Water', mood: 'Mood', energy: 'Energy', stress: 'Stress', steps: 'Steps',
+  caffeine: 'Caffeine', alcohol: 'Drinks', water: 'Water', creatine: 'Creatine', mood: 'Mood', energy: 'Energy', stress: 'Stress', steps: 'Steps',
   walking_distance: 'Walking distance', flights: 'Flights', walking_speed: 'Walking speed', step_length: 'Step length',
   weight: 'Weight', screen_time: 'Screen time', sleep: 'Sleep',
 };
@@ -33,7 +38,7 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
   const tasksReminder = useReminders().list?.reminders.find(r => r.key === 'tasks');
   const [drinks, setDrinks] = useState<Drink[]>([]);
   const [samples, setSamples] = useState<Sample[]>([]);
-  const [weights, setWeights] = useState<{ date: string; weight?: number; body_fat?: number }[]>([]);
+  const [weights, setWeights] = useState<({ date: string } & Partial<Record<BodyKey, number>>)[]>([]);
   const [unclaimed, setUnclaimed] = useState<{ id: string; measured_at: string }[]>([]);
   const [celebrate, setCelebrate] = useState(false);
   const [checkin, setCheckin] = useState(false);
@@ -52,7 +57,7 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
     const [dr, sm, wd, un] = await Promise.all([
       getJSON<{ drinks: Drink[] }>('/api/health/drinks', 'load your drinks'),
       getJSON<Sample[]>(`/api/health/samples?start=${encodeURIComponent(start)}&limit=300`, 'load today’s log'),
-      getJSON<{ days: Record<string, { weight?: number; body_fat?: number }> }>('/api/health/daily?metrics=weight,body_fat&days=30', 'load your weight'),
+      getJSON<{ days: Record<string, Partial<Record<BodyKey, number>>> }>(`/api/health/daily?metrics=${BODY.join(',')}&days=30`, 'load your weight'),
       profile?.uses_scale ? getJSON<{ id: string; measured_at: string }[]>('/api/health/scale/unclaimed', 'load weigh-ins') : Promise.resolve([]),
     ]);
     if (dr) setDrinks(dr.drinks);
@@ -120,7 +125,19 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
     return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null;
   };
   const thisWeek = avg(23, 30), lastWeek = avg(16, 23);
-  const fat = [...weights].reverse().find(w => w.body_fat !== undefined)?.body_fat;
+  // Fat, muscle and bone add up to the weight (the scale's muscle includes the water in it);
+  // water is a share of the whole body, so it's only a figure, not a slice of the bar.
+  const latest = latestIdx === undefined ? undefined : weights[latestIdx];
+  const comp = latest?.weight !== undefined && latest.body_fat !== undefined ? (() => {
+    const w = latest.weight!;
+    const parts = [
+      { name: 'Fat', kg: w * latest.body_fat! / 100, color: SERIES[1] },
+      ...(latest.muscle_mass !== undefined ? [{ name: 'Muscle', kg: latest.muscle_mass, color: SERIES[2] }] : []),
+      ...(latest.bone_mass !== undefined ? [{ name: 'Bone', kg: latest.bone_mass, color: '#a3a3a3' }] : []),
+    ];
+    return { w, parts, water: latest.body_water };
+  })() : null;
+  const weighIns = wvals.filter(v => v !== null).length;
   const logRows = samples.filter(s => !s.deleted && s.metric !== 'time_outside' && s.metric !== 'rest_day' && (!s.weighin_id || s.metric === 'weight'));
 
   return (
@@ -175,6 +192,8 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
             const progress = t.key === 'journal' ? `${t.value ?? 0} / ${t.target} words`
               : t.key === 'steps' ? `${t.value === null ? '–' : Math.round(t.value).toLocaleString()} / ${t.target?.toLocaleString()}`
               : t.key === 'outside' ? `${t.value === null ? '–' : Math.round(t.value)} / ${t.target} min`
+              : t.key === 'water' ? `${+(t.value ?? 0).toFixed(1)} / ${t.target} glasses`
+              : t.key === 'creatine' ? `${+(t.value ?? 0).toFixed(1)} / ${t.target} g`
               : t.key === 'workout' ? (t.status === 'done'
                 ? (t.value ? `${t.value} workout${t.value === 1 ? '' : 's'}` : 'Rest day')
                 : `${status.week.workouts} of ${status.week.goal} this week`)
@@ -268,8 +287,8 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2">
           <DrinkButton kind="caffeine" drinks={drinks} today={total('caffeine')} onDrinks={setDrinks} />
           <DrinkButton kind="alcohol" drinks={drinks} today={total('alcohol')} onDrinks={setDrinks} />
-          <DrinkButton kind="water" drinks={drinks} today={total('water')} onDrinks={setDrinks}
-            className="sm:col-span-2 lg:col-span-1 xl:col-span-2" />
+          <DrinkButton kind="water" drinks={drinks} today={total('water')} onDrinks={setDrinks} />
+          <DrinkButton kind="creatine" drinks={drinks} today={total('creatine')} onDrinks={setDrinks} />
         </div>
         <div className="mt-2 grid grid-cols-3 gap-2">
           <QuickTile icon={<CheckinIcon size={20} className="text-sky-300" />} text="Check-in" onClick={() => setCheckin(true)} />
@@ -287,7 +306,6 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
               <p className="mt-1 text-3xl font-semibold text-neutral-100">{fmtWeight(weights[latestIdx].weight, units.weight)}</p>
               <p className="text-xs text-neutral-500 mt-0.5">
                 {weights[latestIdx].date === status.date ? 'Today' : dayLabel(weights[latestIdx].date, 'long')}
-                {fat !== undefined && ` · body fat ${round(fat, 1)}% (estimate)`}
               </p>
             </div>
             {thisWeek !== null && lastWeek !== null && (
@@ -299,7 +317,29 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
               </div>
             )}
           </div>
-          <div className="mt-3"><Sparkline values={wvals} label="Weight over the last 30 days" /></div>
+          {weighIns >= 2 && <div className="mt-3"><Sparkline values={wvals} label="Weight over the last 30 days" /></div>}
+          {comp && (
+            <div className="mt-4" title="Estimated by the scale">
+              <div className="flex h-2.5 rounded-full overflow-hidden bg-neutral-800 gap-px" role="img"
+                aria-label={`Estimated: ${comp.parts.map(p => `${p.name} ${round(p.kg / comp.w * 100, 0)}%`).join(', ')}`}>
+                {comp.parts.map(p => <div key={p.name} style={{ width: `${Math.min(100, p.kg / comp.w * 100)}%`, background: p.color }} />)}
+              </div>
+              <dl className="mt-2.5 grid grid-cols-4 gap-2">
+                {comp.parts.map(p => (
+                  <div key={p.name} className="min-w-0">
+                    <dt className="flex items-center gap-1.5 text-[11px] text-neutral-500"><span className="size-2 rounded-full shrink-0" style={{ background: p.color }} />{p.name}</dt>
+                    <dd className="text-sm text-neutral-200 tabular-nums truncate">{round(kgTo(p.kg, units.weight), 1)} <span className="text-neutral-500 text-xs">{round(p.kg / comp.w * 100, 0)}%</span></dd>
+                  </div>
+                ))}
+                {comp.water !== undefined && (
+                  <div className="min-w-0">
+                    <dt className="flex items-center gap-1.5 text-[11px] text-neutral-500"><span className="size-2 rounded-full shrink-0 border border-sky-400" />Water</dt>
+                    <dd className="text-sm text-neutral-200 tabular-nums">{round(comp.water, 0)}%</dd>
+                  </div>
+                )}
+              </dl>
+            </div>
+          )}
         </section>
       )}
 
@@ -342,6 +382,7 @@ function sampleValue(s: Sample, wu: 'lb' | 'kg'): string {
   if (s.metric === 'caffeine') return `${Math.round(s.value)} mg`;
   if (s.metric === 'alcohol') return `${+s.value.toFixed(1)} drink${s.value === 1 ? '' : 's'}`;
   if (s.metric === 'water') return `${+s.value.toFixed(1)} glass${s.value === 1 ? '' : 'es'}`;
+  if (s.metric === 'creatine') return `${+s.value.toFixed(1)} g`;
   if (s.metric === 'mood' || s.metric === 'energy' || s.metric === 'stress') return `${s.value} / 5`;
   if (s.unit === 'min') return `${Math.round(s.value)} min`;
   if (s.unit === 'count') return Math.round(s.value).toLocaleString();

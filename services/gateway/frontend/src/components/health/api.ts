@@ -2,7 +2,7 @@
 // metres and seconds; lib/units.ts converts for display.
 import { request } from '../../lib/api';
 
-export type TaskKey = 'journal' | 'checkin' | 'steps' | 'outside' | 'weigh_in' | 'water' | 'workout';
+export type TaskKey = 'journal' | 'checkin' | 'steps' | 'outside' | 'weigh_in' | 'water' | 'creatine' | 'workout';
 export type TaskStatus = 'done' | 'missed' | 'no_data' | 'open' | 'off';
 export type DayStatus = 'done' | 'partial' | 'missed' | 'open' | 'none' | 'before';
 
@@ -16,7 +16,7 @@ export interface TodayStatus {
   week: { workouts: number; goal: number | null; days_left: number; behind: boolean };
 }
 
-export type GoalKey = 'journal_words' | 'workouts_per_week' | 'outside_minutes' | 'steps' | 'water_glasses';
+export type GoalKey = 'journal_words' | 'workouts_per_week' | 'outside_minutes' | 'steps' | 'water_glasses' | 'creatine_grams';
 
 export interface Profile {
   exists: boolean;
@@ -33,9 +33,9 @@ export interface Profile {
 
 export interface Drink {
   id: string;
-  kind: 'caffeine' | 'alcohol' | 'water';
+  kind: 'caffeine' | 'alcohol' | 'water' | 'creatine';
   name: string;
-  amount: number;        // per serving: mg of caffeine, standard drinks, or glasses of water
+  amount: number;        // per serving: mg of caffeine, standard drinks, glasses of water, or grams of creatine
   serving: string | null;
   default: boolean;
 }
