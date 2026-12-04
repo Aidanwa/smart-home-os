@@ -177,12 +177,12 @@ function AuthenticatedDashboard() {
       <div className="flex items-center gap-1.5">
         {off.length > 0 && (
           <button onClick={() => switchLights(off, true, where)} className={btn} aria-label={`Turn on ${off.length} light${off.length === 1 ? '' : 's'}${where}`}>
-            <Power size={13} /> <span className="hidden sm:inline">Lights</span> on
+            <Power size={13} /> <span className="sm:hidden">On</span><span className="hidden sm:inline">Lights on</span>
           </button>
         )}
         {on.length > 0 && (
           <button onClick={() => switchLights(on, false, where)} className={btn} aria-label={`Turn off ${on.length} light${on.length === 1 ? '' : 's'}${where}`}>
-            <PowerOff size={13} /> <span className="hidden sm:inline">Lights</span> off
+            <PowerOff size={13} /> <span className="sm:hidden">Off</span><span className="hidden sm:inline">Lights off</span>
           </button>
         )}
       </div>

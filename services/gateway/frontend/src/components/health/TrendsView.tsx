@@ -135,13 +135,13 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
             </button>
           ))}
         </div>
-        <button type="button" onClick={() => setAbout(true)} aria-label="What the charts show"
-          className="ml-auto size-9 inline-flex items-center justify-center rounded-lg text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800">
-          <Info size={17} />
-        </button>
-        <a href="#health/recap" className=" min-h-9 px-3 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white">
+        <a href="#health/recap" className="ml-auto min-h-9 px-3 inline-flex items-center gap-1.5 rounded-lg text-xs font-medium bg-neutral-900 border border-neutral-800 text-neutral-300 hover:text-white">
           <CalendarRange size={14} /> Weekly recap
         </a>
+        <button type="button" onClick={() => setAbout(true)} aria-label="What the charts show"
+          className="size-9 inline-flex items-center justify-center rounded-lg text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800">
+          <Info size={17} />
+        </button>
       </div>
       {daily === null ? <div className="h-48 rounded-2xl bg-neutral-900/60 animate-pulse" /> : (
         <div className="grid gap-4 xl:grid-cols-2 items-start">
