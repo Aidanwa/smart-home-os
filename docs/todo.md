@@ -40,10 +40,32 @@ Ideas considered but not built:
 
 ### Sensor history
 
-The gateway records readings, changes, gaps and causes (CLAUDE.md, "History"), but nothing shows them yet. Still to do:
-- **Read API and UI:** charts on device cards (temperature, humidity, power), an energy-use view and a timeline, following the access rules in CLAUDE.md. Also a button for `DELETE /api/history/presence/me`.
-- **Assistant access** ("when did I get home yesterday?"), off by default for each person.
-- **Alerts** built on it, plus the stale-sensor and rate-of-change triggers above.
+The gateway has recorded since 2026-11-30 (CLAUDE.md, "History"), but nothing reads it yet. What's there (2026-12-03): plug power, energy, voltage, current, frequency and power factor (4 plugs), temperature, humidity, light level, battery, signal strength, brightness and warmth; on/off, doors, motion, presence, room occupancy, home/away and button presses, most with a cause (app, routine, Shortcut); daily on-time per light and plug; and gaps (hub restarts, Zigbee outages, devices not answering).
+
+**Check first:**
+- **Size:** about 7,800 readings and 1.6 MB a day after 3 days, above the rough estimate of 7,200 and 1 MB. Decide whether that's fine, or drop the plugs' `ac_frequency`/`power_factor` (about 2,300 a day, rarely useful). Cleanup only starts deleting once readings are 30 days old (about 2026-12-31): check it then.
+- **Unclean shutdowns:** 14 hub gaps say `crashed` and 8 `stopped`. Probably deploys where shutdown takes longer than Docker's 10 s stop timeout, so the gateway is killed before history saves its stop time. Find out why (or raise `stop_grace_period`); crashes are recorded correctly either way, but a real crash should stand out.
+- Not seen yet: a change caused by the assistant.
+
+**1. Read API (needed by everything below).** Read-only routes under `/api/history`, following "A read API must" in CLAUDE.md: current access for every item, removed devices admin-only, actors and routine names only to those allowed. Readings by series and range, picking 5-minute rows, hourly or daily summaries by span; events by subject/room with causes; gaps; daily on-time and energy. Gaps must show as gaps, never as flat lines.
+
+**2. In the app:**
+- **Device drawer charts:** temperature, humidity and light level; a plug's power and daily energy; a light's on-time per day; battery over months, with "about N weeks left" from the trend; signal strength for debugging.
+- **Energy:** kWh per plug per day/week/month, with an optional price per kWh in the home profile for a cost estimate, and standby use (the lowest power while "on").
+- **Timeline:** what happened in a room or the house ("Bedroom Overhead on, routine Bedtime, 22:31"; doors, motion, home/away), filtered by device, room or cause. Also answers "why did that light come on?", and routine run history can link to the changes a run made.
+- **Settings → Account:** a button for `DELETE /api/history/presence/me` (the endpoint exists).
+- **Home recap,** like the health one: lights left on in empty rooms, energy used, most-used devices, the week's outages.
+
+**3. Assistant access** (Settings → Agent, off by default for each person, because what it reads goes to OpenAI): a small `hist_*` set of tools for "when did I get home yesterday?", "how long was the heater on today?", "what's the basement humidity been this week?", returning summaries rather than raw rows. Not in API-token chats or routine runs at first.
+
+**4. Routines and alerts:**
+- The stale-sensor guard and rate-of-change triggers (under Routines above) can use the history instead of their own state.
+- Conditions on history: "on for more than 2 h", "door opened in the last 10 min", "more than N kWh today".
+- Alerts: a device that stopped reporting (open device gap), a plug drawing power for unusually long (space heater left on), a door left open, a battery that will run out soon, a weak signal getting worse.
+
+**5. Zigbee reliability:** a page or report of gaps per device and Z2M outages over time, to see whether the SD card dropouts (docs/raspberry-pi.md) get better after the SSD move, and which devices lose the link most.
+
+**6. Later ideas:** suggest routines from habits (lights always turned on at the same time, rooms used at set times); tune day curves from when lights are actually used; room temperature and humidity next to sleep, once there's sleep data (Health).
 
 ### Notifications
 
