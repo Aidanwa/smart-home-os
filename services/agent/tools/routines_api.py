@@ -36,11 +36,16 @@ TRIGGERS (any one starts it; [] = manual only):
   "rearm":margin or null (numeric ops only: won't refire until it moves back past threshold by this much),
   "for_s":seconds the match must hold or null, "cooldown_s":0, "fire_on_start":false (also fire if already true)}
   Button presses: attribute "action", op "eq" with the button value (e.g. "on_press"), or "changes" for any press.
+ {"type":"calendar","edge":"start"|"end","offset_min":-15 (negative = before),"calendar":NAME or null (any),
+  "match":text in the title or null,"all_day":"exclude"|"include"|"only"}  The user's own calendar (needs calendar on).
 CONDITIONS (all must hold; for OR use one {"type":"any","conditions":[...]}):
  {"type":"time_window","after":"22:00","before":"06:00"}  {"type":"days","days":["sat","sun"]}
  {"type":"sun","state":"up"|"down"}  {"type":"device","device":NAME,"attribute":..,"op":"eq"|"ne"|"gt"|"gte"|"lt"|"lte","value":X}
  {"type":"room","room":ROOM_NAME,"state":"occupied"|"empty","for_s":seconds or null (has been for at least this long)}
  {"type":"presence","who":USERNAME|"anyone"|"everyone","state":"home"|"away","for_s":null}  ("anyone" away = nobody home)
+ {"type":"calendar","when":"now"|"today"|"tomorrow","has":true|false,"calendar":NAME or null,"match":text or null,"all_day":"include"|"exclude"|"only"}
+  e.g. skip on days off: {"type":"calendar","when":"today","has":false,"calendar":null,"match":"day off","all_day":"include"}
+ {"type":"holiday","when":"today"|"tomorrow","is_holiday":true|false,"country":"US","subdiv":"NY" or null}  (public holidays)
  Only when it's dark in a room: a device condition on its sensor's "illuminance" (lux), e.g. "lt" 30.
 ACTIONS (in order):
  {"type":"device","device":NAME,"set":{"state":"ON"|"OFF"|"TOGGLE","brightness":0-254,"color_temp":mired,"color":{"hex":"#rrggbb"} (colour bulbs; not with color_temp),"effect":NAME (from the device's effects),"transition":s}}

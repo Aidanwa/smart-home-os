@@ -578,7 +578,7 @@ class HealthJournal(Base):
 
 class HealthPhoto(Base):
     """A progress photo. The image is an encrypted file (health/photos.py) named file_name; the
-    database has no image data. angle: front | side | back | other."""
+    database has no image data. angle: front | side | back | legs | other."""
     __tablename__ = "health_photos"
     __table_args__ = (Index("ix_health_photos_user_taken", "user_id", "taken_at"),)
 

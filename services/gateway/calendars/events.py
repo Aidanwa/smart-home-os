@@ -196,6 +196,7 @@ def _occurrence_out(o: Event, cal: dict, tz: ZoneInfo, masters: dict) -> dict:
     out = {
         "id": uid,
         "calendar": cal["name"],
+        "calendar_id": cal["id"],
         "title": str(o.get("SUMMARY", "")),
         "start": _out(start, tz),
         "end": _out(end, tz),

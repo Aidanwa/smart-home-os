@@ -1,6 +1,6 @@
 import { Trash2 } from 'lucide-react';
-import type { AttributeMap, Day, DeviceTrigger, PersonOption, PresenceTrigger, PresenceWho, RoomOption, RoomTrigger, SunTrigger, TempUnit, TimeTrigger, Trigger, TriggerOp } from './types';
-import { DAYS, EVENT_ATTRIBUTES, WEEKDAYS, WEEKEND, deltaFromDisplay, deltaToDisplay, describeDays, describePresence, displayUnit, formatDate } from './types';
+import type { AttributeMap, CalendarAllDay, CalendarOption, CalendarTrigger, Day, DeviceTrigger, PersonOption, PresenceTrigger, PresenceWho, RoomOption, RoomTrigger, SunTrigger, TempUnit, TimeTrigger, Trigger, TriggerOp } from './types';
+import { DAYS, EVENT_ATTRIBUTES, WEEKDAYS, WEEKEND, deltaFromDisplay, deltaToDisplay, describeCalendarTrigger, describeDays, describePresence, displayUnit, formatDate } from './types';
 import { CurrentReading, DeviceAttributePicker, OpSelect, ValueInput } from './DeviceFields';
 import { defaultComparison, findInfo, isNumericOp, opsFor } from './fieldLogic';
 import { card, chip, iconBtn, input } from './styles';
@@ -46,12 +46,14 @@ interface Ctx {
   rooms?: RoomOption[];
   people?: PersonOption[];
   householdVisible?: boolean;
+  calendars?: CalendarOption[];
 }
 
 export function TriggerRow({ trigger, onChange, onRemove, ctx }: { trigger: Trigger; onChange: (t: Trigger) => void; onRemove: () => void; ctx: Ctx }) {
   if (trigger.type === 'time') return <TimeRow trigger={trigger} onChange={onChange} onRemove={onRemove} />;
   if (trigger.type === 'sun') return <SunRow trigger={trigger} onChange={onChange} onRemove={onRemove} />;
   if (trigger.type === 'room') return <RoomRow trigger={trigger} onChange={onChange} onRemove={onRemove} rooms={ctx.rooms ?? []} />;
+  if (trigger.type === 'calendar') return <CalendarRow trigger={trigger} onChange={onChange} onRemove={onRemove} calendars={ctx.calendars ?? []} />;
   if (trigger.type === 'presence') return <PresenceRow trigger={trigger} onChange={onChange} onRemove={onRemove} people={ctx.people ?? []} householdVisible={ctx.householdVisible !== false} />;
   return <DeviceRow trigger={trigger} onChange={onChange} onRemove={onRemove} ctx={ctx} />;
 }
@@ -107,6 +109,65 @@ function SunRow({ trigger, onChange, onRemove }: { trigger: SunTrigger; onChange
         </select>
       </div>
       <DayChips days={trigger.days} onChange={days => onChange({ ...trigger, days })} />
+    </div>
+  );
+}
+
+/** Which events count, shared by the calendar trigger and condition: one calendar or all, text in
+ *  the title, and whether all-day events count. */
+export function EventFilter({ value, onChange, calendars }: {
+  value: { calendar: string | null; match: string | null; all_day: CalendarAllDay };
+  onChange: (v: { calendar: string | null; match: string | null; all_day: CalendarAllDay }) => void;
+  calendars: CalendarOption[];
+}) {
+  const known = value.calendar === null || calendars.some(c => c.id === value.calendar);
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <select className={input} aria-label="Calendar" value={value.calendar ?? ''}
+          onChange={e => onChange({ ...value, calendar: e.target.value || null })}>
+          <option value="">Any calendar</option>
+          {!known && <option value={value.calendar!}>{value.calendar}</option>}
+          {calendars.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
+        <select className={input} aria-label="All-day events" value={value.all_day}
+          onChange={e => onChange({ ...value, all_day: e.target.value as CalendarAllDay })}>
+          <option value="exclude">Timed events only</option>
+          <option value="include">Timed and all-day events</option>
+          <option value="only">All-day events only</option>
+        </select>
+      </div>
+      <input className={input} maxLength={100} placeholder="Title contains (optional), e.g. gym" aria-label="Title contains"
+        value={value.match ?? ''} onChange={e => onChange({ ...value, match: e.target.value.trim() ? e.target.value : null })} />
+    </div>
+  );
+}
+
+function CalendarRow({ trigger, onChange, onRemove, calendars }: { trigger: CalendarTrigger; onChange: (t: CalendarTrigger) => void; onRemove: () => void; calendars: CalendarOption[] }) {
+  const before = trigger.offset_min < 0;
+  const mins = Math.abs(trigger.offset_min);
+  return (
+    <div className={card}>
+      <RowHeader title="Calendar event" onRemove={onRemove} />
+      <div className="flex flex-wrap items-center gap-2">
+        <NumberField integer min={0} max={1440} className={`${input} w-20`} value={mins} ariaLabel="Minutes"
+          onChange={m => onChange({ ...trigger, offset_min: before ? -m : m })} />
+        <span className="text-sm text-neutral-400">min</span>
+        <select className={`${input} w-28`} value={before ? 'before' : 'after'} aria-label="Before or after"
+          onChange={e => onChange({ ...trigger, offset_min: e.target.value === 'before' ? -mins : mins })}>
+          <option value="before">before</option>
+          <option value="after">after</option>
+        </select>
+        <select className={`${input} w-36`} value={trigger.edge} aria-label="Start or end"
+          onChange={e => onChange({ ...trigger, edge: e.target.value as CalendarTrigger['edge'] })}>
+          <option value="start">it starts</option>
+          <option value="end">it ends</option>
+        </select>
+      </div>
+      <EventFilter value={trigger} calendars={calendars} onChange={v => onChange({ ...trigger, ...v })} />
+      <p className="text-xs text-neutral-500">
+        {describeCalendarTrigger(trigger, calendars)}. Uses only your own calendar. An event added less than 2 minutes before can be missed.
+      </p>
     </div>
   );
 }

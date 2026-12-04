@@ -1,6 +1,6 @@
 # Calendar: design plan
 
-Status: **phases 1–3 built** (2026-12-03; phase 1 deployed and working with an iPhone). Phase 4 is still a plan. Day-to-day reference: CLAUDE.md, "Calendar".
+Status: **phases 1–4 built** (2026-12-03). Still open: a Calendar tab and the household calendar (see Later). Day-to-day reference: CLAUDE.md, "Calendar".
 
 ## Goals
 
@@ -173,26 +173,25 @@ Built 2026-12-03.
 
 ## Phase 4: Routines
 
-- **Trigger** `calendar`:
-  - Fields: `{calendar: id | null (any of the owner's), match: text | null (in the title), edge: "start" | "end", offset_min: -1440…1440, all_day: "include" | "exclude" | "only"}`.
-  - It fires once per occurrence, keyed by `UID` + occurrence + edge, so restarts don't repeat it.
+Built 2026-12-03.
+
+- **Trigger** `calendar` (`scheduler/schema.py` CalendarTrigger):
+  - Fields: `{edge: "start" | "end", offset_min: -1440…1440, calendar: id or name | null (any of the owner's), match: text in the title | null, all_day: "exclude" (default) | "include" | "only"}`. All-day events start at local midnight.
+  - The engine (`scheduler/calendar_watch.py`, `Scheduler._calendar_tick`) keeps each owner's events from 2 hours ago to 48 hours ahead in memory, for owners who have a calendar trigger. It reads them again every 2 minutes, and at once when the hub writes to that calendar (`Scheduler.calendar_changed`).
+  - Each tick fires the occurrences whose time came since the last tick. A run is recorded under its fire time, so it never repeats. After a restart, it looks back 2 hours, like the time triggers' catch-up: late within grace, else `missed`.
+  - An event added on a phone less than 2 minutes before its fire time can be missed. The editor says so.
 - **Condition** `calendar`:
-  - Fields: `{calendar, match, when: "now" | "today" | "tomorrow", has: true | false}`.
-  - This covers "day off" (`match: "Day off", when: today, has: true`), "busy now", "nothing early tomorrow" (combined with a time window) and "a birthday today".
-- **Schema:** `scheduler/schema.py` and `components/routines/types.ts` both get these, kept in sync.
-- **Access:** only the owner's own calendars. The runner re-checks that the owner still has calendar on, the same as health conditions. Skip reasons never include event text, because admins can see every routine's runs.
-- **Upcoming cache:** a poller (only where the scheduler holds its lock) builds an in-memory list of occurrences for the next 48 h, for owners whose routines use calendar triggers or conditions.
-  - Every minute it checks each calendar's `getctag` (one small request) and re-reads only the calendars that changed.
-  - Writes through the hub refresh it at once.
-  - Events added on the phone show up within a minute, so a trigger set less than a minute ahead can be missed. The editor says so.
-- **Editor:** calendar trigger and condition pickers, offered only to people with calendar on.
+  - Fields: `{when: "now" | "today" | "tomorrow", has: bool, calendar, match, all_day: "include" (default) | "exclude" | "only"}`.
+  - This covers "day off" (`match: "day off", when: today, has: false` on a wake-up), "busy now", "nothing tomorrow" and "a birthday today" (`calendar: "birthdays"`).
+- **Condition** `holiday`: `{when: "today" | "tomorrow", is_holiday: bool, country: "US", subdiv: "NY" | null}`, from the offline `holidays` package, validated against its country and region lists.
+- **Schema:** `scheduler/schema.py` and `components/routines/types.ts` both have these. The editor offers the calendar ones only while the calendar is on, and holiday always.
+- **Access:** only the owner's own calendar. Only the owner may add or change calendar triggers and conditions (`_check_health_owner` in `api/routine_routes.py`), and new ones need the owner's calendar on. Skip reasons and run details never include event text, because admins can see every routine's runs: runs keep only the event's start time.
 
 ## Later
 
 - **Household calendar:** Radicale 3.9 added a `[sharing]` section; check whether it fits before falling back to the older approach (one `household` collection plus a link to it in each allowed person's folder, managed by the gateway). Either way it needs `from_file` rights instead of `owner_only`, and a new `calendar` member permission in `core/access.py`. Decide whether it's wanted before building it.
 - **Read-only feeds:** a secret ICS URL (for example Google, for invites that arrive by Gmail), stored encrypted in `user_secrets`, polled every 15 min. It would be visible to the assistant and routines but never written. This is the one piece that touches a cloud service, and it's optional.
-- **Public holidays offline:** the `holidays` Python package with the home profile's country, as a `holiday` condition. No network needed.
-- **In the app:** an agenda strip on Home ("Today: 3 events, Sam's birthday"), then a Calendar tab with an agenda list first.
+- **In the app:** a Calendar tab with an agenda list first, and perhaps an agenda strip on Home ("Today: 3 events, Sam's birthday").
 - **Contacts on Radicale (CardDAV):** this would replace the iCloud contacts, so the Birthdays import would no longer be needed. It's a bigger move; only do it if leaving iCloud contacts is a goal.
 - **Download my calendar:** a zip of the `.ics` files, like the health export.
 

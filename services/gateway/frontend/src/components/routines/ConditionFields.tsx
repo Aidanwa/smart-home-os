@@ -1,18 +1,18 @@
 import { Trash2 } from 'lucide-react';
-import type { AttributeMap, ConditionOp, LeafCondition, PersonOption, RoomOption, TempUnit } from './types';
-import { describeHealthCondition, HEALTH_MEASURE_GOAL, HEALTH_MEASURE_TEXT, OP_TEXT, type HealthMeasure } from './types';
+import type { AttributeMap, CalendarOption, ConditionOp, LeafCondition, PersonOption, RoomOption, TempUnit } from './types';
+import { describeCalendarCondition, describeHealthCondition, describeHolidayCondition, HEALTH_MEASURE_GOAL, HEALTH_MEASURE_TEXT, OP_TEXT, type HealthMeasure } from './types';
 import { NumberField } from './NumberField';
 import { CurrentReading, DeviceAttributePicker, OpSelect, ValueInput } from './DeviceFields';
 import { defaultComparison, findInfo, opsFor } from './fieldLogic';
-import { DayChips, MinutesField, OccupiedChoice, PresenceChoice, RoomPicker, WhoPicker } from './TriggerFields';
+import { DayChips, EventFilter, MinutesField, OccupiedChoice, PresenceChoice, RoomPicker, WhoPicker } from './TriggerFields';
 import { card, chip, iconBtn, input } from './styles';
 
 const TITLES: Record<LeafCondition['type'], string> = {
   time_window: 'Between times', days: 'On days', device: 'Device reading', sun: 'Sun', room: 'Room occupancy', presence: 'Home / away',
-  health: 'My health',
+  health: 'My health', calendar: 'My calendar', holiday: 'Public holiday',
 };
 
-export function ConditionRow({ condition, onChange, onRemove, attributes, tempUnit, rooms = [], people = [], householdVisible = true }: {
+export function ConditionRow({ condition, onChange, onRemove, attributes, tempUnit, rooms = [], people = [], householdVisible = true, calendars = [] }: {
   condition: LeafCondition;
   onChange: (c: LeafCondition) => void;
   onRemove: () => void;
@@ -21,6 +21,7 @@ export function ConditionRow({ condition, onChange, onRemove, attributes, tempUn
   rooms?: RoomOption[];
   people?: PersonOption[];
   householdVisible?: boolean;
+  calendars?: CalendarOption[];
 }) {
   return (
     <div className={card}>
@@ -28,12 +29,56 @@ export function ConditionRow({ condition, onChange, onRemove, attributes, tempUn
         <span className="text-xs uppercase tracking-wider text-neutral-500">{TITLES[condition.type]}</span>
         <button type="button" className={`${iconBtn} hover:text-red-400`} onClick={onRemove} aria-label="Remove"><Trash2 size={16} /></button>
       </div>
-      <Fields condition={condition} onChange={onChange} attributes={attributes} tempUnit={tempUnit} rooms={rooms} people={people} householdVisible={householdVisible} />
+      <Fields condition={condition} onChange={onChange} attributes={attributes} tempUnit={tempUnit} rooms={rooms} people={people} householdVisible={householdVisible} calendars={calendars} />
     </div>
   );
 }
 
-function Fields({ condition: c, onChange, attributes, tempUnit, rooms, people, householdVisible }: { condition: LeafCondition; onChange: (c: LeafCondition) => void; attributes: AttributeMap; tempUnit: TempUnit; rooms: RoomOption[]; people: PersonOption[]; householdVisible: boolean }) {
+function Fields({ condition: c, onChange, attributes, tempUnit, rooms, people, householdVisible, calendars }: { condition: LeafCondition; onChange: (c: LeafCondition) => void; attributes: AttributeMap; tempUnit: TempUnit; rooms: RoomOption[]; people: PersonOption[]; householdVisible: boolean; calendars: CalendarOption[] }) {
+  if (c.type === 'calendar') {
+    return (
+      <>
+        <div className="flex flex-wrap gap-2">
+          <div className="flex gap-1.5">
+            {([[true, 'There’s'], [false, 'There’s no']] as const).map(([has, text]) => (
+              <button key={text} type="button" className={chip(c.has === has)} onClick={() => onChange({ ...c, has })}>{text}</button>
+            ))}
+          </div>
+          <select className={`${input} w-36`} value={c.when} aria-label="When" onChange={e => onChange({ ...c, when: e.target.value as typeof c.when })}>
+            <option value="now">event right now</option>
+            <option value="today">event today</option>
+            <option value="tomorrow">event tomorrow</option>
+          </select>
+        </div>
+        <EventFilter value={c} calendars={calendars} onChange={v => onChange({ ...c, ...v })} />
+        <p className="text-xs text-neutral-500">{describeCalendarCondition(c, calendars)}. Uses only your own calendar.</p>
+      </>
+    );
+  }
+  if (c.type === 'holiday') {
+    return (
+      <>
+        <div className="flex flex-wrap gap-2">
+          <select className={`${input} w-32`} value={c.when} aria-label="When" onChange={e => onChange({ ...c, when: e.target.value as typeof c.when })}>
+            <option value="today">Today</option>
+            <option value="tomorrow">Tomorrow</option>
+          </select>
+          <div className="flex gap-1.5">
+            {([[true, 'is a holiday'], [false, 'isn’t a holiday']] as const).map(([is_holiday, text]) => (
+              <button key={text} type="button" className={chip(c.is_holiday === is_holiday)} onClick={() => onChange({ ...c, is_holiday })}>{text}</button>
+            ))}
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-2">
+          <input className={input} maxLength={3} aria-label="Country code" placeholder="Country, e.g. US" value={c.country}
+            onChange={e => onChange({ ...c, country: e.target.value.toUpperCase().replace(/[^A-Z]/g, '') })} />
+          <input className={input} maxLength={10} aria-label="State or region" placeholder="State (optional), e.g. NY" value={c.subdiv ?? ''}
+            onChange={e => onChange({ ...c, subdiv: e.target.value.trim() ? e.target.value.toUpperCase() : null })} />
+        </div>
+        <p className="text-xs text-neutral-500">{describeHolidayCondition(c)}. Public holidays from an offline list; with a state, its own holidays count too.</p>
+      </>
+    );
+  }
   if (c.type === 'room') {
     return (
       <>

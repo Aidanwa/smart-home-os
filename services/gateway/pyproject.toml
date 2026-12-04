@@ -20,6 +20,7 @@ dependencies = [
     "http-ece>=1.2.1",
     "icalendar>=7.3.2",
     "recurring-ical-events>=3.8.2",
+    "holidays>=0.109",
 ]
 
 [tool.uv.sources]

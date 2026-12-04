@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCalendars } from '../../lib/calendar';
 import { ArrowLeft, History, Plus, TrendingUp, Workflow } from 'lucide-react';
 import { toast } from 'sonner';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
@@ -54,7 +55,8 @@ export function RoutinesView({ devices }: { devices: Record<string, DeviceState>
   const { data: presence } = usePresence();
   const people = useMemo((): PersonOption[] => (presence?.people ?? []).map(p => ({ id: p.user_id, name: p.username, reports: p.home !== null })), [presence]);
   const householdVisible = presence?.household_visible !== false;
-  const ctx = useMemo(() => ({ attributes, tempUnit, rooms, people, householdVisible }), [attributes, tempUnit, rooms, people, householdVisible]);
+  const calendars = useCalendars();
+  const ctx = useMemo(() => ({ attributes, tempUnit, rooms, people, householdVisible, calendars }), [attributes, tempUnit, rooms, people, householdVisible, calendars]);
   const [panel, setPanel] = useState<Panel>(null);
   // Delete from a card's menu. The routine stays set while the dialog animates closed.
   const [deleting, setDeleting] = useState<Routine | null>(null);

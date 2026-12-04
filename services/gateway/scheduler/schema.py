@@ -1,8 +1,8 @@
 """Pydantic shapes for routines. The single source of truth for what a stored routine may contain.
 
 Kept flat and plain-worded so the agent can write them (tools/routines_api.py). See the Routines section of CLAUDE.md.
-Triggers: time, sun, device, room. Conditions: time_window, days, device, sun, room, presence, health (the
-owner's own), and an 'any' group (OR);
+Triggers: time, sun, device, room, presence, calendar (the owner's own). Conditions: time_window, days, device,
+sun, room, presence, health and calendar (the owner's own), holiday, and an 'any' group (OR);
 the routine's condition list itself is AND. Actions: device, group, delay, fade, spotify_play,
 spotify_ctrl, agent, notify, routine (Spotify and agent actions go through the agent as the
 routine's owner; see agent_client.py; notify is a web push, core/push.py; routine starts another
@@ -152,7 +152,26 @@ class PresenceTrigger(_Strict):
     fire_on_start: bool = False
 
 
-Trigger = Annotated[Union[TimeTrigger, SunTrigger, DeviceTrigger, RoomTrigger, PresenceTrigger], Field(discriminator="type")]
+CalendarAllDay = Literal["include", "exclude", "only"]
+
+
+class CalendarTrigger(_Strict):
+    """Fires a set time before or after the start or end of each matching event in the routine owner's
+    own calendar (docs/calendar.md). `calendar`: one calendar's id or name, or null for all; `match`:
+    text the title must contain (any case); `all_day`: whether all-day events count (they start at
+    local midnight). Watched by scheduler/calendar_watch.py, which reads the next 48 h every 2 min, so
+    an event added less than 2 minutes before its fire time can be missed."""
+    id: ShortId
+    type: Literal["calendar"]
+    edge: Literal["start", "end"] = "start"
+    offset_min: int = Field(0, ge=-1440, le=1440)  # negative = before
+    calendar: str | None = Field(None, min_length=1, max_length=100)
+    match: str | None = Field(None, min_length=1, max_length=100)
+    all_day: CalendarAllDay = "exclude"
+
+
+Trigger = Annotated[Union[TimeTrigger, SunTrigger, DeviceTrigger, RoomTrigger, PresenceTrigger, CalendarTrigger],
+                    Field(discriminator="type")]
 
 
 # ---------------------------------------------------------------- conditions (all must pass)
@@ -237,7 +256,43 @@ class HealthCondition(_Strict):
         return self
 
 
-LeafCondition = Annotated[Union[TimeWindowCondition, DaysCondition, DeviceCondition, SunCondition, RoomCondition, PresenceCondition, HealthCondition], Field(discriminator="type")]
+class CalendarCondition(_Strict):
+    """Whether the routine owner's own calendar has (or hasn't) a matching event now, today or
+    tomorrow. Same matching as CalendarTrigger. Skip reasons never include event text."""
+    type: Literal["calendar"]
+    when: Literal["now", "today", "tomorrow"] = "today"
+    has: bool = True
+    calendar: str | None = Field(None, min_length=1, max_length=100)
+    match: str | None = Field(None, min_length=1, max_length=100)
+    all_day: CalendarAllDay = "include"
+
+
+class HolidayCondition(_Strict):
+    """Whether today or tomorrow is a public holiday, from the offline `holidays` package.
+    `country` is an ISO code (US); `subdiv` a state or region code (NY), or null for national ones."""
+    type: Literal["holiday"]
+    when: Literal["today", "tomorrow"] = "today"
+    is_holiday: bool = True
+    country: str = Field("US", pattern=r"^[A-Z]{2,3}$")
+    subdiv: str | None = Field(None, min_length=1, max_length=10)
+
+    @model_validator(mode="after")
+    def _check(self):
+        import holidays
+        supported = holidays.list_supported_countries()
+        if self.country not in supported:
+            raise ValueError(f"no holiday list for country '{self.country}'")
+        if self.subdiv is not None:
+            self.subdiv = self.subdiv.upper()
+            if self.subdiv not in supported[self.country]:
+                raise ValueError(f"'{self.subdiv}' isn't a region of {self.country} "
+                                 f"(e.g. {', '.join(supported[self.country][:5])})")
+        return self
+
+
+LeafCondition = Annotated[Union[TimeWindowCondition, DaysCondition, DeviceCondition, SunCondition, RoomCondition,
+                                PresenceCondition, HealthCondition, CalendarCondition, HolidayCondition],
+                          Field(discriminator="type")]
 
 
 class AnyCondition(_Strict):
@@ -246,7 +301,9 @@ class AnyCondition(_Strict):
     conditions: list[LeafCondition] = Field(min_length=1, max_length=20)
 
 
-Condition = Annotated[Union[TimeWindowCondition, DaysCondition, DeviceCondition, SunCondition, RoomCondition, PresenceCondition, HealthCondition, AnyCondition], Field(discriminator="type")]
+Condition = Annotated[Union[TimeWindowCondition, DaysCondition, DeviceCondition, SunCondition, RoomCondition,
+                            PresenceCondition, HealthCondition, CalendarCondition, HolidayCondition, AnyCondition],
+                      Field(discriminator="type")]
 
 
 def leaf_conditions(conditions: list) -> list:

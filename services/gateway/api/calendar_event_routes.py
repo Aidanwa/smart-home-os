@@ -82,6 +82,14 @@ def _tz(request: Request) -> ZoneInfo:
     return request.app.state.scheduler.tz
 
 
+def _changed(request: Request, result):
+    """Calendar triggers should see the change now, not at the next 2-minute refresh."""
+    scheduler = getattr(request.app.state, "scheduler", None)
+    if scheduler is not None and hasattr(scheduler, "calendar_changed"):
+        scheduler.calendar_changed()
+    return result
+
+
 async def _run(coro):
     try:
         return await coro
@@ -136,10 +144,10 @@ def _alerts(values: list[int] | None) -> list[int] | None:
 
 @router.post("/events")
 async def add_event(body: EventIn, request: Request, caller: Caller = Depends(adder)):
-    return await _run(events.add_event(
+    return _changed(request, await _run(events.add_event(
         caller.uid, _tz(request), title=body.title, start=body.start, end=body.end, all_day=body.all_day,
         calendar=body.calendar, repeat=body.repeat, location=body.location, notes=body.notes,
-        alerts=_alerts(body.alerts)))
+        alerts=_alerts(body.alerts))))
 
 
 class EventPatch(BaseModel):
@@ -157,17 +165,17 @@ class EventPatch(BaseModel):
 
 @router.patch("/events/{uid}")
 async def update_event(uid: str, body: EventPatch, request: Request, caller: Caller = Depends(reader)):
-    return await _run(events.update_event(
+    return _changed(request, await _run(events.update_event(
         caller.uid, _tz(request), uid, occurrence=body.occurrence, title=body.title, start=body.start,
         end=body.end, all_day=body.all_day, calendar=body.calendar, repeat=body.repeat,
-        location=body.location, notes=body.notes, alerts=_alerts(body.alerts)))
+        location=body.location, notes=body.notes, alerts=_alerts(body.alerts))))
 
 
 @router.delete("/events/{uid}")
 async def delete_event(uid: str, request: Request, caller: Caller = Depends(reader),
                        occurrence: str | None = Query(None, max_length=40),
                        scope: str = Query("all", pattern="^(this|all)$")):
-    return await _run(events.delete_event(caller.uid, _tz(request), uid, occurrence=occurrence, scope=scope))
+    return _changed(request, await _run(events.delete_event(caller.uid, _tz(request), uid, occurrence=occurrence, scope=scope)))
 
 
 # ---------------------------------------------------------------- birthdays

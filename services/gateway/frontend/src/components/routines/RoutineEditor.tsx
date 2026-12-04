@@ -17,6 +17,7 @@ import { card, iconBtn, input, label } from './styles';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '../ui/dialog';
 import { useHealthEnabled } from '../../lib/health';
+import { useCalendarEnabled, useCalendars } from '../../lib/calendar';
 
 interface Props {
   initial: RoutineSpec;
@@ -58,6 +59,8 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
   // Controllable devices (anything reporting an on/off state), sorted by name.
   const caps = useLightCapsMap();
   const healthOn = useHealthEnabled();  // "My health" conditions only for people with health on
+  const calendarOn = useCalendarEnabled() === true;  // calendar triggers/conditions only with the calendar on
+  const calendars = useCalendars();
   const deviceOptions = useMemo(
     () =>
       Object.entries(devices)
@@ -114,7 +117,7 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
   const setConditions = (mode: ConditionMode, leaves: LeafCondition[]) => patch({ conditions: joinConditions(mode, leaves) });
 
   const canSave = previewable && !saving;
-  const ctx = { attributes, tempUnit, rooms, people, householdVisible };
+  const ctx = { attributes, tempUnit, rooms, people, householdVisible, calendars };
 
   return (
     <div className="flex flex-col gap-6 pb-6">
@@ -147,7 +150,8 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
           </label>
         )}
         <div className="flex flex-wrap gap-2">
-          {([['time', 'Time'], ['sun', 'Sunrise/sunset'], ['room', 'Room occupied/empty'], ['presence', 'Arrive / leave home'], ['device', 'Device or sensor']] as const).map(([type, text]) => (
+          {([['time', 'Time'], ['sun', 'Sunrise/sunset'], ['room', 'Room occupied/empty'], ['presence', 'Arrive / leave home'], ['device', 'Device or sensor'],
+            ...(calendarOn ? [['calendar', 'Calendar event']] as const : [])] as const).map(([type, text]) => (
             <button key={type} type="button" className={addBtn}
               onClick={() => patch({ triggers: [...spec.triggers, newTrigger(type, nextId('t', spec.triggers), attributes, rooms)] })}>
               <Plus size={14} /> {text}
@@ -183,13 +187,15 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
         {cond.leaves.map((c, i) => (
           <div key={i} className="space-y-3">
             {i > 0 && <p className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500 text-center">{cond.mode === 'any' ? 'or' : 'and'}</p>}
-            <ConditionRow condition={c} attributes={attributes} tempUnit={tempUnit} rooms={rooms} people={people} householdVisible={householdVisible}
+            <ConditionRow condition={c} attributes={attributes} tempUnit={tempUnit} rooms={rooms} people={people} householdVisible={householdVisible} calendars={calendars}
               onChange={nc => setConditions(cond.mode, setAt<LeafCondition>(cond.leaves, i, nc))}
               onRemove={() => setConditions(cond.mode, without(cond.leaves, i))} />
           </div>
         ))}
         {cond.editable && <div className="flex flex-wrap gap-2">
           {([['time_window', 'Between times'], ['days', 'Days'], ['sun', 'Dark / light'], ['room', 'Room'], ['presence', 'Home / away'], ['device', 'Device reading'],
+            ['holiday', 'Public holiday'],
+            ...(calendarOn ? [['calendar', 'My calendar']] as const : []),
             ...(healthOn ? [['health', 'My health']] as const : [])] as const).map(([type, text]) => (
             <button key={type} type="button" className={addBtn}
               onClick={() => setConditions(cond.mode, [...cond.leaves, newCondition(type, attributes, rooms)])}>

@@ -5,7 +5,7 @@ import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } 
 import { request } from '../../lib/api';
 import { card, dayLabel, getJSON, primaryBtn, quietBtn, send, type Photo } from './api';
 
-const ANGLES = [['front', 'Front'], ['side', 'Side'], ['back', 'Back'], ['other', 'Other']] as const;
+const ANGLES = [['front', 'Front'], ['side', 'Side'], ['back', 'Back'], ['legs', 'Legs'], ['other', 'Other']] as const;
 const MAX_EDGE = 1600;
 
 /** Shrink to at most 1600 px on the long edge as a JPEG (about 1 MB or less). Drawing it on a canvas

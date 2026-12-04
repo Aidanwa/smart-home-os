@@ -40,3 +40,31 @@ export async function setCalendarEnabled(next: boolean): Promise<boolean> {
   if (ok) apply(next);
   return ok;
 }
+
+export interface CalendarInfo { id: string; name: string }
+
+let calendars: CalendarInfo[] = [];
+let calendarsLoading: Promise<void> | null = null;
+const calendarListeners = new Set<() => void>();
+
+function loadCalendars() {
+  calendarsLoading ??= fetch('/api/calendar/calendars')
+    .then(r => (r.ok ? r.json() : null))
+    .then(p => {
+      if (!p) return;
+      calendars = (p.calendars ?? []).map((c: CalendarInfo) => ({ id: c.id, name: c.name }));
+      calendarListeners.forEach(l => l());
+    })
+    .catch(() => { calendarsLoading = null; });
+}
+
+/** The signed-in user's calendars (for routine calendar triggers and conditions); [] while the
+ *  calendar is off or before it loads. */
+export function useCalendars(): CalendarInfo[] {
+  const on = useCalendarEnabled();
+  return useSyncExternalStore(
+    l => { calendarListeners.add(l); if (on) loadCalendars(); return () => { calendarListeners.delete(l); }; },
+    () => (on ? calendars : EMPTY),
+  );
+}
+const EMPTY: CalendarInfo[] = [];

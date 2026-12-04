@@ -21,6 +21,7 @@ from api.auth import get_current_user
 from core.access import CONTROL, VIEW, Access, get_access, require_perm
 from scheduler.engine import Scheduler
 from scheduler import agent_client, templates
+from api.calendar_routes import calendar_on
 from scheduler.schema import (AgentAction, DeviceAction, DeviceCondition, DeviceTrigger, FadeAction, GroupAction, HealthCondition, NotifyAction,
                               PresenceCondition, PresenceTrigger, RoomCondition, RoomTrigger, RoutineAction, RoutineSpec,
                               SpotifyCtrlAction, SpotifyPlayAction, is_one_time, leaf_conditions)
@@ -211,15 +212,39 @@ def _health_texts(actions: list) -> list[str]:
                   for t in (a.get("title") or "", a.get("message") or "") if templates.has_health(t))
 
 
+def _calendar_parts(triggers: list, conditions: list) -> list[str]:
+    """Calendar triggers and conditions in stored (JSON) form, normalised for comparing."""
+    out = [json.dumps({k: v for k, v in t.items() if k != "id"}, sort_keys=True)
+           for t in triggers or [] if t.get("type") == "calendar"]
+    for c in conditions or []:
+        for leaf in (c.get("conditions", []) if c.get("type") == "any" else [c]):
+            if leaf.get("type") == "calendar":
+                out.append(json.dumps(leaf, sort_keys=True))
+    return sorted(out)
+
+
 def _check_health_owner(r: Routine, spec: RoutineSpec, access: Access):
-    """Health conditions and {health:…} placeholders read the owner's own data, so only the owner may
-    add or change them (an admin editing someone else's routine could otherwise probe their health data)."""
+    """Health and calendar conditions, calendar triggers and {health:…} placeholders read the owner's
+    own data, so only the owner may add or change them (an admin editing someone else's routine could
+    otherwise probe their health data or calendar)."""
     if r.owner_user_id == access.user_id:
         return
     data = spec.model_dump(mode="json")
     if (_health_conditions(data["conditions"]) != _health_conditions(r.conditions)
             or _health_texts(data["actions"]) != _health_texts(r.actions)):
         raise HTTPException(status_code=403, detail="Only the routine's owner can add or change its health conditions or {health:…} placeholders.")
+    if _calendar_parts(data["triggers"], data["conditions"]) != _calendar_parts(r.triggers, r.conditions):
+        raise HTTPException(status_code=403, detail="Only the routine's owner can add or change its calendar triggers or conditions.")
+
+
+async def _require_calendar(db: AsyncSession, owner_id, spec: RoutineSpec, before: Routine | None = None):
+    """New or changed calendar triggers/conditions need the owner's calendar on (Settings → Connections)."""
+    data = spec.model_dump(mode="json")
+    parts = _calendar_parts(data["triggers"], data["conditions"])
+    if not parts or (before is not None and parts == _calendar_parts(before.triggers, before.conditions)):
+        return
+    if not await calendar_on(db, owner_id):
+        raise HTTPException(status_code=422, detail="Turn on your calendar first (Settings → Connections → Calendar).")
 
 
 def _require_location_for_sun(spec: RoutineSpec, sched: Scheduler):
@@ -302,6 +327,7 @@ async def create_routine(spec: RoutineSpec, request: Request, db: AsyncSession =
                          user: User = Depends(get_current_user), sched: Scheduler = Depends(get_scheduler), maps: tuple = Depends(get_name_maps),
                          access: Access = Depends(require_perm("routines"))):
     _require_location_for_sun(spec, sched)
+    await _require_calendar(db, user.id, spec)
     await _check_calls(db, spec, None, access)
     _actions_in(spec, maps)
     await _check_refs(request, spec, access)
@@ -539,6 +565,7 @@ async def update_routine(routine_id: uuid.UUID, spec: RoutineSpec, request: Requ
                          access: Access = Depends(require_perm("routines"))):
     r = await _get_or_404(db, routine_id, access)
     _check_health_owner(r, spec, access)
+    await _require_calendar(db, r.owner_user_id, spec, r)
     _require_location_for_sun(spec, sched)
     await _check_calls(db, spec, routine_id, access)
     _actions_in(spec, maps)

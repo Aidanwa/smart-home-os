@@ -50,6 +50,7 @@ export function newTrigger(type: Trigger['type'], id: string, attributes: Attrib
   if (type === 'sun') return { id, type, event: 'sunset', offset_min: 0, days: null };
   if (type === 'room') return { id, type, room: firstRoom(rooms)?.id ?? '', state: 'occupied', for_s: null, cooldown_s: 0, fire_on_start: false };
   if (type === 'presence') return { id, type, who: 'anyone', state: 'home', for_s: null, cooldown_s: 0, fire_on_start: false };
+  if (type === 'calendar') return { id, type, edge: 'start', offset_min: -15, calendar: null, match: null, all_day: 'exclude' };
   const [device, info] = Object.entries(attributes).sort((a, b) => a[1].friendly_name.localeCompare(b[1].friendly_name))[0] ?? ['', undefined];
   const prop = firstReading(info?.properties);
   const attribute = prop?.property ?? '';
@@ -64,6 +65,8 @@ export function newCondition(type: LeafCondition['type'], attributes: AttributeM
   if (type === 'room') return { type, room: firstRoom(rooms)?.id ?? '', state: 'occupied', for_s: null };
   if (type === 'presence') return { type, who: 'anyone', state: 'away', for_s: null };
   if (type === 'health') return { type, measure: 'journal_words_today', op: 'lt', value: null };
+  if (type === 'calendar') return { type, when: 'today', has: false, calendar: null, match: 'Day off', all_day: 'include' };
+  if (type === 'holiday') return { type, when: 'today', is_holiday: false, country: 'US', subdiv: null };
   const [device, info] = Object.entries(attributes).sort((a, b) => a[1].friendly_name.localeCompare(b[1].friendly_name))[0] ?? ['', undefined];
   const attribute = firstReading(info?.properties, true)?.property ?? '';
   const d = defaultComparison(findInfo(attributes, device, attribute), attribute, info?.current?.[attribute]);

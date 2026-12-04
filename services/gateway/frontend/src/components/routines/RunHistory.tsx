@@ -9,7 +9,7 @@ interface Props {
   fetchRuns: (id: string) => Promise<RoutineRun[]>;
 }
 
-const TRIGGER_LABEL: Record<string, string> = { time: 'Scheduled', sun: 'Sun', device: 'Device', room: 'Room', presence: 'Arrive/leave', manual: 'Run now', routine: 'Called' };
+const TRIGGER_LABEL: Record<string, string> = { time: 'Scheduled', sun: 'Sun', device: 'Device', room: 'Room', presence: 'Arrive/leave', calendar: 'Calendar', manual: 'Run now', routine: 'Called' };
 
 export function RunHistory({ routineId, timezone, fetchRuns }: Props) {
   const [runs, setRuns] = useState<RoutineRun[] | null>(null);

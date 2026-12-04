@@ -1,14 +1,16 @@
 """Value comparisons, the re-arm (hysteresis) rule, and condition checks."""
 import json
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
 from core.mqtt_bus import AsyncMqttBus
 from core import presence
 from core.presence import PRESENCE_PREFIX
 from core.rooms import ROOM_PREFIX, room_state
-from scheduler.schema import (DAYS, HEALTH_GOALS, AnyCondition, DaysCondition, DeviceCondition, HealthCondition, PresenceCondition,
-                              RoomCondition, SunCondition, TimeWindowCondition)
+from scheduler.schema import (DAYS, HEALTH_GOALS, AnyCondition, CalendarCondition, DaysCondition, DeviceCondition,
+                              HealthCondition, HolidayCondition, PresenceCondition, RoomCondition, SunCondition,
+                              TimeWindowCondition)
 from scheduler.timing import Location, local_hhmm, sun_is_up
 
 
@@ -134,7 +136,31 @@ async def _check(c, bus, now, tz, loc, owner_id=None) -> str | None:
         return None
     if isinstance(c, HealthCondition):
         return await _check_health(c, now, tz, owner_id)
+    if isinstance(c, CalendarCondition):
+        from scheduler.calendar_watch import check_condition
+        return await check_condition(c, now, tz, owner_id)
+    if isinstance(c, HolidayCondition):
+        return _check_holiday(c, now, tz)
     return f"unknown condition type {getattr(c, 'type', '?')}"
+
+
+@lru_cache(maxsize=32)
+def _holidays(country: str, subdiv: str | None, year: int):
+    import holidays
+    return holidays.country_holidays(country, subdiv=subdiv, years=year)
+
+
+def holiday_on(country: str, subdiv: str | None, day: date) -> str | None:
+    """The public holiday's name on that day, or None."""
+    return _holidays(country, subdiv, day.year).get(day)
+
+
+def _check_holiday(c: HolidayCondition, now: datetime, tz: ZoneInfo) -> str | None:
+    day = now.astimezone(tz).date() + timedelta(days=1 if c.when == "tomorrow" else 0)
+    name = holiday_on(c.country, c.subdiv, day)
+    if (name is not None) == c.is_holiday:
+        return None
+    return f"{c.when} is {name}" if name else f"{c.when} isn't a public holiday"
 
 
 async def _check_health(c: HealthCondition, now: datetime, tz: ZoneInfo, owner_id) -> str | None:

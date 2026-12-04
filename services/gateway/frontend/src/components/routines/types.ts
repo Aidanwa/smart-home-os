@@ -67,7 +67,22 @@ export interface PresenceTrigger {
   fire_on_start: boolean;
 }
 
-export type Trigger = TimeTrigger | SunTrigger | DeviceTrigger | RoomTrigger | PresenceTrigger;
+/** Whether all-day events count for a calendar trigger or condition. */
+export type CalendarAllDay = 'include' | 'exclude' | 'only';
+
+/** A set time before/after the start or end of each matching event in the owner's own calendar
+ *  (scheduler/schema.py CalendarTrigger). calendar: an id or name, null = all. match: text in the title. */
+export interface CalendarTrigger {
+  id: string;
+  type: 'calendar';
+  edge: 'start' | 'end';
+  offset_min: number;  // negative = before
+  calendar: string | null;
+  match: string | null;
+  all_day: CalendarAllDay;
+}
+
+export type Trigger = TimeTrigger | SunTrigger | DeviceTrigger | RoomTrigger | PresenceTrigger | CalendarTrigger;
 
 export type LeafCondition =
   | { type: 'time_window'; after: string; before: string }
@@ -80,7 +95,11 @@ export type LeafCondition =
   | { type: 'presence'; who: PresenceWho; state: 'home' | 'away'; for_s: number | null }
   /** The routine owner's own health data (scheduler/schema.py HealthCondition). value null = their goal
    *  (only for measures in HEALTH_MEASURE_GOAL). Only the owner may add or change one. */
-  | { type: 'health'; measure: HealthMeasure; op: ConditionOp; value: number | null };
+  | { type: 'health'; measure: HealthMeasure; op: ConditionOp; value: number | null }
+  /** The owner's own calendar has (or hasn't) a matching event now / today / tomorrow. Only the owner may add or change one. */
+  | { type: 'calendar'; when: 'now' | 'today' | 'tomorrow'; has: boolean; calendar: string | null; match: string | null; all_day: CalendarAllDay }
+  /** Today/tomorrow is (or isn't) a public holiday (offline list). country: ISO code; subdiv: state/region or null. */
+  | { type: 'holiday'; when: 'today' | 'tomorrow'; is_holiday: boolean; country: string; subdiv: string | null };
 
 export type HealthMeasure = 'journal_words_today' | 'checkins_today' | 'workouts_this_week' | 'outside_minutes_today'
   | 'steps_today' | 'caffeine_mg_today' | 'alcohol_drinks_today' | 'weighins_today' | 'open_tasks_today' | 'recap_has_data' | 'water_glasses_today';
@@ -329,6 +348,42 @@ export interface DescribeCtx {
   people?: PersonOption[];
   /** False when this account can't see the whole household (no anyone/everyone in pickers). */
   householdVisible?: boolean;
+  /** The owner's calendars (Settings → Connections → Calendar), for calendar triggers and conditions. */
+  calendars?: CalendarOption[];
+}
+
+export interface CalendarOption { id: string; name: string }
+
+function calendarName(calendars: CalendarOption[] | undefined, id: string | null): string {
+  if (id === null) return 'any calendar';
+  return calendars?.find(c => c.id === id || c.name.toLowerCase() === id.toLowerCase())?.name ?? id;
+}
+
+/** "Events with “gym” in Personal" / "All-day events" */
+function describeEvents(c: { calendar: string | null; match: string | null; all_day: CalendarAllDay }, calendars?: CalendarOption[]): string {
+  const kind = c.all_day === 'only' ? 'all-day events' : 'events';
+  const text = c.match ? ` with “${c.match}”` : '';
+  const where = c.calendar !== null ? ` in ${calendarName(calendars, c.calendar)}` : '';
+  return `${kind}${text}${where}`;
+}
+
+export function describeCalendarTrigger(t: CalendarTrigger, calendars?: CalendarOption[]): string {
+  const m = Math.abs(t.offset_min);
+  const amount = m >= 60 && m % 60 === 0 ? `${m / 60} h` : `${m} min`;
+  const when = t.offset_min === 0 ? `When ${t.edge === 'start' ? 'starting' : 'ending'}` : `${amount} ${t.offset_min < 0 ? 'before' : 'after'} the ${t.edge}`;
+  const what = describeEvents(t, calendars);
+  return t.offset_min === 0 ? `${when}: ${what}` : `${when} of ${what}`;
+}
+
+export function describeCalendarCondition(c: Extract<LeafCondition, { type: 'calendar' }>, calendars?: CalendarOption[]): string {
+  const what = describeEvents(c, calendars);
+  const when = c.when === 'now' ? 'right now' : c.when;
+  return c.has ? `There are ${what} ${when}` : `No ${what} ${when}`;
+}
+
+export function describeHolidayCondition(c: Extract<LeafCondition, { type: 'holiday' }>): string {
+  const where = c.subdiv ? `${c.country}-${c.subdiv}` : c.country;
+  return `${c.when === 'today' ? 'Today' : 'Tomorrow'} ${c.is_holiday ? 'is' : 'isn’t'} a public holiday (${where})`;
 }
 
 /** "Someone comes home", "Everyone has left", "Aidan comes home". */
@@ -410,6 +465,7 @@ export function describeTrigger(t: Trigger, ctx?: DescribeCtx): string {
     const days = t.days ? ` (${describeDays(t.days)})` : '';
     return `${t.event === 'sunrise' ? 'Sunrise' : 'Sunset'}${off}${days}`;
   }
+  if (t.type === 'calendar') return describeCalendarTrigger(t, ctx?.calendars);
   const held = t.for_s ? ` for ${formatDuration(t.for_s)}` : '';
   if (t.type === 'room') return `When ${roomName(ctx?.rooms, t.room)} is ${t.state}${held}`;
   if (t.type === 'presence') {

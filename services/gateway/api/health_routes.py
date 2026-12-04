@@ -993,7 +993,7 @@ async def list_photos(caller: Caller = Depends(app_only), db: AsyncSession = Dep
 
 @router.post("/photos", status_code=201)
 async def upload_photo(request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db),
-                       angle: Literal["front", "side", "back", "other"] | None = None,
+                       angle: Literal["front", "side", "back", "legs", "other"] | None = None,
                        taken_at: datetime | None = None, weighin_id: uuid.UUID | None = None):
     """The body is the image itself (JPEG or PNG, Content-Type image/...). Metadata such as
     location is removed before it's saved."""

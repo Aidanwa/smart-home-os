@@ -23,8 +23,9 @@ from scheduler import alerts, runner, store
 from scheduler.actions import CallResult
 from scheduler.matching import compare, device_reading, failing_condition, released
 from core.rooms import ROOM_PREFIX
-from scheduler.schema import (EVENT_ATTRIBUTES, DeviceTrigger, PresenceCondition, PresenceTrigger, RoomTrigger,
-                              RoutineSpec, SunTrigger, TimeTrigger, leaf_conditions)
+from scheduler.schema import (EVENT_ATTRIBUTES, CalendarTrigger, DeviceTrigger, PresenceCondition, PresenceTrigger,
+                              RoomTrigger, RoutineSpec, SunTrigger, TimeTrigger, leaf_conditions)
+from scheduler.calendar_watch import LOOKBACK as CALENDAR_LOOKBACK, CalendarWatch
 from core import presence
 from core.presence import PRESENCE_PREFIX
 from scheduler.timing import Location, is_scheduled, next_fire, prev_fire, upcoming
@@ -61,6 +62,8 @@ def describe_trigger(trig) -> str:
         return f"room {trig.room} {trig.state}"
     if isinstance(trig, PresenceTrigger):
         return presence.describe(trig.who, trig.state)
+    if isinstance(trig, CalendarTrigger):
+        return f"calendar event {trig.edge}" + (f" {trig.offset_min:+d} min" if trig.offset_min else "")
     return f"{trig.attribute} {trig.op} {trig.value}"
 
 
@@ -124,6 +127,11 @@ class Scheduler:
         self._lock_conn = None
         self._stopping = False
         self._last_prune_date = None
+        # Calendar triggers (scheduler/calendar_watch.py): fires already handled, and up to when.
+        self.calendar = CalendarWatch()
+        self._cal_since: datetime | None = None
+        self._cal_done: dict[tuple, datetime] = {}
+        self._cal_next_fire: datetime | None = None
 
     # ------------------------------------------------------------ lifecycle
 
@@ -255,6 +263,12 @@ class Scheduler:
         else:
             self._ingest(row)
             await self._seed(routine_id)
+        self.calendar.request_refresh()  # it may have gained or lost a calendar trigger
+        self._wake.set()
+
+    def calendar_changed(self):
+        """The hub changed someone's calendar: read it again now, not at the next 2-minute refresh."""
+        self.calendar.request_refresh()
         self._wake.set()
 
     async def reload_all(self):
@@ -268,6 +282,7 @@ class Scheduler:
             self._ingest(row)
         for rid in list(self._routines):
             await self._seed(rid)
+        self.calendar.request_refresh()
         self._wake.set()
 
     # ------------------------------------------------------------ queries for the API
@@ -415,7 +430,8 @@ class Scheduler:
         task.add_done_callback(self._bg.discard)
         return task
 
-    async def _fire_scheduled(self, r: LoadedRoutine, trig, scheduled_for: datetime, now: datetime):
+    async def _fire_scheduled(self, r: LoadedRoutine, trig, scheduled_for: datetime, now: datetime,
+                              detail: dict | None = None):
         late = (now - scheduled_for).total_seconds()
         if late > max(r.spec.grace_minutes * 60, MIN_LATE_SLACK):
             logger.warning(f"Routine '{r.name}' missed its {describe_trigger(trig)} run "
@@ -423,14 +439,15 @@ class Scheduler:
             run_id = await store.create_run(
                 routine_id=r.id, trigger_id=trig.id, trigger_type=trig.type, scheduled_for=scheduled_for,
                 started_at=now, finished_at=now, status="missed", late_seconds=int(late),
-                trigger_detail={"reason": f"{int(late)}s late, beyond the {r.spec.grace_minutes} min grace window"},
+                trigger_detail={**(detail or {}),
+                                "reason": f"{int(late)}s late, beyond the {r.spec.grace_minutes} min grace window"},
             )
             if run_id:
                 await store.set_last_run(r.id, now, "missed")
                 self.bus.broadcast({"type": "routine_run", "routine_id": str(r.id), "run_id": str(run_id), "status": "missed"})
                 alerts.run_finished(r.owner_id, r.id, r.name, "missed")
             return
-        res = await self._try_start(r, trig.type, trig.id, scheduled_for, int(late) if late >= 5 else None)
+        res = await self._try_start(r, trig.type, trig.id, scheduled_for, int(late) if late >= 5 else None, detail)
         if res.task is not None:
             res.task.add_done_callback(lambda t, rid=r.id: self._spawn(self._delete_if_done(rid, t)))
         elif res.expected:  # skipped by its conditions: that occurrence is over too
@@ -596,6 +613,41 @@ class Scheduler:
         if removed:
             logger.info(f"Pruned {removed} old routine run(s)")
 
+    async def _calendar_tick(self, now: datetime):
+        """Fire calendar triggers whose time has come since the last tick. The first tick after a
+        start looks back CALENDAR_LOOKBACK, like the catch-up of time triggers (missed or late)."""
+        owners = {str(r.owner_id) for r in self._routines.values()
+                  if r.spec.enabled and r.owner_id and any(isinstance(t, CalendarTrigger) for t in r.spec.triggers)}
+        startup = self._cal_since is None
+        since = now - CALENDAR_LOOKBACK if startup else self._cal_since
+        self._cal_since = now
+        if not owners:
+            self._cal_next_fire = None
+            return
+        if self.calendar.due_refresh(now):
+            await self.calendar.refresh(owners, now, self.tz)
+        soonest = None
+        for r in list(self._routines.values()):
+            if not r.spec.enabled or not r.owner_id:
+                continue
+            for trig in r.spec.triggers:
+                if not isinstance(trig, CalendarTrigger):
+                    continue
+                for at, detail in self.calendar.fires(str(r.owner_id), trig, self.tz):
+                    if at > now:
+                        soonest = at if soonest is None else min(soonest, at)
+                        continue
+                    key = (r.id, trig.id, at)
+                    if at <= since or at < r.updated_at or key in self._cal_done:
+                        continue
+                    self._cal_done[key] = now
+                    if (startup or (now - at).total_seconds() > MIN_LATE_SLACK)                             and await store.occurrence_recorded(r.id, trig.id, at):
+                        continue
+                    await self._fire_scheduled(r, trig, at, now, detail)
+        self._cal_next_fire = soonest
+        for key in [k for k, t in self._cal_done.items() if now - t > timedelta(days=3)]:
+            del self._cal_done[key]
+
     async def _time_loop(self):
         await self._wait_for_mqtt()
         try:
@@ -625,8 +677,10 @@ class Scheduler:
                     await self._fire_scheduled(r, trig, t, now)
 
                 await self._maybe_prune(now)
+                await self._calendar_tick(now)
 
-                soonest = min(self._next.values(), default=None)
+                soonest = min([*self._next.values(), *(t for t in (self._cal_next_fire, self.calendar.next_refresh()) if t)],
+                              default=None)
                 timeout = MAX_SLEEP if soonest is None else min(MAX_SLEEP, max(0.0, (soonest - _utcnow()).total_seconds()))
                 try:
                     await asyncio.wait_for(self._wake.wait(), timeout=timeout)
