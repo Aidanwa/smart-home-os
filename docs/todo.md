@@ -108,7 +108,9 @@ The gateway records readings, changes, gaps and causes (CLAUDE.md, "History"), b
 ### Connections
 
 - NWS active weather alerts → push to everyone (the home profile already stores the NWS grid).
-- Calendar: self-hosted Radicale (CalDAV) behind the gateway, synced with the iPhone, with assistant tools, birthdays and routine triggers/conditions. Plan: [calendar.md](calendar.md).
+- Calendar (phases 1–4 built: Radicale synced with the iPhone, assistant tools, birthdays, routine triggers/conditions). Still open, details under "Later" in [calendar.md](calendar.md):
+  - **A Calendar tab**: an agenda list first, perhaps a "Today" strip on Home.
+  - **A household calendar**: one calendar the whole household shares (Radicale's `[sharing]` or a linked collection, `from_file` rights, a `calendar` member permission). Decide whether it's wanted first.
 - Wake-on-LAN: "turn on my PC" from the agent or a routine.
 - Pi-hole (already on the Pi): "pause ad blocking for 5 minutes" as an agent tool, plus blocked-query stats.
 
