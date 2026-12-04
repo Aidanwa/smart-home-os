@@ -6,7 +6,7 @@ import { BarChart, ChartCard, LineChart } from './charts';
 import { movingAverage, SERIES, type Point } from './chartUtil';
 
 const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']] as const;
-const METRICS = ['weight', 'body_fat', 'muscle_mass', 'steps', 'walking_distance', 'flights', 'caffeine', 'alcohol', 'water',
+const METRICS = ['weight', 'body_fat', 'fat_free_mass', 'muscle_mass','steps', 'walking_distance', 'flights', 'caffeine', 'alcohol', 'water',
   'mood', 'energy', 'stress', 'time_outside', 'screen_time', 'sleep'];
 const fmtHours = (h: number) => { const m = Math.round(h * 60); return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} m`; };
 
@@ -71,7 +71,25 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
 
   const weightDays = series(d, days, 'weight', 'day', 'avg', v => kgTo(v, units.weight));
   const weightAvg = movingAverage(weightDays, 7);
-  const fatPts = series(d, days, 'body_fat', range <= 30 ? 'week' : 'month', 'avg');
+  const compGrain: Grain = range <= 30 ? 'week' : 'month';
+  const fatPts = series(d, days, 'body_fat', compGrain, 'avg');
+  // Fat and lean mass from the same weigh-in's body fat % and fat-free mass (not the day's weight,
+  // which could be a different weigh-in): fat = lean × bf / (100 − bf).
+  const mass: Daily = {};
+  for (const x of days) {
+    const bf = d[x]?.body_fat, ffm = d[x]?.fat_free_mass;
+    if (bf !== undefined && ffm !== undefined && bf < 100) mass[x] = { fat: ffm * bf / (100 - bf), lean: ffm };
+  }
+  const fatMass = series(mass, days, 'fat', compGrain, 'avg', v => kgTo(v, units.weight));
+  const leanMass = series(mass, days, 'lean', compGrain, 'avg', v => kgTo(v, units.weight));
+  const change = (pts: Point[]) => {
+    const vals = pts.map(p => p.value).filter((v): v is number => v !== null);
+    if (vals.length < 2) return null;
+    const c = vals[vals.length - 1] - vals[0];
+    return `${c > 0 ? '+' : c < 0 ? '−' : '±'}${round(Math.abs(c), 1)} ${units.weight}`;
+  };
+  const fatChange = change(fatMass), leanChange = change(leanMass);
+  const fmtW = (v: number) => `${round(v, 1)} ${units.weight}`;
   const steps = series(d, days, 'steps', grain, 'perDay');
   const outside = series(d, days, 'time_outside', grain, 'perDay');
   const sleep = series(d, days, 'sleep', grain, 'avg', v => v / 60);  // nights with data only: a missing night isn't 0
@@ -119,6 +137,21 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
             <ChartCard title="Body fat (%)" subtitle={`${range <= 30 ? 'Weekly' : 'Monthly'} average. The scale estimates it, so daily values jump around.`}
               table={table(fatPts, v => `${round(v, 1)}%`)}>
               <LineChart label="Body fat" fmt={v => `${round(v, 1)}%`} series={[{ name: 'Body fat', color: SERIES[0], points: fatPts }]} />
+            </ChartCard>
+          )}
+          {Object.keys(mass).length > 0 && (
+            <ChartCard title={`Fat and lean mass (${units.weight})`}
+              subtitle={`${compGrain === 'week' ? 'Weekly' : 'Monthly'} average, estimated by the scale. Lean is everything that isn't fat: muscle, water, bone and organs.`
+                + (fatChange && leanChange ? ` Over this range: fat ${fatChange}, lean ${leanChange}.` : '')}
+              table={{
+                head: [compGrain === 'week' ? 'Week of' : 'Month', 'Fat', 'Lean'],
+                rows: fatMass.map((p, i) => [p.date, p.value, leanMass[i]?.value] as const)
+                  .filter(([, f]) => f !== null).map(([date, f, l]) => [date, fmtW(f!), l == null ? '–' : fmtW(l)]).reverse(),
+              }}>
+              <p className="text-xs text-neutral-400 mb-1">Fat mass</p>
+              <LineChart label="Fat mass" fmt={fmtW} series={[{ name: 'Fat', color: SERIES[1], points: fatMass }]} />
+              <p className="text-xs text-neutral-400 mt-3 mb-1">Lean mass</p>
+              <LineChart label="Lean mass" fmt={fmtW} series={[{ name: 'Lean', color: SERIES[2], points: leanMass }]} />
             </ChartCard>
           )}
           {has('steps') && (
