@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
-  Bell, BellPlus, Check, CheckCircle2, Circle, CircleDashed, Dumbbell, Flame, NotebookPen, Scale, Trash2, X,
+  Bell, BellPlus, Check, CheckCircle2, ChevronDown, ChevronUp, Circle, CircleDashed, Dumbbell, Flame, NotebookPen, Scale, Trash2, X,
 } from 'lucide-react';
 import { useUnits, fmtWeight, kgTo, round } from '../../lib/units';
 import {
-  card, dayLabel, getJSON, HEALTH_CHANGED, healthChanged, primaryBtn, quietBtn, sectionTitle, send,
+  card, dayLabel, getJSON, HEALTH_CHANGED, healthChanged, sectionTitle, send,
   type DayStatus, type Drink, type Profile, type Sample, type TaskStatus, type TodayStatus,
 } from './api';
 import { Celebration } from './Celebration';
@@ -16,6 +16,8 @@ import { Sparkline } from './charts';
 import { SERIES } from './chartUtil';
 
 const CELEBRATED = 'health-celebrated-day';
+const TASKS_OPEN = 'health-tasks-open-day';  // the day the done tasks card was opened again
+const LOG_SHOWN = 3;
 
 // The weight card: the scale's estimates for the latest weigh-in.
 const BODY = ['weight', 'body_fat', 'muscle_mass', 'bone_mass', 'body_water'] as const;
@@ -43,6 +45,8 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
   const [celebrate, setCelebrate] = useState(false);
   const [checkin, setCheckin] = useState(false);
   const [dayOpen, setDayOpen] = useState<string | null>(null);
+  const [tasksOpenDay, setTasksOpenDay] = useState(() => localStorage.getItem(TASKS_OPEN));
+  const [logAll, setLogAll] = useState(false);
 
   const load = useCallback(async () => {
     const st = await getJSON<TodayStatus>('/api/health/today?days=7', 'load today');
@@ -116,7 +120,10 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
     return <div className="space-y-3" aria-busy="true">{[0, 1, 2].map(i => <div key={i} className="h-28 rounded-2xl bg-neutral-900/60 animate-pulse" />)}</div>;
   }
 
-  const tasks = status.tasks.filter(t => t.status !== 'off');
+  // Open tasks you can act on here (a button) first, then other open ones, then the done ones.
+  const rank = (t: TodayStatus['tasks'][number]) => (t.status === 'done' ? 2 : ['workout', 'journal', 'checkin'].includes(t.key) ? 0 : 1);
+  const tasks = status.tasks.filter(t => t.status !== 'off').map((t, i) => ({ t, i }))
+    .sort((a, b) => rank(a.t) - rank(b.t) || a.i - b.i).map(x => x.t);
   const done = tasks.filter(t => t.status === 'done').length;
   const wvals = weights.map(w => (w.weight === undefined ? null : kgTo(w.weight, units.weight)));
   const latestIdx = [...weights.keys()].reverse().find(i => weights[i].weight !== undefined);
@@ -138,31 +145,54 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
     return { w, parts, water: latest.body_water };
   })() : null;
   const weighIns = wvals.filter(v => v !== null).length;
+  const tasksCollapsed = status.all_done && tasksOpenDay !== status.date;
+  const openTasks = (open: boolean) => {
+    if (open) localStorage.setItem(TASKS_OPEN, status.date); else localStorage.removeItem(TASKS_OPEN);
+    setTasksOpenDay(open ? status.date : null);
+  };
   const logRows = samples.filter(s => !s.deleted && s.metric !== 'time_outside' && s.metric !== 'rest_day' && (!s.weighin_id || s.metric === 'weight'));
 
   return (
     <div className="space-y-4">
       <RecapCard go={go} />
-      {unclaimed.map(u => (
-        <div key={u.id} className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-2xl border border-blue-900/60 bg-blue-950/30 p-4">
-          <Scale size={20} className="text-blue-300 shrink-0" />
-          <p className="flex-1 text-sm text-neutral-200">
-            A weigh-in at <span className="font-medium">{timeOf(u.measured_at)}</span>{' '}
-            {new Date(u.measured_at).toDateString() !== new Date().toDateString() ? `on ${new Date(u.measured_at).toLocaleDateString(undefined, { weekday: 'long' })} ` : ''}
-            didn’t match anyone. Was it you?
-          </p>
-          <div className="flex gap-2">
-            <button type="button" className={quietBtn} onClick={() => claim(u.id, false)}>Not me</button>
-            <button type="button" className={primaryBtn} onClick={() => claim(u.id, true)}>Mine</button>
+      {unclaimed.map(u => {
+        const other = new Date(u.measured_at).toDateString() !== new Date().toDateString();
+        return (
+          <div key={u.id} className="flex items-center gap-3 rounded-2xl border border-blue-900/60 bg-blue-950/30 px-4 py-2.5">
+            <Scale size={18} className="text-blue-300 shrink-0" />
+            <p className="flex-1 min-w-0 text-sm text-neutral-200 leading-snug">
+              Unmatched weigh-in · <span className="font-medium tabular-nums">{timeOf(u.measured_at)}</span>
+              {other && ` ${new Date(u.measured_at).toLocaleDateString(undefined, { weekday: 'short' })}`}. Yours?
+            </p>
+            <button type="button" onClick={() => claim(u.id, false)}
+              className="shrink-0 min-h-9 px-2.5 rounded-lg text-xs font-medium text-neutral-300 hover:bg-neutral-800">Not me</button>
+            <button type="button" onClick={() => claim(u.id, true)}
+              className="shrink-0 min-h-9 px-3 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white">Mine</button>
           </div>
-        </div>
-      ))}
+        );
+      })}
 
-      {/* Two columns on wide screens: tasks on the left, logging and the day's numbers on the right. */}
-      <div className="grid gap-4 lg:grid-cols-2 items-start">
-      <div className="space-y-4">
-      {/* Daily tasks */}
-      <section className={card}>
+      {/* Phones: tasks, the log buttons, weight, today's log (order-*). Wide screens: two columns,
+          what you check (tasks, weight) on the left, what you tap and what it logged on the right.
+          The column wrappers are display: contents on phones, so order works across them. */}
+      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-2 lg:items-start">
+      <div className="contents lg:flex lg:flex-col lg:gap-4">
+      {/* Daily tasks: once all are done, a thin bar until opened again (for that day) */}
+      {tasksCollapsed ? (
+        <button type="button" onClick={() => openTasks(true)} aria-expanded={false}
+          className="order-1 w-full flex items-center gap-3 rounded-2xl border border-emerald-900/50 bg-emerald-500/10 px-4 py-3 text-left hover:bg-emerald-500/15">
+          <CheckCircle2 size={18} className="text-emerald-300 shrink-0" />
+          <span className="flex-1 min-w-0 text-sm font-medium text-emerald-200 truncate">All done today</span>
+          <span className="text-xs text-emerald-300/70 tabular-nums">{done} of {tasks.length}</span>
+          {status.streak > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/10 px-2 py-0.5 text-xs font-medium text-orange-300">
+              <Flame size={13} /> {status.streak}
+            </span>
+          )}
+          <ChevronDown size={16} className="text-emerald-300/70 shrink-0" />
+        </button>
+      ) : (
+      <section className={`${card} order-1`}>
         <div className="flex items-center justify-between gap-3">
           <h2 className={sectionTitle}>Today · {done} of {tasks.length}</h2>
           <div className="flex items-center gap-1">
@@ -179,6 +209,12 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
               <span className="inline-flex items-center gap-1 rounded-full bg-orange-500/10 px-2.5 py-1 text-xs font-medium text-orange-300">
                 <Flame size={14} /> {status.streak} day{status.streak === 1 ? '' : 's'}
               </span>
+            )}
+            {status.all_done && (
+              <button type="button" onClick={() => openTasks(false)} aria-label="Minimize today’s tasks" aria-expanded
+                className="size-9 -mr-2 rounded-lg flex items-center justify-center text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800">
+                <ChevronUp size={16} />
+              </button>
             )}
           </div>
         </div>
@@ -278,28 +314,11 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
           </p>
         ) : null}
       </section>
-      </div>
-
-      <div className="space-y-4">
-      {/* Quick logs */}
-      <section>
-        <h2 className={`${sectionTitle} mb-2 px-1`}>Log</h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2">
-          <DrinkButton kind="caffeine" drinks={drinks} today={total('caffeine')} onDrinks={setDrinks} />
-          <DrinkButton kind="alcohol" drinks={drinks} today={total('alcohol')} onDrinks={setDrinks} />
-          <DrinkButton kind="water" drinks={drinks} today={total('water')} onDrinks={setDrinks} />
-          <DrinkButton kind="creatine" drinks={drinks} today={total('creatine')} onDrinks={setDrinks} />
-        </div>
-        <div className="mt-2 grid grid-cols-3 gap-2">
-          <QuickTile icon={<CheckinIcon size={20} className="text-sky-300" />} text="Check-in" onClick={() => setCheckin(true)} />
-          <QuickTile icon={<Dumbbell size={20} className="text-emerald-300" />} text="Workout" onClick={() => go('workouts/new')} />
-          <QuickTile icon={<NotebookPen size={20} className="text-violet-300" />} text="Journal" onClick={() => go('journal')} />
-        </div>
-      </section>
+      )}
 
       {/* Weight */}
       {latestIdx !== undefined && (
-        <section className={card}>
+        <section className={`${card} order-3`}>
           <div className="flex items-start justify-between gap-4">
             <div>
               <h2 className={sectionTitle}>Weight</h2>
@@ -342,13 +361,31 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
           )}
         </section>
       )}
+      </div>
+
+      <div className="contents lg:flex lg:flex-col lg:gap-4">
+      {/* Quick logs */}
+      <section className="order-2">
+        <h2 className={`${sectionTitle} mb-2 px-1`}>Log</h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2">
+          <DrinkButton kind="caffeine" drinks={drinks} today={total('caffeine')} onDrinks={setDrinks} />
+          <DrinkButton kind="alcohol" drinks={drinks} today={total('alcohol')} onDrinks={setDrinks} />
+          <DrinkButton kind="water" drinks={drinks} today={total('water')} onDrinks={setDrinks} />
+          <DrinkButton kind="creatine" drinks={drinks} today={total('creatine')} onDrinks={setDrinks} />
+        </div>
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          <QuickTile icon={<CheckinIcon size={20} className="text-sky-300" />} text="Check-in" onClick={() => setCheckin(true)} />
+          <QuickTile icon={<Dumbbell size={20} className="text-emerald-300" />} text="Workout" onClick={() => go('workouts/new')} />
+          <QuickTile icon={<NotebookPen size={20} className="text-violet-300" />} text="Journal" onClick={() => go('journal')} />
+        </div>
+      </section>
 
       {/* Today's log */}
-      <section className={card}>
-        <h2 className={sectionTitle}>Today’s log</h2>
+      <section className={`${card} order-4`}>
+        <h2 className={sectionTitle}>Today’s log{logRows.length > LOG_SHOWN ? ` · ${logRows.length}` : ''}</h2>
         {logRows.length === 0 ? <p className="mt-2 text-sm text-neutral-500">Nothing logged yet today.</p> : (
           <ul className="mt-2 divide-y divide-neutral-800/70">
-            {logRows.map(s => (
+            {(logAll ? logRows : logRows.slice(0, LOG_SHOWN)).map(s => (
               <li key={s.id} className="flex items-center gap-3 py-2.5">
                 <span className="w-14 shrink-0 text-xs text-neutral-500 tabular-nums">{timeOf(s.start)}</span>
                 <span className="flex-1 min-w-0 text-sm text-neutral-200 truncate">
@@ -364,6 +401,12 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
               </li>
             ))}
           </ul>
+        )}
+        {logRows.length > LOG_SHOWN && (
+          <button type="button" onClick={() => setLogAll(a => !a)} aria-expanded={logAll}
+            className="mt-1 w-full min-h-9 rounded-lg text-xs font-medium text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800 flex items-center justify-center gap-1">
+            {logAll ? <>Show fewer <ChevronUp size={14} /></> : <>Show all {logRows.length} <ChevronDown size={14} /></>}
+          </button>
         )}
       </section>
 

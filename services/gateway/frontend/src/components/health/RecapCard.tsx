@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CalendarRange, X } from 'lucide-react';
-import { quietBtn } from './api';
+import { CalendarRange, ChevronRight, X } from 'lucide-react';
 import { DISMISSED_KEY, recapCardTime, weekLabel, type Recap } from './recap';
 
 /** The week's recap on Today, from Sunday 6 pm through Tuesday, until dismissed (per week, per device).
@@ -25,15 +24,20 @@ export function RecapCard({ go }: { go: (path: string) => void }) {
     setDismissed(r.week);
   };
 
+  // One row: the headline is the news, the whole row opens the week.
   return (
-    <section className="relative rounded-2xl border border-violet-900/60 bg-violet-950/25 p-4 sm:p-5">
+    <section className="flex items-center rounded-2xl border border-violet-900/60 bg-violet-950/25">
+      <button type="button" onClick={() => go(`recap/${r.week}`)}
+        className="flex-1 min-w-0 flex items-center gap-3 pl-4 pr-1 py-2.5 text-left rounded-l-2xl hover:bg-violet-900/20">
+        <CalendarRange size={18} className="text-violet-300 shrink-0" />
+        <span className="min-w-0">
+          <span className="block text-[11px] font-semibold uppercase tracking-wider text-violet-300">Your week · {weekLabel(r.week, r.end)}</span>
+          <span className="block text-sm text-neutral-100 leading-snug line-clamp-2">{r.headline}</span>
+        </span>
+        <ChevronRight size={16} className="text-violet-300/70 shrink-0 ml-auto" />
+      </button>
       <button type="button" aria-label="Dismiss the recap" onClick={dismiss}
-        className="absolute top-2 right-2 size-10 flex items-center justify-center rounded-lg text-neutral-500 hover:text-white hover:bg-neutral-800/60"><X size={16} /></button>
-      <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-violet-300">
-        <CalendarRange size={14} /> Your week · {weekLabel(r.week, r.end)}
-      </p>
-      <p className="mt-2 pr-8 text-base text-neutral-100 leading-snug">{r.headline}</p>
-      <button type="button" className={`${quietBtn} mt-3`} onClick={() => go(`recap/${r.week}`)}>See the week</button>
+        className="shrink-0 size-10 mr-1 flex items-center justify-center rounded-lg text-neutral-500 hover:text-white hover:bg-neutral-800/60"><X size={16} /></button>
     </section>
   );
 }
