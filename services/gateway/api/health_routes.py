@@ -340,14 +340,14 @@ async def today_status(request: Request, caller: Caller = Depends(app_only), db:
 
 
 @router.put("/rest-day")
-async def mark_rest_day(request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+async def mark_rest_day(request: Request, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
     """Mark today a rest day: the workout task counts as done. Only today: a day that ended with
-    neither a workout nor a rest day was skipped."""
+    neither a workout nor a rest day was skipped. The assistant may too (health_log)."""
     tz, now = _tz(request), utcnow()
     today = local_day(now, tz)
     await _clear_rest_day(db, caller.id, today)
     db.add(HealthSample(user_id=caller.id, metric="rest_day", start_at=now, value=1.0, label="Rest day",
-                        source="app", tz=tz.key, local_date=today))
+                        source=caller.via, tz=tz.key, local_date=today))
     await db.commit()
     return {"date": today.isoformat(), "rest_day": True}
 
@@ -629,8 +629,8 @@ async def not_me(reading_id: uuid.UUID, request: Request, caller: Caller = Depen
 
 class ExerciseIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    kind: Literal["strength", "cardio"] = "strength"
-    category: Literal["push", "pull", "legs", "core", "full_body", "cardio"] | None = None
+    kind: Literal["strength", "cardio", "sport"] = "strength"
+    category: Literal["push", "pull", "legs", "core", "full_body", "cardio", "sport"] | None = None
     equipment: Literal["barbell", "dumbbell", "machine", "cable", "bodyweight", "kettlebell", "band", "other"] | None = None
     primary_muscles: list[str] = Field(default_factory=list, max_length=10)
     secondary_muscles: list[str] = Field(default_factory=list, max_length=10)
@@ -652,15 +652,19 @@ def _exercise_out(e: HealthExercise) -> dict:
 
 
 async def _exercises(db: AsyncSession, user_id: uuid.UUID) -> list[HealthExercise]:
-    """This person's list, with the defaults copied in the first time."""
-    rows = (await db.scalars(select(HealthExercise).where(HealthExercise.user_id == user_id))).all()
-    if rows:
-        return list(rows)
-    rows = [HealthExercise(user_id=user_id, builtin_key=k, name=n, kind=kind, category=cat, equipment=eq,
-                           primary_muscles=pm, secondary_muscles=sm) for k, n, kind, cat, eq, pm, sm in DEFAULTS]
-    db.add_all(rows)
-    await db.flush()  # the caller commits
-    return rows
+    """This person's list, with any defaults they don't have yet copied in (all of them the first
+    time; built-ins added later, like the sports, on their next visit). A built-in they renamed is
+    matched by its key; one whose name they already use for their own exercise is skipped."""
+    rows = list((await db.scalars(select(HealthExercise).where(HealthExercise.user_id == user_id))).all())
+    keys = {e.builtin_key for e in rows if e.builtin_key}
+    names = {e.name.lower() for e in rows}
+    new = [HealthExercise(user_id=user_id, builtin_key=k, name=n, kind=kind, category=cat, equipment=eq,
+                          primary_muscles=pm, secondary_muscles=sm)
+           for k, n, kind, cat, eq, pm, sm in DEFAULTS if k not in keys and n.lower() not in names]
+    if new:
+        db.add_all(new)
+        await db.flush()  # the caller commits
+    return rows + new
 
 
 @router.get("/exercises")
@@ -719,6 +723,10 @@ async def exercise_history(exercise_id: uuid.UUID, caller: Caller = Depends(read
 @router.delete("/exercises/{exercise_id}", status_code=204)
 async def delete_exercise(exercise_id: uuid.UUID, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
     e = await _own_exercise(db, caller, exercise_id)
+    if e.builtin_key:  # deleting would copy it in again next time (_exercises): hide it instead
+        e.hidden = True
+        await db.commit()
+        return
     used = await db.scalar(select(func.count()).select_from(HealthWorkoutEntry).where(HealthWorkoutEntry.exercise_id == e.id))
     if used:
         raise HTTPException(409, "That exercise is in your workouts; hide it instead.")
@@ -745,8 +753,8 @@ class EntryIn(BaseModel):
     exercise_id: uuid.UUID | None = None
     exercise: str | None = Field(None, min_length=1, max_length=100)  # a name from your list
     # Only when `exercise` isn't in your list yet: it's added with these.
-    new_kind: Literal["strength", "cardio"] | None = None
-    new_category: Literal["push", "pull", "legs", "core", "full_body", "cardio"] | None = None
+    new_kind: Literal["strength", "cardio", "sport"] | None = None
+    new_category: Literal["push", "pull", "legs", "core", "full_body", "cardio", "sport"] | None = None
     effort: int | None = Field(None, ge=1, le=10)
     sets: list[SetIn] = Field(default_factory=list, max_length=50)
     scheme: SchemeIn | None = None
@@ -781,8 +789,9 @@ async def _resolve_exercise(db: AsyncSession, caller: Caller, entry: EntryIn, mi
     if entry.new_kind is None:
         raise HTTPException(422, f"{name!r} isn't in your exercise list. Pick one from it, or give new_kind (and "
                                  "new_category) to add it.")
-    e = HealthExercise(user_id=caller.id, name=name, kind=entry.new_kind,
-                       category=entry.new_category or ("cardio" if entry.new_kind == "cardio" else None))
+    category = (entry.new_kind if entry.new_kind != "strength"
+                else entry.new_category if entry.new_category not in ("cardio", "sport") else None)
+    e = HealthExercise(user_id=caller.id, name=name, kind=entry.new_kind, category=category)
     db.add(e)
     await db.flush()
     mine.append(e)
@@ -804,8 +813,11 @@ async def _fill_workout(db: AsyncSession, caller: Caller, w: HealthWorkout, body
     mine = await _exercises(db, caller.id)
     for pos, entry in enumerate(body.entries):
         ex = await _resolve_exercise(db, caller, entry, mine)
+        if ex.kind == "sport" and not entry.duration_s:
+            raise HTTPException(422, f"{ex.name}: give how long it lasted (duration_s).")
         row = HealthWorkoutEntry(workout_id=w.id, exercise_id=ex.id, position=pos, effort=entry.effort,
-                                 distance_m=entry.distance_m, duration_s=entry.duration_s, notes=entry.notes)
+                                 distance_m=None if ex.kind == "sport" else entry.distance_m,
+                                 duration_s=entry.duration_s, notes=entry.notes)
         db.add(row)
         await db.flush()
         sets = entry.sets or ([SetIn(reps=entry.scheme.reps, weight_kg=entry.scheme.weight_kg)] * entry.scheme.sets

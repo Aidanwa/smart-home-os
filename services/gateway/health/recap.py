@@ -79,17 +79,33 @@ async def _records(db: AsyncSession, user_id: uuid.UUID, workouts: list[HealthWo
                     "exercise": e["exercise"], "kind": e["kind"], "prs": e["prs"], "workout_id": a["workout_id"],
                     "date": a["date"], "top_weight_kg": now.get("top_weight_kg"), "best_set_reps": now.get("best_set_reps"),
                     "e1rm_kg": now.get("e1rm_kg"), "distance_m": now.get("distance_m"), "pace_s_per_km": now.get("pace_s_per_km"),
+                    "duration_s": now.get("duration_s"),
                 }
     return sorted(best.values(), key=lambda r: r["date"], reverse=True)[:MAX_RECORDS]
 
 
-async def _cardio_m(db: AsyncSession, workout_ids: list) -> float:
+async def _moving(db: AsyncSession, workout_ids: list) -> dict:
+    """Cardio distance (m), minutes of cardio and sports, and each sport played: {name, times, min}."""
+    out = {"cardio_m": 0.0, "active_min": 0.0, "sports": []}
     if not workout_ids:
-        return 0.0
-    rows = (await db.execute(select(HealthWorkoutEntry.workout_id, HealthWorkoutEntry.distance_m)
+        return out
+    rows = (await db.execute(select(HealthExercise.name, HealthExercise.kind, HealthWorkoutEntry.distance_m,
+                                    HealthWorkoutEntry.duration_s)
                              .join(HealthExercise, HealthExercise.id == HealthWorkoutEntry.exercise_id)
-                             .where(HealthWorkoutEntry.workout_id.in_(workout_ids), HealthExercise.kind == "cardio"))).all()
-    return round(sum(d or 0 for _, d in rows), 1)
+                             .where(HealthWorkoutEntry.workout_id.in_(workout_ids),
+                                    HealthExercise.kind.in_(("cardio", "sport"))))).all()
+    sports: dict[str, dict] = {}
+    for name, kind, dist, dur in rows:
+        out["active_min"] += (dur or 0) / 60
+        if kind == "cardio":
+            out["cardio_m"] += dist or 0
+        else:
+            sp = sports.setdefault(name, {"name": name, "times": 0, "min": 0.0})
+            sp["times"] += 1
+            sp["min"] += (dur or 0) / 60
+    out["cardio_m"], out["active_min"] = round(out["cardio_m"], 1), round(out["active_min"])
+    out["sports"] = sorted(({**sp, "min": round(sp["min"])} for sp in sports.values()), key=lambda sp: -sp["min"])
+    return out
 
 
 async def week(db: AsyncSession, user_id: uuid.UUID, start: date, tz: ZoneInfo, now: datetime) -> dict:
@@ -114,9 +130,11 @@ async def week(db: AsyncSession, user_id: uuid.UUID, start: date, tz: ZoneInfo, 
                  "prev_week": prev.isoformat(),
                  "next_week": (start + timedelta(days=7)).isoformat() if start + timedelta(days=7) <= week_start(today) else None}
 
+    mov, mov_prev = await _moving(db, [w.id for w in now_w]), await _moving(db, [w.id for w in prev_w])
     out["workouts"] = ({"count": len(now_w), "goal": goals.get("workouts_per_week"), "prev": len(prev_w),
-                        "cardio_m": await _cardio_m(db, [w.id for w in now_w]),
-                        "prev_cardio_m": await _cardio_m(db, [w.id for w in prev_w])}
+                        "cardio_m": mov["cardio_m"], "prev_cardio_m": mov_prev["cardio_m"],
+                        "active_min": mov["active_min"], "prev_active_min": mov_prev["active_min"],
+                        "sports": mov["sports"]}
                        if now_w or prev_w or goals.get("workouts_per_week") else None)
     recs = await _records(db, user_id, now_w)
     out["records"] = recs or None

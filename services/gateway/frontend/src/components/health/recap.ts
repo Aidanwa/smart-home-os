@@ -5,7 +5,7 @@ export type LineKey = 'workouts' | 'records' | 'weight' | 'tasks' | 'caffeine' |
 export interface RecapRecord {
   exercise: string; kind: string; prs: string[]; workout_id: string; date: string;
   top_weight_kg: number | null; best_set_reps: number | null; e1rm_kg: number | null;
-  distance_m: number | null; pace_s_per_km: number | null;
+  distance_m: number | null; pace_s_per_km: number | null; duration_s?: number | null;
 }
 
 interface Avg { days: number; prev: number | null }
@@ -15,7 +15,11 @@ export interface Recap {
   has_data: boolean; headline: string; lines: LineKey[];
   options: { key: LineKey; label: string }[];
   presets: { minimal: LineKey[]; standard: LineKey[]; everything: LineKey[] };
-  workouts: { count: number; goal: number | null; prev: number; cardio_m: number; prev_cardio_m: number } | null;
+  workouts: {
+    count: number; goal: number | null; prev: number; cardio_m: number; prev_cardio_m: number;
+    /** minutes of cardio and sports, and each sport played */
+    active_min?: number; prev_active_min?: number; sports?: { name: string; times: number; min: number }[];
+  } | null;
   records: RecapRecord[] | null;
   weight: { avg_kg: number; days: number; prev_avg_kg: number | null } | null;
   tasks: { days: { date: string; status: string }[]; done: number; judged: number; missed: number } | null;

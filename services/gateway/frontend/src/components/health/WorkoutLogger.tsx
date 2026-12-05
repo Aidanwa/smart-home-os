@@ -6,8 +6,8 @@ import { dialogButton } from '../ui/dialog-styles';
 import { NumberField } from '../routines/NumberField';
 import { fmtDuration, fmtPace, kgTo, mTo, round, toKg, toM, useUnits, type Units } from '../../lib/units';
 import {
-  analysisHeadline, card, CATEGORY_TEXT, fieldInput, getJSON, healthChanged, primaryBtn, quietBtn, send,
-  type Exercise, type ExerciseSession, type Workout, type WorkoutAnalysis,
+  analysisHeadline, card, CATEGORY_TEXT, fieldInput, fmtMinutes, getJSON, healthChanged, primaryBtn, quietBtn, send, toLocalInput,
+  type Exercise, type ExerciseKind, type ExerciseSession, type Workout, type WorkoutAnalysis,
 } from './api';
 import { Celebration } from './Celebration';
 import { WorkoutAnalysisView } from './WorkoutAnalysis';
@@ -90,7 +90,9 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
 
   const sameAsLast = (e: DraftEntry) => {
     if (!e.last) return;
-    if (e.kind === 'cardio') {
+    if (e.kind === 'sport') {
+      update(e.key, x => ({ ...x, minutes: e.last!.duration_s ? round(e.last!.duration_s / 60, 1) : null, effort: x.effort ?? e.last!.effort }));
+    } else if (e.kind === 'cardio') {
       update(e.key, x => ({ ...x, distance: e.last!.distance_m ? round(mTo(e.last!.distance_m, units.distance), 2) : null,
         minutes: e.last!.duration_s ? round(e.last!.duration_s / 60, 1) : null }));
     } else {
@@ -129,7 +131,7 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
   useEffect(() => { if (restOver) navigator.vibrate?.([200, 100, 200]); }, [restOver]);
 
   const loggedSets = (e: DraftEntry) => e.sets.filter(s => s.reps !== null && s.reps > 0);
-  const counted = draft.entries.filter(e => (e.kind === 'cardio' ? e.distance || e.minutes : loggedSets(e).length));
+  const counted = draft.entries.filter(e => (e.kind === 'cardio' ? e.distance || e.minutes : e.kind === 'sport' ? e.minutes : loggedSets(e).length));
   const setCount = counted.reduce((a, e) => a + loggedSets(e).length, 0);
   const elapsed = Math.max(0, Math.round((now - new Date(draft.started_at).getTime()) / 1000));
 
@@ -141,7 +143,7 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
         exercise_id: e.exercise_id, effort: e.effort,
         sets: loggedSets(e).map(s => ({ reps: s.reps, weight_kg: s.weight === null ? null : round(toKg(s.weight, units.weight), 3) })),
         distance_m: e.kind === 'cardio' && e.distance ? round(toM(e.distance, units.distance), 1) : null,
-        duration_s: e.kind === 'cardio' && e.minutes ? Math.round(e.minutes * 60) : null,
+        duration_s: e.kind !== 'strength' && e.minutes ? Math.round(e.minutes * 60) : null,
       })),
     };
     const saved = await send<Workout>('POST', '/api/health/workouts', body, 'save the workout');
@@ -249,19 +251,15 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
   );
 }
 
-function toLocalInput(iso: string) {
-  const d = new Date(iso);
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
 function EntryCard({ e, update, remove, sameAsLast, toggleDone, finishExercise }: {
   e: DraftEntry; update: (f: (e: DraftEntry) => DraftEntry) => void; remove: () => void; sameAsLast: () => void;
   toggleDone: (i: number) => void; finishExercise: () => void;
 }) {
   const units = useUnits();
   const numIn = 'w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-2 text-sm text-center text-neutral-100 placeholder:text-neutral-600 focus:outline-none focus:border-neutral-600';
-  const lastText = e.last ? (e.kind === 'cardio'
+  const lastText = e.last ? (e.kind === 'sport'
+    ? `${fmtMinutes(e.last.duration_s)}${e.last.effort ? `, effort ${e.last.effort}` : ''}`
+    : e.kind === 'cardio'
     ? `${e.last.distance_m ? `${round(mTo(e.last.distance_m, units.distance), 2)} ${units.distance}` : ''}${e.last.duration_s ? ` in ${fmtDuration(e.last.duration_s)}` : ''}`
     : e.last.sets.map(s => `${s.weight_kg ? round(kgTo(s.weight_kg, units.weight), 1) : 'BW'}×${s.reps ?? 0}`).join(', ')) : null;
   const done = e.sets.filter(s => s.reps).length;
@@ -270,7 +268,7 @@ function EntryCard({ e, update, remove, sameAsLast, toggleDone, finishExercise }
       <div className="flex items-center gap-2">
         <button type="button" onClick={() => update(x => ({ ...x, open: !x.open }))} className="flex-1 min-w-0 text-left flex items-center gap-2" aria-expanded={e.open}>
           <span className="text-sm font-medium text-neutral-100 truncate">{e.name}</span>
-          {!e.open && <span className="text-xs text-neutral-500 shrink-0">{e.kind === 'cardio' ? (e.distance ? `${e.distance} ${units.distance}` : '') : `${done} set${done === 1 ? '' : 's'}`}</span>}
+          {!e.open && <span className="text-xs text-neutral-500 shrink-0">{e.kind === 'cardio' ? (e.distance ? `${e.distance} ${units.distance}` : '') : e.kind === 'sport' ? (e.minutes ? `${e.minutes} min` : '') : `${done} set${done === 1 ? '' : 's'}`}</span>}
           {e.open ? <ChevronUp size={16} className="text-neutral-500 shrink-0" /> : <ChevronDown size={16} className="text-neutral-500 shrink-0" />}
         </button>
         <button type="button" onClick={remove} aria-label={`Remove ${e.name}`} className="size-9 rounded-lg text-neutral-500 hover:text-red-300 hover:bg-neutral-800 flex items-center justify-center"><Trash2 size={15} /></button>
@@ -283,7 +281,12 @@ function EntryCard({ e, update, remove, sameAsLast, toggleDone, finishExercise }
               <button type="button" onClick={sameAsLast} className="shrink-0 text-xs text-blue-300 hover:text-blue-200">Same as last time</button>
             </div>
           )}
-          {e.kind === 'cardio' ? (
+          {e.kind === 'sport' ? (
+            <label className="block">
+              <span className="block text-xs text-neutral-500 mb-1">Time (minutes)</span>
+              <NumberField value={e.minutes} onChange={v => update(x => ({ ...x, minutes: v }))} min={0} max={1440} className={numIn} ariaLabel="Minutes" />
+            </label>
+          ) : e.kind === 'cardio' ? (
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
                 <span className="block text-xs text-neutral-500 mb-1">Distance ({units.distance})</span>
@@ -333,7 +336,7 @@ function EntryCard({ e, update, remove, sameAsLast, toggleDone, finishExercise }
             </div>
           )}
           <div>
-            <span className="block text-xs text-neutral-500 mb-1">RPE (1 easy – 10 all-out)</span>
+            <span className="block text-xs text-neutral-500 mb-1">{e.kind === 'sport' ? 'Effort' : 'RPE'} (1 easy – 10 all-out)</span>
             <div className="grid grid-cols-10 gap-1" role="radiogroup" aria-label="RPE">
               {Array.from({ length: 10 }, (_, i) => i + 1).map(n => (
                 <button key={n} type="button" role="radio" aria-checked={e.effort === n}
@@ -366,7 +369,7 @@ export function ExercisePicker({ open, onOpenChange, onPick, query, onQueryChang
   const q = query ?? ownQ;
   const setQ = onQueryChange ?? setOwnQ;
   const [adding, setAdding] = useState(false);
-  const [newKind, setNewKind] = useState<'strength' | 'cardio'>('strength');
+  const [newKind, setNewKind] = useState<ExerciseKind>('strength');
   const [newCat, setNewCat] = useState('push');
 
   useEffect(() => {
@@ -394,7 +397,7 @@ export function ExercisePicker({ open, onOpenChange, onPick, query, onQueryChang
 
   const create = async () => {
     const ex = await send<Exercise>('POST', '/api/health/exercises', {
-      name: q.trim(), kind: newKind, category: newKind === 'cardio' ? 'cardio' : newCat,
+      name: q.trim(), kind: newKind, category: newKind === 'strength' ? newCat : newKind,
     }, 'add that exercise');
     if (ex) { toast.success(`${ex.name} added to your exercises`); setAdding(false); setQ(''); onPick(ex); }
   };
@@ -413,10 +416,10 @@ export function ExercisePicker({ open, onOpenChange, onPick, query, onQueryChang
             <div className="mt-3 rounded-xl border border-neutral-800 p-3 space-y-3">
               <p className="text-sm text-neutral-200">New: <span className="font-medium">{q.trim()}</span></p>
               <div className="flex gap-2">
-                {(['strength', 'cardio'] as const).map(k => (
+                {(['strength', 'cardio', 'sport'] as const).map(k => (
                   <button key={k} type="button" onClick={() => setNewKind(k)}
                     className={`flex-1 min-h-10 rounded-lg text-xs ${newKind === k ? 'bg-blue-600 text-white' : 'bg-neutral-800 text-neutral-300'}`}>
-                    {k === 'strength' ? 'Strength' : 'Cardio'}
+                    {k === 'strength' ? 'Strength' : k === 'cardio' ? 'Cardio' : 'Sport / activity'}
                   </button>
                 ))}
               </div>
@@ -444,7 +447,7 @@ export function ExercisePicker({ open, onOpenChange, onPick, query, onQueryChang
             <li key={e.id}>
               <button type="button" onClick={() => onPick(e)} className="w-full text-left px-2 py-2.5 rounded-lg hover:bg-neutral-800/60 flex items-center justify-between gap-2">
                 <span className="text-sm text-neutral-100 truncate">{e.name}</span>
-                <span className="text-[11px] text-neutral-500 shrink-0">{recent.includes(e.id) ? 'Recent · ' : ''}{CATEGORY_TEXT[e.category ?? ''] ?? e.kind}</span>
+                <span className="text-[11px] text-neutral-500 shrink-0">{recent.includes(e.id) ? 'Recent · ' : ''}{e.kind === 'sport' ? 'Sport' : CATEGORY_TEXT[e.category ?? ''] ?? e.kind}</span>
               </button>
             </li>
           ))}

@@ -1,11 +1,11 @@
 import { Trophy, TrendingDown, TrendingUp, Minus } from 'lucide-react';
 import { fmtDistance, fmtDuration, fmtPace, kgTo, round, useUnits } from '../../lib/units';
 import type { EntryAnalysis, WorkoutAnalysis } from './api';
-import { dayLabel } from './api';
+import { dayLabel, fmtMinutes } from './api';
 
 const PR_TEXT: Record<EntryAnalysis['prs'][number], string> = {
   e1rm: 'Best estimated 1-rep max', top_weight: 'Heaviest weight', volume: 'Most volume', reps: 'Most reps in a set',
-  pace: 'Fastest pace', distance: 'Longest distance',
+  pace: 'Fastest pace', distance: 'Longest distance', duration: 'Longest session',
 };
 
 
@@ -25,11 +25,12 @@ export function WorkoutAnalysisView({ a }: { a: WorkoutAnalysis }) {
   const units = useUnits();
   const w = (kg: number | null | undefined, d = 0) => (kg ? `${round(kgTo(kg, units.weight), d).toLocaleString()} ${units.weight}` : '–');
   const strength = a.entries.filter(e => e.kind === 'strength');
+  const measured = a.entries.filter(e => e.kind !== 'sport');  // a game's time isn't "better" or "worse"
   return (
     <div className="mt-5 space-y-3 text-left">
-      <div className="grid grid-cols-3 gap-2 text-center">
+      <div className={`grid ${measured.length ? 'grid-cols-3' : 'grid-cols-2'} gap-2 text-center`}>
         <Stat label="Records" value={String(a.prs)} />
-        <Stat label="Up vs last time" value={`${a.improved} of ${a.entries.filter(e => !e.first_time).length || a.entries.length}`} />
+        {measured.length > 0 && <Stat label="Up vs last time" value={`${a.improved} of ${measured.filter(e => !e.first_time).length || measured.length}`} />}
         <Stat label={strength.length ? 'Volume' : 'Time'} value={strength.length ? w(a.total_volume_kg) : fmtDuration(a.duration_s)} />
       </div>
       <ul className="space-y-2">
@@ -51,6 +52,13 @@ export function WorkoutAnalysisView({ a }: { a: WorkoutAnalysis }) {
             <div className="mt-2 text-xs text-neutral-300 space-y-1">
               {e.first_time ? (
                 <p className="text-neutral-400">First time logged. This is your baseline for next time.</p>
+              ) : e.kind === 'sport' ? (
+                <>
+                  <p>{fmtMinutes(e.now.duration_s)}</p>
+                  {e.changes.duration_pct !== null && e.changes.duration_pct !== undefined && (
+                    <p className="text-neutral-400">{e.changes.duration_pct > 0 ? '+' : ''}{e.changes.duration_pct}% time vs last time</p>
+                  )}
+                </>
               ) : e.kind === 'cardio' ? (
                 <>
                   <p>{fmtDistance(e.now.distance_m, units.distance)} in {fmtDuration(e.now.duration_s)} · {fmtPace(e.now.pace_s_per_km, units.distance)}</p>

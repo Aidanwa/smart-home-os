@@ -19,6 +19,8 @@ def _e1rm(weight: float | None, reps: int | None) -> float | None:
 
 
 def stats(kind: str, sets: list[dict], distance_m: float | None, duration_s: int | None) -> dict:
+    if kind == "sport":
+        return {"duration_s": duration_s}
     if kind == "cardio":
         pace = duration_s / (distance_m / 1000) if distance_m and duration_s else None
         return {"distance_m": distance_m, "duration_s": duration_s, "pace_s_per_km": round(pace, 1) if pace else None}
@@ -47,7 +49,12 @@ def compare(kind: str, now: dict, history: list[dict]) -> dict:
         return {"first_time": True, "last": None, "prs": [], "changes": {}}
     last = history[0]
     prs, changes = [], {}
-    if kind == "cardio":
+    if kind == "sport":
+        longest = max((h["duration_s"] for h in history if h.get("duration_s")), default=None)
+        if now.get("duration_s") and longest and now["duration_s"] > longest:
+            prs.append("duration")
+        changes = {"duration_pct": _pct(now.get("duration_s"), last.get("duration_s"))}
+    elif kind == "cardio":
         paces = [h["pace_s_per_km"] for h in history if h.get("pace_s_per_km")]
         dists = [h["distance_m"] for h in history if h.get("distance_m")]
         if now.get("pace_s_per_km") and paces and now["pace_s_per_km"] < min(paces):

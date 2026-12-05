@@ -7,6 +7,7 @@ What these return goes to OpenAI with the conversation: keep it to what the ques
 """
 import json
 import logging
+from datetime import datetime, timedelta, timezone
 
 from tools.gateway_api import GatewayClient
 
@@ -19,8 +20,10 @@ WORKOUT_FORMAT = (
     'JSON object: {"when": ISO-8601 with offset or null (now), "notes": str or null, "exercises": [...]}. '
     'Strength: {"name": "Flat bench barbell press", "sets": 3, "reps": 10, "weight": 135 or null, "unit": "lb"|"kg", '
     '"effort": 1-10 or null}. Cardio: {"name": "Run", "distance": 3.1, "distance_unit": "mi"|"km"|"m", '
-    '"minutes": 28, "effort": 6}. Use names from the user\'s exercise list; for one that isn\'t there add '
-    '"kind": "strength"|"cardio" and "category": "push"|"pull"|"legs"|"core"|"full_body"|"cardio".'
+    '"minutes": 28, "effort": 6}. Sport or activity (pickleball, tennis, hiking, yoga...): {"name": "Pickleball", '
+    '"minutes": 90, "effort": 7}; minutes required, ask if unknown; a score or result goes in notes. "when" is when it '
+    'started; if null and minutes are given, it ended now. Use names from the user\'s exercise list; for one that '
+    'isn\'t there add "kind": "strength"|"cardio"|"sport" and, for strength, "category": "push"|"pull"|"legs"|"core"|"full_body".'
 )
 
 
@@ -47,21 +50,36 @@ class HealthTools:
         return {"status": "success", "show_user_in": await self._units(user_id), **res.json()}
 
     async def health_log(self, user_id: str, entries: list | None = None, **kwargs):
-        """Tool: record readings (a coffee, a drink, a check-in, a weight, screen time)."""
-        samples = []
+        """Tool: record readings (a coffee, a drink, creatine, a check-in, a weight, screen time, sleep) or a rest day."""
+        samples, rest_day = [], False
         for e in entries or []:
+            if e.get("metric") == "rest_day":  # not a reading: its own route, and only for today
+                rest_day = True
+                continue
             s = {"metric": e.get("metric"), "value": e.get("value")}
             if e.get("label"):
                 s["label"] = e["label"]
-            if e.get("time"):
+            if e.get("metric") == "sleep":  # a span: time is when they woke (default now)
+                try:
+                    end = datetime.fromisoformat(e["time"]) if e.get("time") else datetime.now(timezone.utc)
+                    assert end.tzinfo is not None
+                    s["start"] = (end - timedelta(minutes=float(e.get("value") or 0))).isoformat()
+                    s["end"] = end.isoformat()
+                except (AssertionError, TypeError, ValueError):
+                    return {"status": "error", "message": "sleep needs minutes as value and time as an ISO 8601 time with offset."}
+            elif e.get("time"):
                 s["start"] = e["time"]
             samples.append(s)
+        if rest_day:
+            res = await self._call(user_id, "PUT", "/api/health/rest-day")
+            if res.status_code != 200:
+                return self._error(res)
         if not samples:
-            return {"status": "error", "message": "Nothing to record."}
+            return {"status": "success", "rest_day": True} if rest_day else {"status": "error", "message": "Nothing to record."}
         res = await self._call(user_id, "POST", "/api/health/samples", json={"samples": samples})
         if res.status_code != 200:
             return self._error(res)
-        return {"status": "success", "saved": len(samples)}
+        return {"status": "success", "saved": len(samples), **({"rest_day": True} if rest_day else {})}
 
     async def health_workout(self, user_id: str, workout: str, **kwargs):
         """Tool: log a workout from JSON (WORKOUT_FORMAT)."""
@@ -91,8 +109,21 @@ class HealthTools:
         except (KeyError, TypeError, ValueError) as e:
             return {"status": "error", "message": f"Couldn't read an exercise ({type(e).__name__}). " + WORKOUT_FORMAT}
         body = {"entries": entries, "notes": data.get("notes")}
-        if data.get("when"):
-            body["started_at"] = data["when"]
+        minutes = sum(e.get("duration_s") or 0 for e in entries) / 60
+        try:
+            start = datetime.fromisoformat(data["when"]) if data.get("when") else None
+            assert start is None or start.tzinfo is not None
+        except (AssertionError, TypeError, ValueError):
+            return {"status": "error", "message": "when must be ISO 8601 with an offset, or null."}
+        if minutes and start is None:  # logged afterwards: it ended now
+            end = datetime.now(timezone.utc)
+            start = end - timedelta(minutes=minutes)
+        elif minutes:
+            end = min(start + timedelta(minutes=minutes), datetime.now(timezone.utc))
+        if start is not None:
+            body["started_at"] = start.isoformat()
+            if minutes and end > start:
+                body["ended_at"] = end.isoformat()
         res = await self._call(user_id, "POST", "/api/health/workouts", json=body)
         if res.status_code == 422:
             out = self._error(res)
@@ -147,7 +178,7 @@ class HealthTools:
             r = (min if low else max)(have, key=lambda r: r[key])
             return {"value": r[key], "date": r["date"]}
 
-        keys = (["pace_s_per_km", "distance_m"] if ex["kind"] == "cardio"
+        keys = (["pace_s_per_km", "distance_m"] if ex["kind"] == "cardio" else ["duration_s"] if ex["kind"] == "sport"
                 else ["e1rm_kg", "top_weight_kg", "volume_kg", "best_set_reps"])
         records = {k: b for k in keys if (b := best(k, low=k == "pace_s_per_km"))}
         return {"status": "success", "exercise": ex["name"], "kind": ex["kind"],

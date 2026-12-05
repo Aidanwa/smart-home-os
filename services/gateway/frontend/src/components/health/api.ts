@@ -45,15 +45,18 @@ export interface Sample {
   label: string | null; source: string; date: string; key: string | null; weighin_id: string | null; deleted: boolean;
 }
 
+/** strength: sets; cardio: distance and time; sport: time and effort (games, classes, hikes). */
+export type ExerciseKind = 'strength' | 'cardio' | 'sport';
+
 export interface Exercise {
-  id: string; name: string; kind: 'strength' | 'cardio'; category: string | null; equipment: string | null;
+  id: string; name: string; kind: ExerciseKind; category: string | null; equipment: string | null;
   primary_muscles: string[]; secondary_muscles: string[]; hidden: boolean; builtin: boolean;
 }
 
 export interface WorkoutSet { reps: number | null; weight_kg: number | null; effort: number | null }
 
 export interface WorkoutEntry {
-  id: string; exercise_id: string; exercise: string; kind: 'strength' | 'cardio'; category: string | null;
+  id: string; exercise_id: string; exercise: string; kind: ExerciseKind; category: string | null;
   primary_muscles: string[]; effort: number | null; sets: WorkoutSet[];
   distance_m: number | null; duration_s: number | null; pace_s_per_km: number | null; notes: string | null;
 }
@@ -70,12 +73,12 @@ export interface LiftStats {
 }
 
 export interface EntryAnalysis {
-  exercise: string; exercise_id: string; kind: 'strength' | 'cardio'; category: string | null;
+  exercise: string; exercise_id: string; kind: ExerciseKind; category: string | null;
   now: LiftStats; sessions_before: number; first_time: boolean;
   last: (LiftStats & { date: string }) | null;
-  prs: ('e1rm' | 'top_weight' | 'volume' | 'reps' | 'pace' | 'distance')[];
+  prs: ('e1rm' | 'top_weight' | 'volume' | 'reps' | 'pace' | 'distance' | 'duration')[];
   changes: { volume_pct?: number | null; e1rm_pct?: number | null; top_weight_kg?: number | null; reps?: number;
-             pace_s_per_km?: number | null; distance_pct?: number | null };
+             pace_s_per_km?: number | null; distance_pct?: number | null; duration_pct?: number | null };
 }
 
 export interface WorkoutAnalysis {
@@ -124,6 +127,20 @@ export function localISODate(d = new Date()): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+/** An ISO time as a datetime-local input's value (this device's time). */
+export function toLocalInput(iso: string) {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** A session's length: "45 min", "1 h 30 min", "2 h". */
+export function fmtMinutes(seconds: number | null | undefined): string {
+  if (!seconds) return '–';
+  const m = Math.round(seconds / 60), h = Math.floor(m / 60);
+  return h ? `${h} h${m % 60 ? ` ${m % 60} min` : ''}` : `${m} min`;
+}
+
 export function addDays(iso: string, n: number): string {
   const [y, m, d] = iso.split('-').map(Number);
   return localISODate(new Date(y, m - 1, d + n));
@@ -146,7 +163,7 @@ export const quietBtn = 'min-h-11 px-4 rounded-xl text-sm font-medium bg-neutral
 export const fieldInput = 'w-full bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-2.5 text-sm text-neutral-100 focus:outline-none focus:border-neutral-600';
 
 export const CATEGORY_TEXT: Record<string, string> = {
-  push: 'Push', pull: 'Pull', legs: 'Legs', core: 'Core', full_body: 'Full body', cardio: 'Cardio',
+  push: 'Push', pull: 'Pull', legs: 'Legs', core: 'Core', full_body: 'Full body', cardio: 'Cardio', sport: 'Sports & activities',
 };
 
 /** "🏆 2 new records" etc., for the celebration's title. */

@@ -3,7 +3,7 @@ import { toast } from 'sonner';
 import { ChevronLeft, ChevronRight, SlidersHorizontal, Trophy } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { fmtDistance, fmtPace, fmtWeight, kgTo, round, useUnits, type Units } from '../../lib/units';
-import { card, dayLabel, getJSON, primaryBtn, quietBtn, sectionTitle, send, type DayStatus } from './api';
+import { card, dayLabel, fmtMinutes, getJSON, primaryBtn, quietBtn, sectionTitle, send, type DayStatus } from './api';
 import { DayDot } from './TodayView';
 import { weekLabel, type LineKey, type Recap, type RecapRecord } from './recap';
 
@@ -12,7 +12,7 @@ import { weekLabel, type LineKey, type Recap, type RecapRecord } from './recap';
 
 const PR_TEXT: Record<string, string> = {
   e1rm: 'best estimated max', top_weight: 'heaviest', volume: 'most volume', reps: 'most reps',
-  pace: 'fastest pace', distance: 'longest distance',
+  pace: 'fastest pace', distance: 'longest distance', duration: 'longest session',
 };
 
 function plural(n: number, word: string) {
@@ -95,7 +95,15 @@ function Line({ k, label, r, units }: { k: LineKey; label: string; r: Recap; uni
   if (k === 'workouts' && r.workouts) {
     const w = r.workouts;
     value = w.goal ? `${w.count} of ${w.goal}` : String(w.count);
-    sub = [w.cardio_m > 0 ? `${fmtDistance(w.cardio_m, units.distance)} cardio` : null, `${w.prev} last week`].filter(Boolean).join(' · ');
+    sub = [w.cardio_m > 0 ? `${fmtDistance(w.cardio_m, units.distance)} cardio` : null,
+      w.active_min ? `${fmtMinutes(w.active_min * 60)} active` : null, `${w.prev} last week`].filter(Boolean).join(' · ');
+    if (w.sports?.length) {
+      extra = (
+        <p className="mt-1 text-xs text-neutral-400">
+          {w.sports.map(sp => `${sp.name}${sp.times > 1 ? ` ×${sp.times}` : ''} (${fmtMinutes(sp.min * 60)})`).join(' · ')}
+        </p>
+      );
+    }
   } else if (k === 'records' && r.records) {
     value = plural(r.records.length, 'record');
     extra = (
@@ -154,7 +162,7 @@ function Line({ k, label, r, units }: { k: LineKey; label: string; r: Recap; uni
 }
 
 function RecordRow({ rec, units }: { rec: RecapRecord; units: Units }) {
-  const what = rec.kind === 'cardio'
+  const what = rec.kind === 'sport' ? [rec.duration_s ? fmtMinutes(rec.duration_s) : null] : rec.kind === 'cardio'
     ? [rec.distance_m ? fmtDistance(rec.distance_m, units.distance) : null, rec.pace_s_per_km ? fmtPace(rec.pace_s_per_km, units.distance) : null]
     : [rec.top_weight_kg ? `${fmtWeight(rec.top_weight_kg, units.weight)}${rec.best_set_reps ? ` × ${rec.best_set_reps}` : ''}` : rec.best_set_reps ? `${rec.best_set_reps} reps` : null];
   return (

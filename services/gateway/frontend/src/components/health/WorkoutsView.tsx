@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bookmark, Dumbbell, Eye, EyeOff, ListChecks, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Activity, Bookmark, Dumbbell, Eye, EyeOff, ListChecks, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { fmtDistance, fmtDuration, fmtPace, kgTo, round, useUnits } from '../../lib/units';
 import {
-  addDays, card, CATEGORY_TEXT, dayLabel, getJSON, HEALTH_CHANGED, healthChanged, primaryBtn, quietBtn, sectionTitle, send,
+  addDays, card, CATEGORY_TEXT, dayLabel, fmtMinutes, getJSON, HEALTH_CHANGED, healthChanged, primaryBtn, quietBtn, sectionTitle, send,
   type Exercise, type Workout, type WorkoutAnalysis,
 } from './api';
 import { WorkoutAnalysisView } from './WorkoutAnalysis';
+import { ActivityLogDialog } from './ActivityLog';
 import { SaveAsDialog, SavedWorkoutsDialog } from './SavedWorkouts';
 import { draftFromWorkout, startDraft, templateExercises, type Draft } from './workoutDraft';
 
@@ -22,6 +23,7 @@ export function WorkoutsView({ today, go, hasDraft }: { today: string; go: (p: s
   const [open, setOpen] = useState<Workout | null>(null);
   const [exercises, setExercises] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [activity, setActivity] = useState(false);
   const [replacing, setReplacing] = useState<Draft | null>(null);
   // Starting from a saved or past workout; asks first if one is in progress.
   const start = (d: Draft) => { if (hasDraft) setReplacing(d); else startDraft(d, go); };
@@ -51,6 +53,9 @@ export function WorkoutsView({ today, go, hasDraft }: { today: string; go: (p: s
         <button type="button" className={`${primaryBtn} flex-1 flex items-center justify-center gap-2`} onClick={() => go('workouts/new')}>
           {hasDraft ? <><Play size={16} /> Resume workout</> : <><Plus size={16} /> Start workout</>}
         </button>
+        <button type="button" className={`${quietBtn} flex items-center gap-2`} onClick={() => setActivity(true)} aria-label="Log activity">
+          <Activity size={16} /> <span className="hidden sm:inline">Log activity</span>
+        </button>
         <button type="button" className={`${quietBtn} flex items-center gap-2`} onClick={() => setSaved(true)}>
           <Bookmark size={16} /> <span className="hidden sm:inline">Saved</span>
         </button>
@@ -62,7 +67,7 @@ export function WorkoutsView({ today, go, hasDraft }: { today: string; go: (p: s
       {list === null ? <div className="h-32 rounded-2xl bg-neutral-900/60 animate-pulse" /> : list.length === 0 ? (
         <div className={`${card} text-center py-10`}>
           <Dumbbell size={28} className="mx-auto text-neutral-600" />
-          <p className="mt-3 text-sm text-neutral-400">No workouts yet. Start one when you’re at the gym.</p>
+          <p className="mt-3 text-sm text-neutral-400">No workouts yet. Start one at the gym, or log a sport or activity you did.</p>
         </div>
       ) : [...weeks.entries()].map(([monday, ws]) => {
         const elapsedDays = monday === thisMonday ? Math.min(7, (Date.parse(today) - Date.parse(monday)) / 86_400_000 + 1) : 7;
@@ -101,6 +106,7 @@ export function WorkoutsView({ today, go, hasDraft }: { today: string; go: (p: s
       <WorkoutDialog workout={open} onClose={() => setOpen(null)} units={units}
         onAgain={w => { setOpen(null); start(draftFromWorkout(w, units)); }} />
       <ExercisesDialog open={exercises} onOpenChange={setExercises} />
+      <ActivityLogDialog open={activity} onOpenChange={setActivity} />
       <SavedWorkoutsDialog open={saved} onOpenChange={setSaved} onStart={start} />
       <ConfirmDialog open={!!replacing} onOpenChange={o => !o && setReplacing(null)} title="Replace the workout in progress?"
         description="The one you’re logging now is discarded." confirmLabel="Replace" destructive
@@ -140,9 +146,9 @@ function WorkoutDialog({ workout, onClose, units, onAgain }: {
               <ul className="mt-4 space-y-3">
                 {workout.entries.map(e => (
                   <li key={e.id}>
-                    <p className="text-sm font-medium text-neutral-100">{e.exercise}{e.effort ? <span className="text-xs text-neutral-500 font-normal"> · RPE {e.effort}</span> : null}</p>
+                    <p className="text-sm font-medium text-neutral-100">{e.exercise}{e.effort ? <span className="text-xs text-neutral-500 font-normal"> · {e.kind === 'sport' ? 'effort' : 'RPE'} {e.effort}</span> : null}</p>
                     <p className="text-xs text-neutral-400 mt-0.5">
-                      {e.kind === 'cardio'
+                      {e.kind === 'sport' ? fmtMinutes(e.duration_s) : e.kind === 'cardio'
                         ? `${fmtDistance(e.distance_m, units.distance)} · ${fmtDuration(e.duration_s)} · ${fmtPace(e.pace_s_per_km, units.distance)}`
                         : e.sets.map(s => `${s.weight_kg ? round(kgTo(s.weight_kg, units.weight), 1) : 'BW'}×${s.reps ?? 0}`).join(', ')}
                     </p>
@@ -201,7 +207,7 @@ function ExercisesDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
     if (ok) { setEditing(null); void load(); }
   };
 
-  const groups = ['push', 'pull', 'legs', 'core', 'full_body', 'cardio'].map(c => ({ c, items: (list ?? []).filter(e => (e.category ?? (e.kind === 'cardio' ? 'cardio' : 'full_body')) === c) }));
+  const groups = ['push', 'pull', 'legs', 'core', 'full_body', 'cardio', 'sport'].map(c => ({ c, items: (list ?? []).filter(e => (e.kind === 'strength' ? e.category ?? 'full_body' : e.kind) === c) }));
   return (
     <Dialog open={open} onOpenChange={o => { if (!o) setEditing(null); onOpenChange(o); }}>
       <DialogContent className="max-w-lg">
@@ -227,7 +233,7 @@ function ExercisesDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                     <div className="flex gap-2">
                       <button type="button" className={`${quietBtn} flex-1`} onClick={() => setEditing(null)}>Cancel</button>
                       <button type="button" className={`${primaryBtn} flex-1`} disabled={!name.trim()}
-                        onClick={() => save(e, { name: name.trim(), category: e.kind === 'cardio' ? 'cardio' : cat })}>Save</button>
+                        onClick={() => save(e, { name: name.trim(), category: e.kind === 'strength' ? cat : e.kind })}>Save</button>
                     </div>
                   </li>
                 ) : (

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
-  Bell, BellPlus, Check, CheckCircle2, ChevronDown, ChevronUp, Circle, CircleDashed, Dumbbell, Flame, NotebookPen, Scale, Trash2, X,
+  Activity, Bell, BellPlus, Check, CheckCircle2, ChevronDown, ChevronUp, Circle, CircleDashed, Dumbbell, Flame, NotebookPen, Scale, Trash2, X,
 } from 'lucide-react';
 import { useUnits, fmtWeight, kgTo, round } from '../../lib/units';
 import {
@@ -12,6 +12,7 @@ import { Celebration } from './Celebration';
 import { clock, useReminders } from './reminders';
 import { RecapCard } from './RecapCard';
 import { CheckinDialog, CheckinIcon, DrinkButton } from './QuickLogs';
+import { ActivityLogDialog } from './ActivityLog';
 import { Sparkline } from './charts';
 import { SERIES } from './chartUtil';
 
@@ -44,6 +45,7 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
   const [unclaimed, setUnclaimed] = useState<{ id: string; measured_at: string }[]>([]);
   const [celebrate, setCelebrate] = useState(false);
   const [checkin, setCheckin] = useState(false);
+  const [activity, setActivity] = useState(false);
   const [dayOpen, setDayOpen] = useState<string | null>(null);
   const [tasksOpenDay, setTasksOpenDay] = useState(() => localStorage.getItem(TASKS_OPEN));
   const [logAll, setLogAll] = useState(false);
@@ -65,7 +67,7 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
       profile?.uses_scale ? getJSON<{ id: string; measured_at: string }[]>('/api/health/scale/unclaimed', 'load weigh-ins') : Promise.resolve([]),
     ]);
     if (dr) setDrinks(dr.drinks);
-    if (sm) setSamples(sm);
+    if (sm) setSamples(sm.filter(x => x.date === st.date));  // the health day runs to 4 am, so drop the night before's
     if (wd) {
       const out = [];
       for (let i = 29; i >= 0; i--) {
@@ -373,9 +375,10 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
           <DrinkButton kind="water" drinks={drinks} today={total('water')} onDrinks={setDrinks} />
           <DrinkButton kind="creatine" drinks={drinks} today={total('creatine')} onDrinks={setDrinks} />
         </div>
-        <div className="mt-2 grid grid-cols-3 gap-2">
+        <div className="mt-2 grid grid-cols-4 gap-2">
           <QuickTile icon={<CheckinIcon size={20} className="text-sky-300" />} text="Check-in" onClick={() => setCheckin(true)} />
           <QuickTile icon={<Dumbbell size={20} className="text-emerald-300" />} text="Workout" onClick={() => go('workouts/new')} />
+          <QuickTile icon={<Activity size={20} className="text-orange-300" />} text="Activity" onClick={() => setActivity(true)} />
           <QuickTile icon={<NotebookPen size={20} className="text-violet-300" />} text="Journal" onClick={() => go('journal')} />
         </div>
       </section>
@@ -417,6 +420,7 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
       </div>
 
       <CheckinDialog open={checkin} onOpenChange={setCheckin} />
+      <ActivityLogDialog open={activity} onOpenChange={setActivity} />
       <Celebration open={celebrate} onOpenChange={setCelebrate} emoji="🎉" title="All done for today"
         subtitle={status.streak > 1 ? `That’s ${status.streak} days in a row. Keep it going.` : 'Every task ticked off. Nice work.'} />
     </div>

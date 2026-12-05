@@ -33,14 +33,21 @@ def zone(name: str | None, fallback: ZoneInfo) -> ZoneInfo:
         raise ValueError(f"Unknown time zone {name!r}")
 
 
+# A health day runs from 04:00 to 04:00 local time: a drink at 1 am, a late workout or a check-in
+# before bed still counts towards the evening before, and "today" stays that day until 4 am.
+DAY_START = time(4)
+
+
 def local_day(at: datetime, tz: ZoneInfo) -> date:
-    return at.astimezone(tz).date()
+    """The health day a moment counts towards (see DAY_START)."""
+    local = at.astimezone(tz)
+    return local.date() - timedelta(days=1) if local.time() < DAY_START else local.date()
 
 
 def day_bounds(day: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
-    """UTC start and end of a local day (23-25 h around DST changes)."""
-    start = datetime.combine(day, time(0), tz)
-    end = datetime.combine(day + timedelta(days=1), time(0), tz)
+    """UTC start and end of a health day, 04:00 to 04:00 local (23-25 h around DST changes)."""
+    start = datetime.combine(day, DAY_START, tz)
+    end = datetime.combine(day + timedelta(days=1), DAY_START, tz)
     return start.astimezone(timezone.utc), end.astimezone(timezone.utc)
 
 

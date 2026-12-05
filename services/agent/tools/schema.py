@@ -392,12 +392,14 @@ def calendar_tools() -> List[Dict[str, Any]]:
 
 def health_tools() -> List[Dict[str, Any]]:
     from tools.health_api import WORKOUT_FORMAT
-    metrics = ["weight", "steps", "caffeine", "alcohol", "water", "mood", "energy", "stress", "screen_time", "sleep"]
+    metrics = ["weight", "steps", "caffeine", "alcohol", "water", "creatine", "mood", "energy", "stress", "screen_time",
+               "sleep", "rest_day"]
     tools = [
         {
             "name": "health_get",
-            "description": "The user's own health overview: daily values (steps, caffeine mg, alcohol drinks, water glasses, mood/energy/stress 1-5, "
-                           "screen time and time outside in minutes), weight trend (kg), workouts, goals and today's progress. "
+            "description": "The user's own health overview: daily values (steps, caffeine mg, alcohol drinks, water glasses, creatine g, "
+                           "mood/energy/stress 1-5, screen time, sleep and time outside in minutes), weight trend (kg), workouts "
+                           "(incl. sports), goals and today's progress. A day runs 4 am to 4 am. "
                            "For questions about their fitness, habits or a recap. Answer in the units in show_user_in.",
             "parameters": {
                 "type": "object",
@@ -409,7 +411,9 @@ def health_tools() -> List[Dict[str, Any]]:
         {
             "name": "health_log",
             "description": "Record the user's readings: caffeine (mg; coffee about 95, espresso 65, tea 45), alcohol (standard "
-                           "drinks), water (8 oz glasses; a 16.9 oz bottle is about 2), mood/energy/stress (1-5, ask if unclear), weight (kg), screen_time (minutes), steps.",
+                           "drinks), water (8 oz glasses; a 16.9 oz bottle is about 2), creatine (g), mood/energy/stress (1-5, ask if "
+                           "unclear), weight (kg), screen_time (minutes), steps, sleep (minutes; time = when they woke), rest_day "
+                           "(value 1, today only: a planned day off training). Anything before 4 am counts towards the day before.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -445,7 +449,7 @@ def health_tools() -> List[Dict[str, Any]]:
     ]
     tools.insert(1, {
         "name": "health_exercise",
-        "description": "One exercise's recent sessions (sets, weights, e1RM, volume; pace and distance for cardio) and the "
+        "description": "One exercise's recent sessions (sets, weights, e1RM, volume; pace and distance for cardio; time for sports) and the "
                        "user's best in them. For 'how's my bench going' or progress questions.",
         "parameters": {
             "type": "object",

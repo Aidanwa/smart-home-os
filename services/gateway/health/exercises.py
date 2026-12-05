@@ -1,10 +1,12 @@
 """The default exercise list, copied into each person's own list (health_exercises) the first time
 they use it. They can rename, recategorise and hide them, and add their own.
 
-category: push | pull | legs | core | full_body | cardio. Muscles use the names in MUSCLES.
+kind: strength (sets), cardio (distance and time) or sport (time and effort: games, classes, hikes).
+category: push | pull | legs | core | full_body | cardio | sport. Muscles use the names in MUSCLES.
+Built-ins added here later reach existing lists too (missing builtin keys are copied in).
 """
-KINDS = ("strength", "cardio")
-CATEGORIES = ("push", "pull", "legs", "core", "full_body", "cardio")
+KINDS = ("strength", "cardio", "sport")
+CATEGORIES = ("push", "pull", "legs", "core", "full_body", "cardio", "sport")
 EQUIPMENT = ("barbell", "dumbbell", "machine", "cable", "bodyweight", "kettlebell", "band", "other")
 MUSCLES = (
     "chest", "front_delts", "side_delts", "rear_delts", "triceps", "biceps", "forearms", "lats", "upper_back",
@@ -67,4 +69,18 @@ DEFAULTS = [
     ("rowing_machine", "Rowing machine", "cardio", "cardio", "machine", ["cardio"], ["upper_back", "quads"]),
     ("elliptical", "Elliptical", "cardio", "cardio", "machine", ["cardio"], ["quads"]),
     ("stair_climber", "Stair climber", "cardio", "cardio", "machine", ["cardio"], ["glutes", "quads"]),
+    # sports and activities (time and effort)
+    ("pickleball", "Pickleball", "sport", "sport", None, ["cardio"], ["quads", "calves", "front_delts", "forearms"]),
+    ("tennis", "Tennis", "sport", "sport", None, ["cardio"], ["quads", "calves", "front_delts", "forearms", "obliques"]),
+    ("basketball", "Basketball", "sport", "sport", None, ["cardio"], ["quads", "calves", "glutes"]),
+    ("spikeball", "Spikeball", "sport", "sport", None, ["cardio"], ["quads", "calves", "front_delts"]),
+    ("soccer", "Soccer", "sport", "sport", None, ["cardio"], ["quads", "hamstrings", "calves", "glutes"]),
+    ("volleyball", "Volleyball", "sport", "sport", None, ["cardio"], ["quads", "calves", "front_delts"]),
+    ("golf", "Golf", "sport", "sport", None, ["obliques"], ["forearms", "cardio"]),
+    ("disc_golf", "Disc golf", "sport", "sport", None, ["obliques"], ["front_delts", "cardio"]),
+    ("hiking", "Hiking", "sport", "sport", None, ["cardio"], ["quads", "glutes", "calves"]),
+    ("swimming", "Swimming", "sport", "sport", None, ["cardio"], ["lats", "front_delts", "triceps"]),
+    ("yoga", "Yoga", "sport", "sport", None, ["abs"], ["hamstrings", "lower_back", "glutes"]),
+    ("climbing", "Climbing", "sport", "sport", None, ["lats", "forearms"], ["biceps", "upper_back", "abs"]),
+    ("dancing", "Dancing", "sport", "sport", None, ["cardio"], ["calves", "quads", "glutes"]),
 ]

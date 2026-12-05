@@ -1,13 +1,13 @@
 // The workout being logged, kept in localStorage until Finish so a refresh or a sleeping phone
 // doesn't lose it. Also starts one from a saved workout or a past one.
 import { kgTo, mTo, round, type Units } from '../../lib/units';
-import type { Exercise, ExerciseSession, Workout, WorkoutTemplate } from './api';
+import type { Exercise, ExerciseKind, ExerciseSession, Workout, WorkoutTemplate } from './api';
 
 export const DRAFT = 'health-workout-draft';
 
 export interface DraftSet { weight: number | null; reps: number | null; done: boolean }
 export interface DraftEntry {
-  key: string; exercise_id: string; name: string; kind: 'strength' | 'cardio';
+  key: string; exercise_id: string; name: string; kind: ExerciseKind;
   sets: DraftSet[]; effort: number | null; distance: number | null; minutes: number | null;
   last: ExerciseSession | null; open: boolean;
   lastLoaded?: boolean;  // the last session was looked up (there may be none)
@@ -31,7 +31,7 @@ export function readDraft(): Draft | null {
 export const hasDraft = () => readDraft() !== null;
 export const emptyDraft = (): Draft => ({ id: newId(), started_at: new Date().toISOString(), entries: [], notes: '' });
 
-export function entryFor(ex: { id: string; name: string; kind: 'strength' | 'cardio' }, sets: DraftSet[], open = false): DraftEntry {
+export function entryFor(ex: { id: string; name: string; kind: ExerciseKind }, sets: DraftSet[], open = false): DraftEntry {
   return {
     key: `${ex.id}-${Math.random().toString(36).slice(2, 9)}`, exercise_id: ex.id, name: ex.name, kind: ex.kind,
     sets: ex.kind === 'strength' ? sets : [], effort: null, distance: null, minutes: null, last: null, open,
@@ -49,7 +49,7 @@ export function draftFromWorkout(w: Workout, units: Units): Draft {
         e.sets.length ? e.sets.map(s => ({ weight: s.weight_kg === null ? null : round(kgTo(s.weight_kg, units.weight), 1), reps: s.reps, done: false })) : [blank()],
         i === 0),
       distance: e.kind === 'cardio' && e.distance_m ? round(mTo(e.distance_m, units.distance), 2) : null,
-      minutes: e.kind === 'cardio' && e.duration_s ? round(e.duration_s / 60, 1) : null,
+      minutes: e.kind !== 'strength' && e.duration_s ? round(e.duration_s / 60, 1) : null,
     })),
   };
 }
@@ -72,6 +72,6 @@ export function startDraft(d: Draft, go: (p: string) => void) {
 }
 
 /** What a draft or workout would save as: each exercise and how many set rows. */
-export function templateExercises(entries: { exercise_id: string; kind: 'strength' | 'cardio'; sets: unknown[] }[]) {
-  return entries.map(e => ({ exercise_id: e.exercise_id, sets: e.kind === 'cardio' ? 0 : Math.max(1, e.sets.length) }));
+export function templateExercises(entries: { exercise_id: string; kind: ExerciseKind; sets: unknown[] }[]) {
+  return entries.map(e => ({ exercise_id: e.exercise_id, sets: e.kind !== 'strength' ? 0 : Math.max(1, e.sets.length) }));
 }
