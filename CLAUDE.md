@@ -43,7 +43,7 @@ No hot reload; Docker is the loop. Deploy: push from the PC, then on the Pi `cd 
 3. `docker compose run --rm -T --no-deps gateway sh -c "cd /app/shared && uv run --no-sync alembic upgrade head && uv run --no-sync alembic check"` ("No new upgrade operations detected" = migration matches the models).
 4. `docker compose up -d gateway`.
 
-Current head: `d2b8f4a6c1e9` (`health_sets.warmup`). Apply a migration before deploying code that needs it (eagerly loaded relations like `Home.residents` break every read, and the scheduler at startup, without their table). `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
+Current head: `a9d4e7f2c816` (`todo_items`, applied on the Pi 2026-12-07). Apply a migration before deploying code that needs it (eagerly loaded relations like `Home.residents` break every read, and the scheduler at startup, without their table). `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
 
 **Dependencies:** `uv add <pkg> --package gateway|agent|shared`; `npm install` in the frontend.
 
