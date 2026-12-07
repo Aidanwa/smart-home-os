@@ -97,7 +97,7 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
         minutes: e.last!.duration_s ? round(e.last!.duration_s / 60, 1) : null }));
     } else {
       update(e.key, x => ({ ...x, sets: e.last!.sets.map(s => ({
-        weight: s.weight_kg === null ? null : round(kgTo(s.weight_kg, units.weight), 1), reps: s.reps, done: false })) }));
+        weight: s.weight_kg === null ? null : round(kgTo(s.weight_kg, units.weight), 1), reps: s.reps, done: false, warmup: !!s.warmup })) }));
     }
   };
 
@@ -141,7 +141,7 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone, notes: draft.notes.trim() || null,
       entries: counted.map(e => ({
         exercise_id: e.exercise_id, effort: e.effort,
-        sets: loggedSets(e).map(s => ({ reps: s.reps, weight_kg: s.weight === null ? null : round(toKg(s.weight, units.weight), 3) })),
+        sets: loggedSets(e).map(s => ({ reps: s.reps, weight_kg: s.weight === null ? null : round(toKg(s.weight, units.weight), 3), warmup: !!s.warmup })),
         distance_m: e.kind === 'cardio' && e.distance ? round(toM(e.distance, units.distance), 1) : null,
         duration_s: e.kind !== 'strength' && e.minutes ? Math.round(e.minutes * 60) : null,
       })),
@@ -261,8 +261,10 @@ function EntryCard({ e, update, remove, sameAsLast, toggleDone, finishExercise }
     ? `${fmtMinutes(e.last.duration_s)}${e.last.effort ? `, effort ${e.last.effort}` : ''}`
     : e.kind === 'cardio'
     ? `${e.last.distance_m ? `${round(mTo(e.last.distance_m, units.distance), 2)} ${units.distance}` : ''}${e.last.duration_s ? ` in ${fmtDuration(e.last.duration_s)}` : ''}`
-    : e.last.sets.map(s => `${s.weight_kg ? round(kgTo(s.weight_kg, units.weight), 1) : 'BW'}×${s.reps ?? 0}`).join(', ')) : null;
-  const done = e.sets.filter(s => s.reps).length;
+    : e.last.sets.map(s => `${s.warmup ? 'W ' : ''}${s.weight_kg ? round(kgTo(s.weight_kg, units.weight), 1) : 'BW'}×${s.reps ?? 0}`).join(', ')) : null;
+  const done = e.sets.filter(s => s.reps && !s.warmup).length;
+  // Working sets are numbered 1, 2, 3…; warm-ups show W and don't take a number.
+  const setLabel = (i: number) => (e.sets[i].warmup ? 'W' : String(e.sets.slice(0, i + 1).filter(s => !s.warmup).length));
   return (
     <section className={card}>
       <div className="flex items-center gap-2">
@@ -308,7 +310,12 @@ function EntryCard({ e, update, remove, sameAsLast, toggleDone, finishExercise }
               <div className="space-y-1.5">
                 {e.sets.map((s, i) => (
                   <div key={i} className="grid grid-cols-[2rem_1fr_1fr_2.75rem] gap-2 items-center">
-                    <span className="text-xs text-neutral-500 text-center tabular-nums">{i + 1}</span>
+                    <button type="button" aria-pressed={!!s.warmup}
+                      aria-label={s.warmup ? `Warm-up set; make it a working set` : `Set ${setLabel(i)}; make it a warm-up`}
+                      onClick={() => update(x => ({ ...x, sets: x.sets.map((y, j) => (j === i ? { ...y, warmup: !y.warmup } : y)) }))}
+                      className={`h-11 rounded-lg text-xs tabular-nums ${s.warmup ? 'bg-amber-500/20 text-amber-300 font-semibold' : 'text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300'}`}>
+                      {setLabel(i)}
+                    </button>
                     <NumberField value={s.weight} min={0} max={2000} className={numIn} ariaLabel={`Set ${i + 1} weight`}
                       placeholder={lastWeight(e, i, units)?.toString() ?? (lastSet(e, i) ? 'BW' : undefined)}
                       onChange={v => update(x => ({ ...x, sets: x.sets.map((y, j) => (j === i ? { ...y, weight: v } : y)) }))} />
@@ -325,7 +332,7 @@ function EntryCard({ e, update, remove, sameAsLast, toggleDone, finishExercise }
               </div>
               <div className="mt-2 flex gap-2">
                 <button type="button" className="flex-1 min-h-10 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs text-neutral-200 flex items-center justify-center gap-1"
-                  onClick={() => update(x => ({ ...x, sets: [...x.sets, { ...(x.sets[x.sets.length - 1] ?? { weight: null, reps: null }), done: false }] }))}>
+                  onClick={() => update(x => ({ ...x, sets: [...x.sets, { ...(x.sets[x.sets.length - 1] ?? { weight: null, reps: null }), done: false, warmup: false }] }))}>
                   <Plus size={14} /> Add set
                 </button>
                 {e.sets.length > 1 && (
@@ -333,6 +340,7 @@ function EntryCard({ e, update, remove, sameAsLast, toggleDone, finishExercise }
                     onClick={() => update(x => ({ ...x, sets: x.sets.slice(0, -1) }))}>Remove last</button>
                 )}
               </div>
+              <p className="mt-1.5 text-[11px] text-neutral-500">Tap a set number to mark it a warm-up (W): it’s logged but doesn’t count towards records or muscles.</p>
             </div>
           )}
           <div>

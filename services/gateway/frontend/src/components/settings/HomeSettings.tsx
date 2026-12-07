@@ -198,7 +198,7 @@ export const HomeSettingsCard = () => {
         <div>
           <h2 className="text-xl font-semibold text-neutral-100">Home Profile</h2>
           <p className="text-sm text-neutral-400 mt-1">
-            Your address sets local weather and sunrise/sunset times. Floors set up the Rooms tab.
+            Your address sets local weather and sunrise/sunset times. Floors set up the floor plan in Home → Rooms.
           </p>
         </div>
 

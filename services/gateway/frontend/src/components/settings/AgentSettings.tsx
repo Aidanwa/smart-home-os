@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { request } from '../../lib/api';
 import { useHealthEnabled } from '../../lib/health';
 import { useCalendarEnabled } from '../../lib/calendar';
+import { useTodoEnabled } from '../../lib/todo';
 
 // Pre-configured models mapping for future expansion
 const PROVIDER_MODELS: Record<string, string[]> = {
@@ -25,6 +26,7 @@ export function AgentSettings() {
   const healthOn = useHealthEnabled() === true;
   const [calendarAccess, setCalendarAccess] = useState(false);
   const calendarOn = useCalendarEnabled() === true;
+  const todoOn = useTodoEnabled() === true;
   const [todoAccess, setTodoAccess] = useState(false);
   const [hasCustomKey, setHasCustomKey] = useState(false);
   const [apiKey, setApiKey] = useState('');
@@ -109,7 +111,7 @@ export function AgentSettings() {
             ...(healthOn ? { health_access: healthAccess } : {}),
             // Only while the calendar is on (Settings → Connections).
             ...(calendarOn ? { calendar_access: calendarAccess } : {}),
-            todo_access: todoAccess,
+            ...(todoOn ? { todo_access: todoAccess } : {}),
           }
         })
       }));
@@ -228,7 +230,7 @@ export function AgentSettings() {
           </div>
         )}
 
-        <div className="p-4 bg-neutral-950 border border-neutral-800 rounded-xl flex items-center gap-3">
+        {todoOn && <div className="p-4 bg-neutral-950 border border-neutral-800 rounded-xl flex items-center gap-3">
           <div className="w-8 h-8 shrink-0 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center">
             <ListTodo size={14} className="text-neutral-400" />
           </div>
@@ -246,7 +248,7 @@ export function AgentSettings() {
             />
             <div className="w-9 h-5 bg-neutral-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-neutral-300 after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-500"></div>
           </label>
-        </div>
+        </div>}
 
         {/* Authentication Context Section */}
         <div className="p-4 bg-neutral-950 border border-neutral-800 rounded-xl space-y-4">

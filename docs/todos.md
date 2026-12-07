@@ -34,6 +34,7 @@ A B due today ranks with an A that has no deadline; a C never beats an A. The hu
 
 | Route | Who |
 |---|---|
+| `GET/PUT /api/todos/enabled` | browser only: `{enabled}` |
 | `GET /api/todos` | reader: `day`, `frog`, `tomorrow_frog`, `items` (A–C ranked, without the frog), `later` (D/E), `done_today`, `streak`, `counts` |
 | `POST /api/todos` | adder: `title`, optional `notes`, `importance` (B), `effort` (medium), `due_date`. An API token gets only `{"status": "added"}` back |
 | `PATCH /api/todos/{id}` | reader: any field; `status` done/dropped/open (open = undo); `due_date: null` clears |
@@ -41,7 +42,9 @@ A B due today ranks with an A that has no deadline; a C never beats an A. The hu
 | `PUT /api/todos/frog` | reader: `{id, day: "today"\|"tomorrow"}` |
 | `GET/PUT /api/todos/reminders[/{key}]`, `POST …/{key}/test` | browser only |
 
-**Reader:** the browser session, or the assistant when that person turned on `agent_settings.todo_access` (Settings → Agent, off by default, browser-only). **Adder:** also an API token. No per-person on/off: every account has the tab. Max 500 open items.
+**On/off:** per person, off by default (Settings → Account → To-do list; `ui_settings.todo_enabled` via `GET/PUT /api/todos/enabled`, browser only). While off, every other route refuses, the tab and the routine options are hidden, the assistant gets no tools, and to-do conditions and placeholders fail. Turning it off keeps the list and pauses the ready-made reminders (restored when it's turned back on).
+
+**Reader:** the browser session, or the assistant when that person turned on `agent_settings.todo_access` (Settings → Agent, off by default, browser-only). **Adder:** also an API token. Max 500 open items.
 
 ## UI (`components/todos/`, `#todo`, `#todo/plan`, `#todo/reminders`)
 

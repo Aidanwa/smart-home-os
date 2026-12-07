@@ -28,9 +28,10 @@ TASKS = {
     "weigh_in": ("Weigh-in", None),
     "water": ("Water", "water_glasses"),
     "creatine": ("Creatine", "creatine_grams"),
+    "protein": ("Protein", "protein_grams"),
     "workout": ("Workout", "workouts_per_week"),  # or a rest day (PUT /rest-day)
 }
-METRICS = ["steps", "time_outside", "mood", "energy", "stress", "weight", "water", "creatine", "rest_day"]
+METRICS = ["steps", "time_outside", "mood", "energy", "stress", "weight", "water", "creatine", "protein_intake", "rest_day"]
 DEFAULT = ["journal", "checkin"]
 STREAK_DAYS = 366
 
@@ -92,8 +93,8 @@ def _judge(task: str, day: date, today: date, values: dict, words: int, goals: d
     elif task == "weigh_in":
         value = 1.0 if "weight" in values else 0.0
         done = value > 0
-    elif task in ("water", "creatine"):  # logged by hand, so nothing logged is none taken, not missing data
-        value = float(values.get(task, 0))
+    elif task in ("water", "creatine", "protein"):  # logged by hand, so nothing logged is none taken, not missing data
+        value = float(values.get("protein_intake" if task == "protein" else task, 0))
         done = value >= target
     else:
         value = values.get("steps" if task == "steps" else "time_outside")

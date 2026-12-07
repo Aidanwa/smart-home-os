@@ -257,7 +257,7 @@ async def write_profile(body: ProfileIn, request: Request, caller: Caller = Depe
 
 class DrinkIn(BaseModel):
     id: str | None = Field(None, max_length=40)
-    kind: Literal["caffeine", "alcohol", "water", "creatine"]
+    kind: Literal["caffeine", "alcohol", "water", "creatine", "protein_intake"]
     name: str = Field(min_length=1, max_length=40)
     amount: float
     serving: str | None = Field(None, max_length=20)
@@ -270,7 +270,7 @@ class DrinksIn(BaseModel):
 
 @router.get("/drinks")
 async def read_drinks(caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
-    """Your quick-log drinks: caffeine in mg, alcohol in standard drinks, water in glasses, creatine in grams, per serving."""
+    """Your quick-log drinks: caffeine in mg, alcohol in standard drinks, water in glasses, creatine and protein in grams, per serving."""
     return {"drinks": drink_list.of(await get_profile(db, caller.id))}
 
 
@@ -753,6 +753,7 @@ class SetIn(BaseModel):
     reps: int | None = Field(None, ge=0, le=1000)
     weight_kg: float | None = Field(None, ge=0, le=1000)
     effort: int | None = Field(None, ge=1, le=10)
+    warmup: bool = False  # kept in the log, left out of stats, records and muscle counts
 
 
 class SchemeIn(BaseModel):
@@ -845,7 +846,8 @@ async def _fill_workout(db: AsyncSession, caller: Caller, w: HealthWorkout, body
         await db.flush()
         sets = entry.sets or ([SetIn(reps=entry.scheme.reps, weight_kg=entry.scheme.weight_kg)] * entry.scheme.sets
                               if entry.scheme else [])
-        db.add_all([HealthSet(entry_id=row.id, position=i, reps=s.reps, weight_kg=s.weight_kg, effort=s.effort)
+        db.add_all([HealthSet(entry_id=row.id, position=i, reps=s.reps, weight_kg=s.weight_kg, effort=s.effort,
+                              warmup=s.warmup)
                     for i, s in enumerate(sets)])
 
 
@@ -862,7 +864,8 @@ async def _workouts_out(db: AsyncSession, workouts: list[HealthWorkout], caller:
                              .order_by(HealthSet.position))).all()
     by_entry: dict[uuid.UUID, list] = {}
     for s in sets:
-        by_entry.setdefault(s.entry_id, []).append({"reps": s.reps, "weight_kg": s.weight_kg, "effort": s.effort})
+        by_entry.setdefault(s.entry_id, []).append({"reps": s.reps, "weight_kg": s.weight_kg, "effort": s.effort,
+                                                    "warmup": s.warmup})
     by_workout: dict[uuid.UUID, list] = {}
     for e, ex in entries:
         pace = round(e.duration_s / (e.distance_m / 1000), 1) if e.distance_m and e.duration_s else None
@@ -1112,8 +1115,11 @@ async def summary(request: Request, caller: Caller = Depends(reader), db: AsyncS
         items = []
         for e in w["entries"]:
             part = {"exercise": e["exercise"], "category": e["category"]}
-            if e["sets"]:
-                part["sets"] = [[s["reps"], s["weight_kg"]] for s in e["sets"]]
+            work = [s for s in e["sets"] if not s.get("warmup")]
+            if work:
+                part["sets"] = [[s["reps"], s["weight_kg"]] for s in work]
+            if len(work) < len(e["sets"]):
+                part["warmup_sets"] = len(e["sets"]) - len(work)
             for k in ("effort", "distance_m", "duration_s", "pace_s_per_km"):
                 if e[k] is not None:
                     part[k] = e[k]

@@ -162,3 +162,13 @@ async def placeholders(db: AsyncSession, user_id: uuid.UUID, now: datetime, tz: 
         "due_today": join(due[:5]) + (f" (+{len(due) - 5} more)" if len(due) > 5 else "") if due else "nothing",
         "open": str(len(ordered)),
     }
+
+
+ENABLED_KEY = "todo_enabled"  # ui_settings; off by default, changed only through PUT /api/todos/enabled
+
+
+async def enabled(db: AsyncSession, user_id) -> bool:
+    """Whether this person turned the to-do list on (Settings → Account)."""
+    from shared.database.models import UserPreference
+    ui = await db.scalar(select(UserPreference.ui_settings).where(UserPreference.user_id == user_id))
+    return (ui or {}).get(ENABLED_KEY) is True

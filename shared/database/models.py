@@ -573,7 +573,8 @@ class HealthWorkoutEntry(Base):
 
 
 class HealthSet(Base):
-    """One set of a strength exercise."""
+    """One set of a strength exercise. A warm-up set is kept for the log but left out of stats,
+    records and muscle counts."""
     __tablename__ = "health_sets"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -582,6 +583,7 @@ class HealthSet(Base):
     reps: Mapped[int | None] = mapped_column(SmallInteger)
     weight_kg: Mapped[float | None] = mapped_column(Double)
     effort: Mapped[int | None] = mapped_column(SmallInteger)
+    warmup: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
 
 class HealthJournal(Base):

@@ -2,17 +2,17 @@
 import { useState } from 'react';
 import { 
   Home, Sparkles, Workflow, Settings, HeartPulse, ListTodo,
-  PanelLeftClose, PanelLeft, Map,
+  PanelLeftClose, PanelLeft,
 } from 'lucide-react';
 import type { SystemHealth } from '../../hooks/useSystemHealth';
 import { HealthDetails, HealthDot } from './HealthStatus';
 
 interface SidebarProps {
-  activeTab: 'home' | 'todo' | 'agent' | 'rooms' | 'routines' | 'health' | 'settings';
-  setActiveTab: (tab: 'home' | 'todo' | 'agent' | 'rooms' | 'routines' | 'health' | 'settings') => void;
-  badges?: Partial<Record<'home' | 'todo' | 'agent' | 'rooms' | 'routines' | 'health', number>>;
+  activeTab: 'home' | 'agent' | 'routines' | 'health' | 'todo' | 'settings';
+  setActiveTab: (tab: 'home' | 'agent' | 'routines' | 'health' | 'todo' | 'settings') => void;
+  badges?: Partial<Record<'home' | 'agent' | 'routines' | 'health' | 'todo', number>>;
   /** A plain dot with its own label, e.g. a new reply from the assistant. */
-  dots?: Partial<Record<'home' | 'todo' | 'agent' | 'rooms' | 'routines' | 'health', string>>;
+  dots?: Partial<Record<'home' | 'agent' | 'routines' | 'health' | 'todo', string>>;
   /** Tabs this account can't use (a member without the assistant or routines ability). */
   hidden?: readonly string[];
   health: SystemHealth;
@@ -23,11 +23,10 @@ export function Sidebar({ activeTab, setActiveTab, badges = {}, dots = {}, healt
 
   const navItems = [
     { id: 'home', icon: Home, label: 'Home' },
-    { id: 'todo', icon: ListTodo, label: 'To-do' },
     { id: 'agent', icon: Sparkles, label: 'Agent' },
-    { id: 'rooms', icon: Map, label: 'Rooms' },
     { id: 'routines', icon: Workflow, label: 'Routines' },
     { id: 'health', icon: HeartPulse, label: 'Health' },
+    { id: 'todo', icon: ListTodo, label: 'To-do' },
   ] as const;
 
   return (

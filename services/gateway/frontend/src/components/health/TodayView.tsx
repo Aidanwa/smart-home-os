@@ -25,7 +25,7 @@ const BODY = ['weight', 'body_fat', 'muscle_mass', 'bone_mass', 'body_water'] as
 type BodyKey = typeof BODY[number];
 
 const METRIC_NAMES: Record<string, string> = {
-  caffeine: 'Caffeine', alcohol: 'Drinks', water: 'Water', creatine: 'Creatine', mood: 'Mood', energy: 'Energy', stress: 'Stress', steps: 'Steps',
+  caffeine: 'Caffeine', alcohol: 'Drinks', water: 'Water', creatine: 'Creatine', protein_intake: 'Protein', mood: 'Mood', energy: 'Energy', stress: 'Stress', steps: 'Steps',
   walking_distance: 'Walking distance', flights: 'Flights', walking_speed: 'Walking speed', step_length: 'Step length',
   weight: 'Weight', screen_time: 'Screen time', sleep: 'Sleep',
 };
@@ -231,7 +231,7 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
               : t.key === 'steps' ? `${t.value === null ? '–' : Math.round(t.value).toLocaleString()} / ${t.target?.toLocaleString()}`
               : t.key === 'outside' ? `${t.value === null ? '–' : Math.round(t.value)} / ${t.target} min`
               : t.key === 'water' ? `${+(t.value ?? 0).toFixed(1)} / ${t.target} glasses`
-              : t.key === 'creatine' ? `${+(t.value ?? 0).toFixed(1)} / ${t.target} g`
+              : t.key === 'creatine' || t.key === 'protein' ? `${+(t.value ?? 0).toFixed(1)} / ${t.target} g`
               : t.key === 'workout' ? (t.status === 'done'
                 ? (t.value ? `${t.value} workout${t.value === 1 ? '' : 's'}` : 'Rest day')
                 : `${status.week.workouts} of ${status.week.goal} this week`)
@@ -374,6 +374,8 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
           <DrinkButton kind="alcohol" drinks={drinks} today={total('alcohol')} onDrinks={setDrinks} />
           <DrinkButton kind="water" drinks={drinks} today={total('water')} onDrinks={setDrinks} />
           <DrinkButton kind="creatine" drinks={drinks} today={total('creatine')} onDrinks={setDrinks} />
+          <DrinkButton kind="protein_intake" drinks={drinks} today={total('protein_intake')} onDrinks={setDrinks}
+            className="sm:col-span-2 lg:col-span-1 xl:col-span-2" />
         </div>
         <div className="mt-2 grid grid-cols-4 gap-2">
           <QuickTile icon={<CheckinIcon size={20} className="text-sky-300" />} text="Check-in" onClick={() => setCheckin(true)} />
@@ -432,7 +434,7 @@ function sampleValue(s: Sample, wu: 'lb' | 'kg'): string {
   if (s.metric === 'caffeine') return `${Math.round(s.value)} mg`;
   if (s.metric === 'alcohol') return `${+s.value.toFixed(1)} drink${s.value === 1 ? '' : 's'}`;
   if (s.metric === 'water') return `${+s.value.toFixed(1)} glass${s.value === 1 ? '' : 'es'}`;
-  if (s.metric === 'creatine') return `${+s.value.toFixed(1)} g`;
+  if (s.metric === 'creatine' || s.metric === 'protein_intake') return `${+s.value.toFixed(1)} g`;
   if (s.metric === 'mood' || s.metric === 'energy' || s.metric === 'stress') return `${s.value} / 5`;
   if (s.unit === 'min') return `${Math.round(s.value)} min`;
   if (s.unit === 'count') return Math.round(s.value).toLocaleString();

@@ -29,9 +29,10 @@ import { RoutinesView } from './components/routines/RoutinesView';
 import { HealthView } from './components/health/HealthView';
 import { TodoView } from './components/todos/TodoView';
 import { useHealthEnabled } from './lib/health';
+import { useTodoEnabled } from './lib/todo';
 import { useRoutineAlerts } from './hooks/useRoutines';
 
-const TABS = ['home', 'todo', 'agent', 'rooms', 'routines', 'health', 'settings'] as const;
+const TABS = ['home', 'agent', 'routines', 'health', 'todo', 'settings'] as const;
 type Tab = typeof TABS[number];
 
 /** The tab lives in the URL hash (#routines), so refresh, Back and links work. Spotify's
@@ -40,8 +41,17 @@ type Tab = typeof TABS[number];
 function tabFromUrl(): Tab {
   if (new URLSearchParams(window.location.search).has('code')) return 'settings';
   const h = window.location.hash.slice(1).split('/')[0];
-  return (TABS as readonly string[]).includes(h) ? (h as Tab) : 'home';
+  return (TABS as readonly string[]).includes(h) ? (h as Tab) : 'home';  // #rooms is Home's Rooms view
 }
+
+/** Rooms used to be its own tab. A #rooms link becomes #home with Home's view set to Rooms. */
+function roomsLink(): boolean {
+  if (window.location.hash.slice(1).split('/')[0] !== 'rooms') return false;
+  try { localStorage.setItem('home.view', 'rooms'); } catch { /* private mode */ }
+  history.replaceState(null, '', '#home');
+  return true;
+}
+roomsLink();  // a link that opened the app
 
 /** A choice from a fixed list, remembered in localStorage (per device; harmless if unavailable). */
 function useStoredChoice<T extends string>(key: string, options: readonly T[], fallback: T) {
@@ -74,8 +84,9 @@ function AuthenticatedDashboard() {
   const [urlTab, setTabState] = useState<Tab>(tabFromUrl);
   // Tabs a member's account can't use are hidden, and a link to one lands on Home.
   const healthOn = useHealthEnabled();  // Settings → Account → Health adds the tab
+  const todoOn = useTodoEnabled();  // and To-do list adds its own
   const hiddenTabs: Tab[] = [...(can('assistant') ? [] : ['agent' as const]), ...(can('routines') ? [] : ['routines' as const]),
-    ...(healthOn ? [] : ['health' as const])];
+    ...(healthOn ? [] : ['health' as const]), ...(todoOn ? [] : ['todo' as const])];
   const activeTab: Tab = hiddenTabs.includes(urlTab) ? 'home' : urlTab;
   useEffect(() => {
     const onHash = () => setTabState(tabFromUrl());
@@ -89,7 +100,13 @@ function AuthenticatedDashboard() {
   };
   const routineAlerts = useRoutineAlerts(activeTab === 'routines');
   // Home's view and sort choices are remembered on this device.
-  const [dashboardView, setDashboardView] = useStoredChoice('home.view', ['devices', 'groups'] as const, 'devices');
+  const [dashboardView, setDashboardView] = useStoredChoice('home.view', ['devices', 'groups', 'rooms'] as const, 'devices');
+  // Rooms used to be its own tab: a #rooms link opens Home on the Rooms view (on load, see roomsLink).
+  useEffect(() => {
+    const fromLink = () => { if (roomsLink()) setDashboardView('rooms'); };
+    window.addEventListener('hashchange', fromLink);
+    return () => window.removeEventListener('hashchange', fromLink);
+  }, []);  // eslint-disable-line react-hooks/exhaustive-deps
   const [sortMode, setSortMode] = useStoredChoice('home.sort', ['type', 'room', 'alphabetical'] as const, 'type');
   const roomIndex = useRoomIndex(activeTab === 'home' && dashboardView === 'devices' && sortMode === 'room');
 
@@ -191,6 +208,16 @@ function AuthenticatedDashboard() {
   };
   const deviceCount = Object.keys(devices).filter(k => k !== 'bridge').length;
 
+  // Home shows devices, groups, or the rooms floor plan (once its own tab).
+  const viewSwitch = (
+    <div className="flex shrink-0 bg-neutral-900/50 p-1 rounded-xl border border-neutral-800" role="group" aria-label="Home view">
+      {(['devices', 'groups', 'rooms'] as const).map(v => (
+        <button key={v} onClick={() => setDashboardView(v)} aria-pressed={dashboardView === v}
+          className={`px-1.5 sm:px-4 py-1.5 rounded-lg text-sm font-medium capitalize ${dashboardView === v ? 'bg-neutral-700 text-white' : 'text-neutral-400'}`}>{v}</button>
+      ))}
+    </div>
+  );
+
   return (
     // The chat lives here, above the tabs, so a reply keeps coming while you look elsewhere.
     <AgentChatProvider visible={activeTab === 'agent'}>
@@ -207,7 +234,19 @@ function AuthenticatedDashboard() {
         {/* A crash inside one tab shows a message there instead of blanking the app.
             Keyed by tab, so switching tabs gives the broken one a fresh start. */}
         <ErrorBoundary key={activeTab} label={`${activeTab} tab`}>
-        {activeTab === 'home' && (
+        {activeTab === 'home' && dashboardView === 'rooms' && (
+          // The floor plan needs the full height, so Rooms gets a slim bar with the switch instead of Home's header.
+          <div className="flex-1 min-h-0 flex flex-col animate-in fade-in duration-300">
+            <div className="flex items-center justify-end gap-2 px-4 py-2 border-b border-neutral-800 shrink-0">
+              <div className="md:hidden mr-auto -ml-2"><HealthButton health={health} /></div>
+              {viewSwitch}
+            </div>
+            <div className="flex-1 min-h-0">
+              <ErrorBoundary label="rooms view"><RoomsView devices={devices} toggleDevice={toggleDevice} /></ErrorBoundary>
+            </div>
+          </div>
+        )}
+        {activeTab === 'home' && dashboardView !== 'rooms' && (
           // CHANGED: Moved the padding and scroll into the specific home container
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-10 animate-in fade-in duration-500">
             <header className="mb-8 flex flex-col md:flex-row md:justify-between md:items-center gap-4">
@@ -234,10 +273,7 @@ function AuthenticatedDashboard() {
                     <ChevronDown size={16} className="absolute right-2 sm:right-2.5 text-neutral-500 pointer-events-none" />
                   </label>
                 )}
-                <div className="flex shrink-0 bg-neutral-900/50 p-1 rounded-xl border border-neutral-800">
-                  <button onClick={() => setDashboardView('devices')} className={`px-2 sm:px-4 py-1.5 rounded-lg text-sm font-medium ${dashboardView === 'devices' ? 'bg-neutral-700 text-white' : 'text-neutral-400'}`}>Devices</button>
-                  <button onClick={() => setDashboardView('groups')} className={`px-2 sm:px-4 py-1.5 rounded-lg text-sm font-medium ${dashboardView === 'groups' ? 'bg-neutral-700 text-white' : 'text-neutral-400'}`}>Groups</button>
-                </div>
+                {viewSwitch}
                 {/* Devices only; hidden rather than unmounted so a pairing window keeps announcing joins on Groups */}
                 <div className={dashboardView === 'devices' ? 'contents' : 'hidden'}>
                   {can('devices') && <PairingButton devices={devices} permitJoin={permitJoin} />}
@@ -277,7 +313,7 @@ function AuthenticatedDashboard() {
                   ) : (
                     <>
                       {sortMode === 'room' && roomIndex && roomIndex.rooms.length === 0 && (
-                        <p className="mb-6 text-sm text-neutral-500">No rooms yet. Draw them in the <a href="#rooms" className="text-neutral-300 underline">Rooms</a> tab and put devices in them.</p>
+                        <p className="mb-6 text-sm text-neutral-500">No rooms yet. Draw them in the <button type="button" onClick={() => setDashboardView('rooms')} className="text-neutral-300 underline">Rooms</button> view and put devices in them.</p>
                       )}
                       {displaySections.map(section => (
                         <DeviceCategorySection key={section.id} {...section} action={sectionAction(section)} sendCommand={sendCommand} toggleDevice={toggleDevice} renameDevice={renameDevice} deleteDevice={deleteDevice} />
@@ -293,8 +329,6 @@ function AuthenticatedDashboard() {
         )}
 
         {activeTab === 'agent' && <AgentChat />}
-
-        {activeTab === 'rooms' && <RoomsView devices={devices} toggleDevice={toggleDevice} />}
 
         {activeTab === 'routines' && <RoutinesView devices={devices} />}
 

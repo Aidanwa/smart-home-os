@@ -325,9 +325,11 @@ class Renderer:
             self._todo = {}
             if self.owner_id is not None:
                 import uuid
-                from todos.store import placeholders
+                from todos.store import enabled, placeholders
+                owner = uuid.UUID(str(self.owner_id))
                 async with AsyncSessionLocal() as db:
-                    self._todo = await placeholders(db, uuid.UUID(str(self.owner_id)), datetime.now(self.tz), self.tz)
+                    if await enabled(db, owner):
+                        self._todo = await placeholders(db, owner, datetime.now(self.tz), self.tz)
         return self._todo
 
     async def render(self, text: str | None, temp_unit: TempUnit) -> str | None:
@@ -364,7 +366,7 @@ class Renderer:
                 if what not in TODO_TOKENS:
                     return self._miss(f"{{{body}}}: not a to-do placeholder")
                 if what not in todo:
-                    return self._miss(f"{{{body}}}: the routine has no owner")
+                    return self._miss(f"{{{body}}}: the routine has no owner, or their to-do list is off")
                 return todo[what]
             if body.startswith(ROOM):
                 room = self._rooms.get(body[len(ROOM):])

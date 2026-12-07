@@ -5,7 +5,8 @@ import type { Exercise, ExerciseKind, ExerciseSession, Workout, WorkoutTemplate 
 
 export const DRAFT = 'health-workout-draft';
 
-export interface DraftSet { weight: number | null; reps: number | null; done: boolean }
+/** warmup: a warm-up set (missing in drafts saved before warm-ups existed). */
+export interface DraftSet { weight: number | null; reps: number | null; done: boolean; warmup?: boolean }
 export interface DraftEntry {
   key: string; exercise_id: string; name: string; kind: ExerciseKind;
   sets: DraftSet[]; effort: number | null; distance: number | null; minutes: number | null;
@@ -46,7 +47,7 @@ export function draftFromWorkout(w: Workout, units: Units): Draft {
     ...emptyDraft(),
     entries: w.entries.map((e, i) => ({
       ...entryFor({ id: e.exercise_id, name: e.exercise, kind: e.kind },
-        e.sets.length ? e.sets.map(s => ({ weight: s.weight_kg === null ? null : round(kgTo(s.weight_kg, units.weight), 1), reps: s.reps, done: false })) : [blank()],
+        e.sets.length ? e.sets.map(s => ({ weight: s.weight_kg === null ? null : round(kgTo(s.weight_kg, units.weight), 1), reps: s.reps, done: false, warmup: !!s.warmup })) : [blank()],
         i === 0),
       distance: e.kind === 'cardio' && e.distance_m ? round(mTo(e.distance_m, units.distance), 2) : null,
       minutes: e.kind !== 'strength' && e.duration_s ? round(e.duration_s / 60, 1) : null,

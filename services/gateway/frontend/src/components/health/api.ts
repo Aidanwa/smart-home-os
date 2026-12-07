@@ -2,7 +2,7 @@
 // metres and seconds; lib/units.ts converts for display.
 import { request } from '../../lib/api';
 
-export type TaskKey = 'journal' | 'checkin' | 'steps' | 'outside' | 'weigh_in' | 'water' | 'creatine' | 'workout';
+export type TaskKey = 'journal' | 'checkin' | 'steps' | 'outside' | 'weigh_in' | 'water' | 'creatine' | 'protein' | 'workout';
 export type TaskStatus = 'done' | 'missed' | 'no_data' | 'open' | 'off';
 export type DayStatus = 'done' | 'partial' | 'missed' | 'open' | 'none' | 'before';
 
@@ -16,7 +16,7 @@ export interface TodayStatus {
   week: { workouts: number; goal: number | null; days_left: number; behind: boolean };
 }
 
-export type GoalKey = 'journal_words' | 'workouts_per_week' | 'outside_minutes' | 'steps' | 'water_glasses' | 'creatine_grams';
+export type GoalKey = 'journal_words' | 'workouts_per_week' | 'outside_minutes' | 'steps' | 'water_glasses' | 'creatine_grams' | 'protein_grams';
 
 export interface Profile {
   exists: boolean;
@@ -33,9 +33,9 @@ export interface Profile {
 
 export interface Drink {
   id: string;
-  kind: 'caffeine' | 'alcohol' | 'water' | 'creatine';
+  kind: 'caffeine' | 'alcohol' | 'water' | 'creatine' | 'protein_intake';
   name: string;
-  amount: number;        // per serving: mg of caffeine, standard drinks, glasses of water, or grams of creatine
+  amount: number;        // per serving: mg of caffeine, standard drinks, glasses of water, or grams of creatine or protein
   serving: string | null;
   default: boolean;
 }
@@ -53,7 +53,8 @@ export interface Exercise {
   primary_muscles: string[]; secondary_muscles: string[]; hidden: boolean; builtin: boolean;
 }
 
-export interface WorkoutSet { reps: number | null; weight_kg: number | null; effort: number | null }
+/** warmup: logged but left out of stats, records and muscle counts. */
+export interface WorkoutSet { reps: number | null; weight_kg: number | null; effort: number | null; warmup?: boolean }
 
 export interface WorkoutEntry {
   id: string; exercise_id: string; exercise: string; kind: ExerciseKind; category: string | null;

@@ -146,6 +146,7 @@ For a widget, the Action Button or Back Tap. Each is one **Get Contents of URL**
 | A drink | the same with `metric` = `alcohol`, `value` = `1` (standard drinks), `label` = e.g. `beer` |
 | Water | the same with `metric` = `water`, `value` = `1` (8 oz glasses), `label` = e.g. `glass` |
 | Creatine | the same with `metric` = `creatine`, `value` = `5` (grams) |
+| Protein | the same with `metric` = `protein_intake`, `value` = grams of protein, `label` = e.g. `shake` |
 | Check-in | three dictionaries in `samples`, `mood`, `energy` and `stress`, each with a `value` from 1 to 5. Use **Choose from Menu** (1–5) three times, before the request. |
 | Screen time | `metric` = `screen_time`, `value` = the day's total in minutes, `key` = `screen_time:` + the date as `yyyy-MM-dd`. Shortcuts can't read Screen Time, so use **Ask for Input** and type the number from Settings → Screen Time. A 10 PM Time of Day automation can start it; it will wait for you to type. |
 

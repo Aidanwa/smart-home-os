@@ -59,13 +59,17 @@ async def calendar_access(user_id: str) -> bool:
 
 
 async def todo_access(user_id: str) -> bool:
-    """Whether this user lets the assistant use their to-do list (Settings → Agent). Off by default.
-    The gateway enforces the same."""
+    """Whether this user has the to-do list on (Settings → Account) and lets the assistant use it
+    (Settings → Agent). Both off by default. The gateway enforces the same."""
     try:
         async with AsyncSessionLocal() as session:
-            settings = await session.scalar(
-                select(UserPreference.agent_settings).where(UserPreference.user_id == uuid.UUID(user_id))) or {}
-        return settings.get("todo_access") is True
+            row = (await session.execute(
+                select(UserPreference.agent_settings, UserPreference.ui_settings)
+                .where(UserPreference.user_id == uuid.UUID(user_id)))).first()
+        if row is None:
+            return False
+        agent, ui = row[0] or {}, row[1] or {}
+        return agent.get("todo_access") is True and ui.get("todo_enabled") is True
     except Exception as e:
         logger.warning(f"Couldn't read the to-do access setting: {e}")
         return False

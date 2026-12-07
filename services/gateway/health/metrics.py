@@ -46,6 +46,8 @@ _ALL = [
     Metric("water", "glasses", "sum", 0, 50),  # 8 fl oz (about 240 ml) each
     # supplements, logged like drinks (health/drinks.py)
     Metric("creatine", "g", "sum", 0, 100),
+    # protein eaten, logged like drinks; "protein" above is the scale's body composition %
+    Metric("protein_intake", "g", "sum", 0, 1000),
     # check-in, 1-5 each
     Metric("mood", "score", "avg", 1, 5, integer=True),
     Metric("energy", "score", "avg", 1, 5, integer=True),
@@ -86,6 +88,7 @@ GOALS = {
     "steps": (1, 100_000),              # per day
     "water_glasses": (1, 40),           # per day
     "creatine_grams": (1, 50),          # per day
+    "protein_grams": (1, 500),          # per day
 }
 DEFAULT_GOALS = {"journal_words": 250}
 

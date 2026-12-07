@@ -9,6 +9,7 @@ import { NumberField } from './NumberField';
 import { chip, input, label } from './styles';
 import { isReading } from './fieldLogic';
 import { useCalendarEnabled } from '../../lib/calendar';
+import { useTodoEnabled } from '../../lib/todo';
 
 export interface ActionFieldsProps {
   action: Action;
@@ -586,6 +587,7 @@ function ValuePicker({ attributes, rooms, onPick, onClose }: {
   const chosen = devices.find(d => d.ieee === device);
   const sensorRooms = rooms.filter(r => r.hasSensor);
   const calendarOn = useCalendarEnabled() === true;
+  const todoOn = useTodoEnabled() === true;
 
   return (
     <div className="border border-neutral-800 rounded-lg p-3 space-y-3">
@@ -596,12 +598,14 @@ function ValuePicker({ attributes, rooms, onPick, onClose }: {
           <button type="button" className={chip(false)} onClick={() => onPick('{calendar:birthdays}')}
             title="Whose birthday it is today, from your calendar. Only sent to you.">Today's birthdays</button>
         )}
+        {todoOn && <>
         <button type="button" className={chip(false)} onClick={() => onPick('{todo:frog}')}
           title="Today's frog from your to-do list. Only sent to you.">Today's frog</button>
         <button type="button" className={chip(false)} onClick={() => onPick('{todo:top3}')}
           title="The top three on your to-do list. Only sent to you.">Top 3 to-dos</button>
         <button type="button" className={chip(false)} onClick={() => onPick('{todo:due_today}')}
           title="Your to-dos due today or overdue. Only sent to you.">Due today</button>
+        </>}
       </div>
       <div>
         <span className={label}>A device reading</span>

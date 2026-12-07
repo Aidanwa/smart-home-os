@@ -7,7 +7,7 @@ import { BarChart, ChartCard, LineChart } from './charts';
 import { movingAverage, SERIES, type Point } from './chartUtil';
 
 const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']] as const;
-const METRICS = ['weight', 'body_fat', 'fat_free_mass', 'muscle_mass','steps', 'walking_distance', 'flights', 'caffeine', 'alcohol', 'water', 'creatine',
+const METRICS = ['weight', 'body_fat', 'fat_free_mass', 'muscle_mass','steps', 'walking_distance', 'flights', 'caffeine', 'alcohol', 'water', 'creatine', 'protein_intake',
   'mood', 'energy', 'stress', 'time_outside', 'screen_time', 'sleep'];
 // What each chart means, behind the ⓘ button rather than under every chart.
 const ABOUT: [string, string][] = [
@@ -16,7 +16,7 @@ const ABOUT: [string, string][] = [
   ['Body fat, fat and lean mass', 'Estimated by the scale from a weak current through your feet, so single readings jump around: they’re shown as weekly averages (monthly at 90 days and up). Lean mass is everything that isn’t fat: muscle, water, bone and organs. The change is the first average in the range against the last.'],
   ['Sleep', 'Time in bed from the Health app, counted on the morning it ends. Nights with no data are left out, not counted as zero.'],
   ['Steps, distance, time outside', 'Steps and distance come from your iPhone Shortcut; time outside from your home/away history.'],
-  ['Caffeine, drinks, water, creatine', 'What you logged on Today. Drinks are standard drinks (14 g of alcohol), water is 8 oz glasses.'],
+  ['Caffeine, drinks, water, creatine, protein', 'What you logged on Today. Drinks are standard drinks (14 g of alcohol), water is 8 oz glasses.'],
   ['Mood, energy and stress', 'Your check-ins, 1 to 5, averaged per day (per week at 90 days and up).'],
   ['Dashed line', 'Your goal, where you’ve set one in health settings.'],
 ];
@@ -111,6 +111,7 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
   const alcohol = series(d, days, 'alcohol', grain, 'perDay');
   const water = series(d, days, 'water', grain, 'perDay');
   const creatine = series(d, days, 'creatine', grain, 'perDay');
+  const protein = series(d, days, 'protein_intake', grain, 'perDay');
   const dist = series(d, days, 'walking_distance', grain, 'perDay', v => mTo(v, units.distance));
   const moodGrain: Grain = range <= 30 ? 'day' : 'week';
   const mood = ['mood', 'energy', 'stress'].map((m, i) => ({
@@ -119,7 +120,7 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
   const weekKeys = [...new Set(days.map(monday))];
   const perWeek: Point[] = weekKeys.map(k => ({ date: k, value: workouts.filter(w => monday(w.date) === k).length }));
   const byCat = new Map<string, number>();
-  for (const w of workouts) for (const e of w.entries) if (e.kind === 'strength') byCat.set(e.category ?? 'other', (byCat.get(e.category ?? 'other') ?? 0) + e.sets.length);
+  for (const w of workouts) for (const e of w.entries) if (e.kind === 'strength') byCat.set(e.category ?? 'other', (byCat.get(e.category ?? 'other') ?? 0) + e.sets.filter(s => !s.warmup).length);
   const catMax = Math.max(1, ...byCat.values());
   const caffTotal = days.reduce((a, x) => a + (d[x]?.caffeine ?? 0), 0);
   const alcTotal = days.reduce((a, x) => a + (d[x]?.alcohol ?? 0), 0);
@@ -217,6 +218,12 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
             <ChartCard title="Creatine (g)" subtitle={`${per}${goals.creatine_grams ? ` · goal ${goals.creatine_grams}` : ''}`}
               table={table(creatine, v => `${round(v, 1)} g`)}>
               <BarChart label="Creatine" points={creatine} goal={goals.creatine_grams} fmt={v => `${round(v, 1)} g`} />
+            </ChartCard>
+          )}
+          {has('protein_intake') && (
+            <ChartCard title="Protein (g)" subtitle={`${per}${goals.protein_grams ? ` · goal ${goals.protein_grams}` : ''}`}
+              table={table(protein, v => `${Math.round(v)} g`)}>
+              <BarChart label="Protein" points={protein} goal={goals.protein_grams} fmt={v => `${Math.round(v)} g`} />
             </ChartCard>
           )}
           {(has('mood') || has('energy') || has('stress')) && (

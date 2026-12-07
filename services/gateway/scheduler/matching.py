@@ -171,8 +171,10 @@ async def _check_todo(c: TodoCondition, now: datetime, tz: ZoneInfo, owner_id) -
     if owner_id is None:
         return "to-do conditions need the routine's owner"
     from shared.database.core import AsyncSessionLocal
-    from todos.store import measure
+    from todos.store import enabled, measure
     async with AsyncSessionLocal() as db:
+        if not await enabled(db, owner_id):
+            return "the routine owner's to-do list is off"
         actual = await measure(db, owner_id, c.measure, now, tz)
     return None if compare(c.op, actual, c.value) else "a to-do condition wasn't met"
 

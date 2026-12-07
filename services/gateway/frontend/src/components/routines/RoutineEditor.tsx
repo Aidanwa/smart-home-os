@@ -18,6 +18,7 @@ import { toast } from 'sonner';
 import { ConfirmDialog } from '../ui/dialog';
 import { useHealthEnabled } from '../../lib/health';
 import { useCalendarEnabled, useCalendars } from '../../lib/calendar';
+import { useTodoEnabled } from '../../lib/todo';
 
 interface Props {
   initial: RoutineSpec;
@@ -59,6 +60,7 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
   // Controllable devices (anything reporting an on/off state), sorted by name.
   const caps = useLightCapsMap();
   const healthOn = useHealthEnabled();  // "My health" conditions only for people with health on
+  const todoOn = useTodoEnabled() === true;  // "My to-do list" conditions only with the list on
   const calendarOn = useCalendarEnabled() === true;  // calendar triggers/conditions only with the calendar on
   const calendars = useCalendars();
   const deviceOptions = useMemo(
@@ -194,7 +196,7 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
         ))}
         {cond.editable && <div className="flex flex-wrap gap-2">
           {([['time_window', 'Between times'], ['days', 'Days'], ['sun', 'Dark / light'], ['room', 'Room'], ['presence', 'Home / away'], ['device', 'Device reading'],
-            ['holiday', 'Public holiday'], ['todo', 'My to-do list'],
+            ['holiday', 'Public holiday'], ...(todoOn ? [['todo', 'My to-do list']] as const : []),
             ...(calendarOn ? [['calendar', 'My calendar']] as const : []),
             ...(healthOn ? [['health', 'My health']] as const : [])] as const).map(([type, text]) => (
             <button key={type} type="button" className={addBtn}

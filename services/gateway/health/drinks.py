@@ -2,12 +2,12 @@
 
 A drink is {"id", "kind", "name", "amount", "serving", "default"}: amount is caffeine in mg per
 serving, standard drinks (14 g of alcohol) per serving, glasses of water (8 fl oz) per serving, or
-grams of creatine per serving (not a drink, but logged the same way). Logging one saves a sample of
-amount × servings, labelled with the drink's name.
+grams of creatine or of protein (protein_intake) per serving (not drinks, but logged the same way).
+Logging one saves a sample of amount × servings, labelled with the drink's name.
 """
 import re
 
-KINDS = {"caffeine": (1, 1000), "alcohol": (0.1, 10), "water": (0.1, 10), "creatine": (0.5, 30)}
+KINDS = {"caffeine": (1, 1000), "alcohol": (0.1, 10), "water": (0.1, 10), "creatine": (0.5, 30), "protein_intake": (1, 150)}
 MAX_DRINKS = 40
 
 DEFAULTS = [
@@ -25,8 +25,12 @@ DEFAULTS = [
     {"id": "water-glass", "kind": "water", "name": "Glass", "amount": 1, "serving": "glass", "default": True},
     {"id": "water-bottle", "kind": "water", "name": "Bottle", "amount": 2, "serving": "bottle", "default": False},
     {"id": "creatine-scoop", "kind": "creatine", "name": "Scoop", "amount": 5, "serving": "scoop", "default": True},
+    {"id": "protein-shake", "kind": "protein_intake", "name": "Shake", "amount": 25, "serving": "scoop", "default": True},
+    {"id": "protein-bar", "kind": "protein_intake", "name": "Protein bar", "amount": 20, "serving": "bar", "default": False},
+    {"id": "eggs", "kind": "protein_intake", "name": "Eggs", "amount": 12, "serving": "2 eggs", "default": False},
+    {"id": "chicken-breast", "kind": "protein_intake", "name": "Chicken breast", "amount": 30, "serving": "100 g", "default": False},
 ]
-ADDED_LATER = ("water", "creatine")  # kinds a list saved before they existed gets the defaults of
+ADDED_LATER = ("water", "creatine", "protein_intake")  # kinds a list saved before they existed gets the defaults of
 
 
 def of(profile) -> list[dict]:

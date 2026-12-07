@@ -110,7 +110,7 @@ class HealthTools:
                 "groups": groups, "balance": ratios}
 
     async def health_log(self, user_id: str, entries: list | None = None, **kwargs):
-        """Tool: record readings (a coffee, a drink, creatine, a check-in, a weight, screen time, sleep) or a rest day."""
+        """Tool: record readings (a coffee, a drink, creatine, protein, a check-in, a weight, screen time, sleep) or a rest day."""
         samples, rest_day = [], False
         for e in entries or []:
             if e.get("metric") == "rest_day":  # not a reading: its own route, and only for today
@@ -227,8 +227,9 @@ class HealthTools:
         out = []
         for h in hist:
             row = {"date": h["date"], **{k: v for k, v in h["stats"].items() if v is not None}}
-            if h["sets"]:
-                row["sets_reps_kg"] = [[s["reps"], s["weight_kg"]] for s in h["sets"]]
+            work = [s for s in h["sets"] if not s.get("warmup")]  # warm-ups aren't in the stats either
+            if work:
+                row["sets_reps_kg"] = [[s["reps"], s["weight_kg"]] for s in work]
             if h.get("effort") is not None:
                 row["effort"] = h["effort"]
             out.append(row)

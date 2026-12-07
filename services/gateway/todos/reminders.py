@@ -10,6 +10,7 @@ form can't show reads back as "custom" and is only replaced by an explicit reset
 from scheduler.schema import RoutineSpec
 
 PREFIX = "todo:"
+PAUSED_KEY = "todo_reminders_paused"  # ui_settings: reminders turned off because the list was
 MAX_TIMES = 3
 PLACEHOLDERS = ("todo:frog", "todo:top3", "todo:due_today", "todo:open", "time")
 

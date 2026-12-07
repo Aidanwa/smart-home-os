@@ -185,7 +185,7 @@ export function RoomPicker({ rooms, room, onPick }: { rooms: RoomOption[]; room:
       {picked && !picked.hasSensor && (
         <p className="text-xs text-amber-400/90">No presence or motion sensor is placed in {picked.name}. Place one there in Rooms.</p>
       )}
-      {rooms.length === 0 && <p className="text-xs text-neutral-500">No rooms yet. Draw them in the Rooms tab.</p>}
+      {rooms.length === 0 && <p className="text-xs text-neutral-500">No rooms yet. Draw them in Home → Rooms.</p>}
     </div>
   );
 }

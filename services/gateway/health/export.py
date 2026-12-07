@@ -23,11 +23,12 @@ README = """Your health data from the smart home hub, exported {when} (UTC).
 
 profile.json   Your health settings: height, birth date, goals, drinks, daily tasks, saved workouts.
 samples.csv    Every reading: weight and body composition, steps, sleep, caffeine, alcohol, water, creatine,
+               protein eaten (protein_intake; "protein" is the scale's %),
                check-ins and the rest. "unit" says what "value" is in.
 weighins.csv   The scale's weigh-ins that are yours (weight in kg, impedance in ohms).
 exercises.csv  Your exercise list.
 workouts.csv   One row per workout.
-sets.csv       One row per set (strength) or per exercise (cardio), linked by workout_id.
+sets.csv       One row per set (strength) or per exercise (cardio), linked by workout_id; warmup = yes for warm-ups.
                Weights in kg, distances in metres, times in seconds.
 journal/       One text file per day.
 photos/        Your progress photos, named by date and angle.
@@ -110,11 +111,11 @@ def _files(b: Bundle, now: datetime) -> Iterator[tuple[str, bytes | None, object
             tail = [e.effort or "", e.distance_m or "", e.duration_s or "", e.notes or ""]
             if sets:
                 rows += [base + [i, s.reps if s.reps is not None else "", s.weight_kg if s.weight_kg is not None else "",
-                                 s.effort or ""] + tail for i, s in enumerate(sets, 1)]
+                                 s.effort or ""] + tail + ["yes" if s.warmup else ""] for i, s in enumerate(sets, 1)]
             else:
-                rows.append(base + ["", "", "", ""] + tail)
+                rows.append(base + ["", "", "", ""] + tail + [""])
     yield "sets.csv", _csv(["workout_id", "local_date", "exercise_number", "exercise", "kind", "set", "reps", "weight_kg",
-                            "set_effort", "exercise_effort", "distance_m", "duration_s", "exercise_notes"], rows), None
+                            "set_effort", "exercise_effort", "distance_m", "duration_s", "exercise_notes", "warmup"], rows), None
     for j in b.journal:
         yield f"journal/{j.local_date.isoformat()}.txt", decrypt_text(j.body_enc).encode("utf-8"), None
     seen: set[str] = set()

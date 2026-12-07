@@ -6,6 +6,7 @@ import { request } from '../../lib/api';
 import { setTempUnit, useTempUnit } from '../../lib/tempUnit';
 import { setCardStyle, useCardStyle } from '../../lib/cardStyle';
 import { setHealthEnabled, useHealthEnabled } from '../../lib/health';
+import { setTodoEnabled, useTodoEnabled } from '../../lib/todo';
 import { setUnits, useUnits } from '../../lib/units';
 
 /** Per-user units, in one card. Temperature (lib/tempUnit): device cards, the routine editor,
@@ -68,21 +69,18 @@ function CardStyleCard() {
   );
 }
 
-/** Per-user switch for the health features (lib/health). Off by default. */
-function HealthCard() {
-  const on = useHealthEnabled();
+/** An On/Off card for a per-person feature that adds a tab (Health, To-do). Off by default. */
+function FeatureCard({ title, text, on, set }: { title: string; text: string; on: boolean | null; set: (v: boolean) => unknown }) {
   return (
     <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
       <div>
-        <h2 className="text-base font-medium text-neutral-200">Health</h2>
-        <p className="text-xs text-neutral-500 mt-0.5">
-          Adds the Health tab: weigh-ins, steps, workouts, journal and more, private to you. Turning it off keeps what’s saved, but nothing new is added.
-        </p>
+        <h2 className="text-base font-medium text-neutral-200">{title}</h2>
+        <p className="text-xs text-neutral-500 mt-0.5">{text}</p>
       </div>
-      <div className="flex gap-2 self-start sm:self-center sm:shrink-0" role="radiogroup" aria-label="Health">
+      <div className="flex gap-2 self-start sm:self-center sm:shrink-0" role="radiogroup" aria-label={title}>
         {([[true, 'On'], [false, 'Off']] as const).map(([value, label]) => (
           <button key={label} type="button" role="radio" aria-checked={on === value} disabled={on === null}
-            onClick={() => on !== value && setHealthEnabled(value)}
+            onClick={() => on !== value && set(value)}
             className={`min-w-14 min-h-10 px-4 py-2 text-xs font-medium rounded-lg transition-colors disabled:opacity-50 ${on === value
               ? 'bg-blue-600 text-white' : 'bg-neutral-800 hover:bg-neutral-700 text-neutral-300'}`}>
             {label}
@@ -95,6 +93,8 @@ function HealthCard() {
 
 export function AccountSettings() {
   const { user, logout, authenticatedFetch, refreshUser } = useAuth();
+  const healthOn = useHealthEnabled();
+  const todoOn = useTodoEnabled();
   
   // Profile State
   const [username, setUsername] = useState(user?.username || '');
@@ -219,7 +219,10 @@ export function AccountSettings() {
 
       <CardStyleCard />
 
-      <HealthCard />
+      <FeatureCard title="Health" on={healthOn} set={setHealthEnabled}
+        text="Adds the Health tab: weigh-ins, steps, workouts, journal and more, private to you. Turning it off keeps what’s saved, but nothing new is added." />
+      <FeatureCard title="To-do list" on={todoOn} set={setTodoEnabled}
+        text="Adds the To-do tab: a running list, private to you, ranked so the most important thing comes first. Turning it off keeps your list and pauses its reminders." />
 
       {/* Disconnect Session */}
       <div className="bg-neutral-900/40 border border-neutral-800 p-6 rounded-xl flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">

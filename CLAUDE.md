@@ -43,7 +43,7 @@ No hot reload; Docker is the loop. Deploy: push from the PC, then on the Pi `cd 
 3. `docker compose run --rm -T --no-deps gateway sh -c "cd /app/shared && uv run --no-sync alembic upgrade head && uv run --no-sync alembic check"` ("No new upgrade operations detected" = migration matches the models).
 4. `docker compose up -d gateway`.
 
-Current head: `a9d4e7f2c816` (`todo_items`, applied on the Pi 2026-12-07). Apply a migration before deploying code that needs it (eagerly loaded relations like `Home.residents` break every read, and the scheduler at startup, without their table). `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
+Current head: `d2b8f4a6c1e9` (`health_sets.warmup`). Apply a migration before deploying code that needs it (eagerly loaded relations like `Home.residents` break every read, and the scheduler at startup, without their table). `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
 
 **Dependencies:** `uv add <pkg> --package gateway|agent|shared`; `npm install` in the frontend.
 
@@ -164,7 +164,8 @@ A private calendar per person in Radicale, synced with the iPhone's Calendar app
 Each person's own running list, ranked "frog first" (*Eat That Frog*). Design, ranking weights, routes and tools: [docs/todos.md](docs/todos.md).
 - **Ranking** is `todos/rank.py` (no I/O): importance A–E first, a deadline lifts about one letter, difficulty breaks ties. The hub sorts; the UI shows the order and `reasons`. D/E are listed apart and never frogs. Days run 04:00–04:00 like health.
 - **The frog** is `todo_items.frog_day`: reading today's frog (the tab, a condition, `{todo:frog}`) pins the top A–C item for the day if none is marked. `PUT /api/todos/frog` swaps or plans tomorrow's.
-- **Private to each person**, like Health and Calendar: no route takes a user id, admins get nothing extra, never log titles or notes. Every account has it (no on/off). Reading/changing needs the browser, or the assistant with `agent_settings.todo_access` (browser-only, off by default); API tokens can only add.
+- **Off by default, per person** (Settings → Account; `ui_settings.todo_enabled`, changed only by `PUT /api/todos/enabled`, browser only; the generic preferences save refuses it). While off, every other to-do route refuses, the tab is hidden, the assistant gets no `todo_*` tools and to-do conditions fail. Turning it off keeps the list and pauses its reminders (`health.reminders.pause` with the `todo:` prefix, `ui_settings.todo_reminders_paused`).
+- **Private to each person**, like Health and Calendar: no route takes a user id, admins get nothing extra, never log titles or notes. Reading/changing needs the browser, or the assistant with `agent_settings.todo_access` (browser-only, off by default); API tokens can only add.
 - **Agent:** `todo_list`, `todo_add`, `todo_done`, `todo_update` plus a prompt line with the frog. Token chats get only `todo_add`; routine runs only `todo_list`.
 - **Routines:** a `todo` condition and `{todo:frog|top3|due_today|open}` placeholders, both owner-only. Ready-made reminders (`todos/reminders.py`, preset `todo:<key>`) are private like health ones (`PRIVATE_PRESETS` in `routine_routes.py`, `api/realtime.py`) and reuse the `HealthReminders` form.
 
@@ -183,7 +184,7 @@ Each person's own running list, ranked "frog first" (*Eat That Frog*). Design, r
 ## Frontend
 
 React 19, Vite, TypeScript, Tailwind v4, shadcn (`src/components/ui`), react-konva for Rooms. `@/` maps to `src/`.
-- No router: the tab lives in the URL hash (`App.tsx` reads the part before `/`). Deep links: `#routines/activity`, `#routines/curves`, `#routines/history/<id>`, the `#health/…` ones above.
+- No router: the tab lives in the URL hash (`App.tsx` reads the part before `/`). Tabs: Home, Agent, Routines, Health, To-do, Settings. The Rooms floor plan is Home's third view (Devices | Groups | Rooms, `localStorage` `home.view`); an old `#rooms` link opens it. Deep links: `#routines/activity`, `#routines/curves`, `#routines/history/<id>`, the `#health/…` ones above.
 - `getDeviceKind` in `lib/deviceUtils.ts` decides both a device's Home section and its card.
 - Device cards have two looks per user (`lib/cardStyle.ts`, `ui_settings.card_style`): quiet tiles (default: 116 px, two across on a phone, warmth and colour in a dialog) and full cards, both drawn by `BaseDeviceCard`. Tiles don't draw `children`: a card passes `tile` (icon, one status line, one action, one slim footer); anything else goes in the drawer. Keep tiles one fixed height, and check both looks after changing a card.
 - `BaseDeviceCard` makes the whole card the on/off button; inner controls need `data-control` or `pointer-events-auto`. Cards list the settings they show in `handledSettings`, so "All settings" skips them.

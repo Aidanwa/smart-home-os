@@ -5,6 +5,8 @@ Who may do what (like the calendar):
   agent_settings.todo_access (Settings → Agent; off by default, because what it reads goes to OpenAI).
 - Adding also accepts an API token (a Siri Shortcut), which can't read anything back.
 - Every route works on the caller's own list: none takes a user id, and admins get nothing extra.
+- Off by default, per person (ui_settings.todo_enabled, GET/PUT /enabled, browser only). While off every
+  other route refuses; turning it off keeps the list and pauses the ready-made reminders.
 - Never log titles or notes.
 """
 import uuid
@@ -43,15 +45,25 @@ class Caller:
         return self.user.id
 
 
+OFF = "Your to-do list is off. Turn it on in Settings → Account."
+
+
+async def _require_on(db: AsyncSession, user: User) -> None:
+    if not await store.enabled(db, user.id):
+        raise HTTPException(403, OFF)
+
+
 async def _from_cookie(request: Request, db: AsyncSession, user: User) -> Caller:
     src = token_source(request.cookies.get("access_token", ""))
     if src is None:
+        await _require_on(db, user)
         return Caller(user, "app")
     if src != "agent":
         raise HTTPException(403, "Only you can do this, in the app.")
     settings = await db.scalar(select(UserPreference.agent_settings).where(UserPreference.user_id == user.id))
     if (settings or {}).get("todo_access") is not True:
         raise HTTPException(403, "This person hasn't let the assistant use their to-do list (Settings → Agent).")
+    await _require_on(db, user)
     return Caller(user, "assistant")
 
 
@@ -64,6 +76,7 @@ async def adder(request: Request, user: User = Depends(get_current_user), db: As
     """For adding: also an API token (a Shortcut)."""
     if request.cookies.get("access_token"):
         return await _from_cookie(request, db, user)
+    await _require_on(db, user)
     return Caller(user, "shortcut")
 
 
@@ -86,6 +99,41 @@ async def _item(db: AsyncSession, caller: Caller, item_id: uuid.UUID) -> TodoIte
     if item is None:
         raise HTTPException(404, "No such to-do")
     return item
+
+
+# ---------------------------------------------------------------- on/off
+
+class EnabledIn(BaseModel):
+    enabled: bool
+
+
+async def _browser(request: Request, db: AsyncSession = Depends(get_db)) -> User:
+    user = await get_session_user(request, db)
+    if token_source(request.cookies.get("access_token", "")) is not None:
+        raise HTTPException(403, "Only you can do this, in the app.")
+    return user
+
+
+@router.get("/enabled")
+async def read_enabled(user: User = Depends(_browser), db: AsyncSession = Depends(get_db)):
+    return {"enabled": await store.enabled(db, user.id)}
+
+
+@router.put("/enabled")
+async def write_enabled(body: EnabledIn, request: Request, user: User = Depends(_browser),
+                        db: AsyncSession = Depends(get_db)):
+    from health.reminders import pause
+    from todos.reminders import PAUSED_KEY, PREFIX
+    if await store.enabled(db, user.id) == body.enabled:
+        return {"enabled": body.enabled}
+    prefs = await db.get(UserPreference, user.id)
+    if prefs is None:
+        prefs = UserPreference(user_id=user.id, ui_settings={}, agent_settings={})
+        db.add(prefs)
+    prefs.ui_settings = {**(prefs.ui_settings or {}), store.ENABLED_KEY: body.enabled}
+    await db.commit()
+    await pause(db, request.app.state.scheduler, user.id, body.enabled, prefix=PREFIX, paused_key=PAUSED_KEY)
+    return {"enabled": body.enabled}
 
 
 # ---------------------------------------------------------------- routes

@@ -40,7 +40,7 @@ a week or a month against a target, so gaps and overdone muscles stand out.
 - **Could help** (only in an opened group that's under): up to 5 of the person's own exercises that
   work it, main movers first, then the ones done most in the last 12 weeks. Just a list; nothing
   starts a workout.
-- **Warm-ups** still count: sets have no warm-up marker yet (see the ideas below).
+- **Warm-ups** don't count: a set marked warm-up in the logger (tap its number) is left out.
 - Frontend: `components/health/muscles.ts` (types, the tree), `MusclePicker.tsx` (in Workouts →
   Exercises), `MusclesView.tsx` and `BodyMap.tsx` (the Muscles tab).
 
@@ -123,8 +123,7 @@ heads only slightly, it lists the parent muscle, not a guess at a head.
 - A **group's** total counts each set once, at its highest role. A set that hits the long head and the
   brachialis is 1 for Arms, not 2.
 - Cardio entries don't count towards sets. They're shown separately as minutes, for the legs.
-- Not counted: sets with no reps. Warm-ups can't be told apart yet: there's no warm-up flag. That's a
-  small later addition: a set type in the logger, which also keeps warm-ups out of records.
+- Not counted: sets with no reps, and warm-up sets (`health_sets.warmup`, also kept out of records).
 
 ## Coverage view
 
@@ -192,7 +191,6 @@ The API keeps accepting the old names as aliases for a while, so nothing sending
 - **Reminder** (a `health:` preset): "You haven't trained legs in 7 days".
 - **Routine condition:** a new health measure, "sets for a muscle group this week", so the existing
   health condition can use it.
-- **Warm-up sets:** a set type in the logger, kept out of muscle counts and records.
 - **Unilateral and per-side:** a later idea if left/right imbalance matters (it needs a per-side flag on sets).
 
 ## Decided (2026-12-04)

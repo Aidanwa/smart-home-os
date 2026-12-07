@@ -272,6 +272,8 @@ async def get_preferences(current_user: User = Depends(get_current_user), db: As
 # can change it (not an API token, and not the assistant itself). api/health_routes.py,
 # api/calendar_event_routes.py and api/todo_routes.py enforce it.
 BROWSER_ONLY_AGENT_SETTINGS = ("health_access", "calendar_access", "todo_access")
+# Kept by their own routes (browser only, and they pause reminders): api/todo_routes.py.
+OWN_ROUTE_UI_SETTINGS = ("todo_enabled", "todo_reminders_paused")
 
 
 @platform_router.put("/preferences")
@@ -280,6 +282,8 @@ async def update_preferences(request: PreferenceUpdateRequest, http: Request, cu
         cookie = http.cookies.get("access_token")
         if not cookie or token_source(cookie) is not None:
             raise HTTPException(status_code=403, detail="The assistant's access to your health, calendar and to-do list can only be changed in the app.")
+    if request.ui_settings and any(k in request.ui_settings for k in OWN_ROUTE_UI_SETTINGS):
+        raise HTTPException(status_code=400, detail="Turn the to-do list on or off with /api/todos/enabled.")
     result = await db.execute(select(UserPreference).where(UserPreference.user_id == current_user.id))
     prefs = result.scalar_one()
     

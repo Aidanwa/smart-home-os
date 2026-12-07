@@ -24,11 +24,14 @@ def stats(kind: str, sets: list[dict], distance_m: float | None, duration_s: int
     if kind == "cardio":
         pace = duration_s / (distance_m / 1000) if distance_m and duration_s else None
         return {"distance_m": distance_m, "duration_s": duration_s, "pace_s_per_km": round(pace, 1) if pace else None}
+    warmups = sum(1 for s in sets if s.get("warmup"))
+    sets = [s for s in sets if not s.get("warmup")]  # warm-ups never count towards stats or records
     weights = [s["weight_kg"] for s in sets if s.get("weight_kg")]
     reps = [s["reps"] or 0 for s in sets]
     e1rms = [e for e in (_e1rm(s.get("weight_kg"), s.get("reps")) for s in sets) if e]
     return {
         "sets": len(sets),
+        "warmup_sets": warmups,
         "reps": sum(reps),
         "top_weight_kg": max(weights) if weights else None,
         "best_set_reps": max(reps) if reps else None,
@@ -89,7 +92,8 @@ async def _sets(db: AsyncSession, entry_ids: list) -> dict:
     if not entry_ids:
         return out
     for s in (await db.scalars(select(HealthSet).where(HealthSet.entry_id.in_(entry_ids)).order_by(HealthSet.position))).all():
-        out.setdefault(s.entry_id, []).append({"reps": s.reps, "weight_kg": s.weight_kg, "effort": s.effort})
+        out.setdefault(s.entry_id, []).append({"reps": s.reps, "weight_kg": s.weight_kg, "effort": s.effort,
+                                               "warmup": s.warmup})
     return out
 
 

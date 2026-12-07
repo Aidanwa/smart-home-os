@@ -119,13 +119,14 @@ def read(key: str, routine) -> dict | None:
 PAUSED_KEY = "health_reminders_paused"  # ui_settings: reminders turned off because health was
 
 
-async def pause(db, sched, user_id, health_on: bool) -> None:
+async def pause(db, sched, user_id, health_on: bool, prefix: str = PREFIX, paused_key: str = PAUSED_KEY) -> None:
     """Turning health off turns this person's reminders off (instead of a skipped run every day);
-    turning it back on restores the ones that were on. Commits."""
+    turning it back on restores the ones that were on. Commits. The to-do list uses it too, with its
+    own prefix and key (api/todo_routes.py)."""
     from sqlalchemy import select
     from shared.database.models import Routine, UserPreference
     rows = (await db.scalars(select(Routine).where(Routine.owner_user_id == user_id,
-                                                   Routine.preset.startswith(PREFIX)))).all()
+                                                   Routine.preset.startswith(prefix)))).all()
     prefs = await db.get(UserPreference, user_id)
     if prefs is None:
         prefs = UserPreference(user_id=user_id, ui_settings={}, agent_settings={})
@@ -133,7 +134,7 @@ async def pause(db, sched, user_id, health_on: bool) -> None:
     ui = dict(prefs.ui_settings or {})
     changed = []
     if health_on:
-        paused = set(ui.pop(PAUSED_KEY, None) or [])
+        paused = set(ui.pop(paused_key, None) or [])
         for r in rows:
             if r.preset in paused and not r.enabled:
                 r.enabled = True
@@ -144,7 +145,7 @@ async def pause(db, sched, user_id, health_on: bool) -> None:
             r.enabled = False
             changed.append(r.id)
         if on:
-            ui[PAUSED_KEY] = sorted({*(ui.get(PAUSED_KEY) or []), *(r.preset for r in on)})
+            ui[paused_key] = sorted({*(ui.get(paused_key) or []), *(r.preset for r in on)})
     prefs.ui_settings = ui
     await db.commit()
     for rid in changed:

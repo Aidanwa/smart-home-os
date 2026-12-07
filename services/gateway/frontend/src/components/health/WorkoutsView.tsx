@@ -86,7 +86,7 @@ export function WorkoutsView({ today, go, hasDraft }: { today: string; go: (p: s
             </div>
             <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
               {ws.map(w => {
-                const sets = w.entries.reduce((a, e) => a + e.sets.length, 0);
+                const sets = w.entries.reduce((a, e) => a + e.sets.filter(s => !s.warmup).length, 0);
                 const mins = w.ended_at ? Math.round((Date.parse(w.ended_at) - Date.parse(w.started_at)) / 60000) : null;
                 return (
                   <li key={w.id}>
@@ -152,7 +152,7 @@ function WorkoutDialog({ workout, onClose, units, onAgain }: {
                     <p className="text-xs text-neutral-400 mt-0.5">
                       {e.kind === 'sport' ? fmtMinutes(e.duration_s) : e.kind === 'cardio'
                         ? `${fmtDistance(e.distance_m, units.distance)} · ${fmtDuration(e.duration_s)} · ${fmtPace(e.pace_s_per_km, units.distance)}`
-                        : e.sets.map(s => `${s.weight_kg ? round(kgTo(s.weight_kg, units.weight), 1) : 'BW'}×${s.reps ?? 0}`).join(', ')}
+                        : e.sets.map(s => `${s.warmup ? 'W ' : ''}${s.weight_kg ? round(kgTo(s.weight_kg, units.weight), 1) : 'BW'}×${s.reps ?? 0}`).join(', ')}
                     </p>
                   </li>
                 ))}

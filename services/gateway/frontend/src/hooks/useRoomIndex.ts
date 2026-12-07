@@ -13,7 +13,7 @@ export interface RoomIndex {
   roomOf: Record<string, string>;
 }
 
-/** Which room each device is in, from the Rooms tab's floor plan. Only loads while `enabled`. */
+/** Which room each device is in, from the floor plan (Home → Rooms). Only loads while `enabled`. */
 export function useRoomIndex(enabled: boolean): RoomIndex | null {
   const [index, setIndex] = useState<RoomIndex | null>(null);
 

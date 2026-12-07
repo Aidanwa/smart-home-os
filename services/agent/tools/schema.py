@@ -435,12 +435,12 @@ def calendar_tools() -> List[Dict[str, Any]]:
 
 def health_tools() -> List[Dict[str, Any]]:
     from tools.health_api import WORKOUT_FORMAT
-    metrics = ["weight", "steps", "caffeine", "alcohol", "water", "creatine", "mood", "energy", "stress", "screen_time",
+    metrics = ["weight", "steps", "caffeine", "alcohol", "water", "creatine", "protein_intake", "mood", "energy", "stress", "screen_time",
                "sleep", "rest_day"]
     tools = [
         {
             "name": "health_get",
-            "description": "The user's own health overview: daily values (steps, caffeine mg, alcohol drinks, water glasses, creatine g, "
+            "description": "The user's own health overview: daily values (steps, caffeine mg, alcohol drinks, water glasses, creatine g, protein_intake g eaten, "
                            "mood/energy/stress 1-5, screen time, sleep and time outside in minutes), weight trend (kg), workouts "
                            "(incl. sports), goals and today's progress. A day runs 4 am to 4 am. "
                            "For questions about their fitness, habits or a recap. Answer in the units in show_user_in. "
@@ -457,7 +457,7 @@ def health_tools() -> List[Dict[str, Any]]:
         {
             "name": "health_log",
             "description": "Record the user's readings: caffeine (mg; coffee about 95, espresso 65, tea 45), alcohol (standard "
-                           "drinks), water (8 oz glasses; a 16.9 oz bottle is about 2), creatine (g), mood/energy/stress (1-5, ask if "
+                           "drinks), water (8 oz glasses; a 16.9 oz bottle is about 2), creatine (g), protein_intake (g of protein eaten; estimate common foods, e.g. 2 eggs 12, chicken breast 30 per 100 g), mood/energy/stress (1-5, ask if "
                            "unclear), weight (kg), screen_time (minutes), steps, sleep (minutes; time = when they woke), rest_day "
                            "(value 1, today only: a planned day off training). Anything before 4 am counts towards the day before.",
             "parameters": {

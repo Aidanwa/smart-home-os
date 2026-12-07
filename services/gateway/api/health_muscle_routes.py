@@ -42,7 +42,7 @@ async def read_muscles(request: Request, days: int = Query(7, ge=1, le=365), cal
     await db.commit()
 
     sets_per_entry = (select(HealthSet.entry_id, func.count().label("n"))
-                      .where(HealthSet.reps > 0).group_by(HealthSet.entry_id).subquery())
+                      .where(HealthSet.reps > 0, HealthSet.warmup.is_(False)).group_by(HealthSet.entry_id).subquery())
     rows = (await db.execute(
         select(HealthWorkout.started_at, HealthExercise.id, HealthExercise.name, HealthExercise.kind,
                HealthExercise.category, HealthExercise.primary_muscles, HealthExercise.secondary_muscles,
