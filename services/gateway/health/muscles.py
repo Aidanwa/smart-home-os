@@ -13,7 +13,7 @@ twice for Biceps because it lists both the biceps and the brachialis.
 
 Pure: no I/O. api/health_muscle_routes.py reads the workouts and the person's targets.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
 PRIMARY = 1.0
@@ -192,46 +192,80 @@ def set_shares(primary: list[str], secondary: list[str]) -> dict[str, float]:
     return out
 
 
+# An exercise logged at this effort (1-10) or lower counts half: easy sets build less. Effort is
+# recorded per exercise in a workout, so all its sets count the same. No effort counts in full.
+EASY_EFFORT = 5
+EASY_FACTOR = 0.5
+HIT_SETS = 1.0  # a day counts towards "times a week" for a group once it got this many sets
+
+
+def set_factor(effort: int | None) -> float:
+    return EASY_FACTOR if effort is not None and effort <= EASY_EFFORT else 1.0
+
+
 @dataclass
 class Tally:
-    """Sets per head, per parent muscle and per group over a range, plus the last day each was hit
-    and the exercises behind each group."""
+    """Sets per head, per parent muscle and per group over a range, plus the last day each was hit,
+    the exercises behind each group, the sets each group got per day, and its easy sets."""
     leaf: dict[str, float]
     muscle: dict[str, float]
     group: dict[str, float]
     last: dict[str, date]          # any key (leaf, parent or group) -> last day it got a share
     exercises: dict[str, dict[str, float]]  # group -> exercise name -> sets credited
+    days: dict[str, dict[date, float]] = field(default_factory=dict)  # group -> day -> sets credited
+    easy: dict[str, int] = field(default_factory=dict)  # group -> logged sets that counted at EASY_FACTOR
+    # head or muscle key -> exercise name -> [sets credited, biggest share (1 main, 0.5 helps), easy sets]
+    sources: dict[str, dict[str, list]] = field(default_factory=dict)
+
+    def _source(self, key: str, name: str, share: float, credited: float, easy: int):
+        row = self.sources.setdefault(key, {}).setdefault(name, [0.0, 0.0, 0])
+        row[0] += credited
+        row[1] = max(row[1], share)
+        row[2] += easy
+
+    def hit_days(self, group: str) -> int:
+        return sum(1 for v in self.days.get(group, {}).values() if v >= HIT_SETS)
 
 
-def tally(entries: list[tuple[date, str, list[str], list[str], int]]) -> Tally:
-    """entries: (day, exercise name, primary, secondary, logged sets) for strength exercises."""
+def tally(entries: list[tuple]) -> Tally:
+    """entries: (day, exercise name, primary, secondary, logged sets[, effort]) for strength
+    exercises. An easy exercise's sets count EASY_FACTOR each."""
     t = Tally({}, {}, {}, {}, {})
 
     def seen(key: str, day: date):
         if key not in t.last or t.last[key] < day:
             t.last[key] = day
 
-    for day, name, primary, secondary, sets in entries:
+    for day, name, primary, secondary, sets, *rest in entries:
         if sets <= 0:
             continue
+        factor = set_factor(rest[0] if rest else None)
+        n = sets * factor
+        easy = sets if factor < 1 else 0
         shares = set_shares(primary, secondary)
         parents: dict[str, float] = {}
         groups: dict[str, float] = {}
         for leaf, share in shares.items():
             m = BY_KEY[leaf]
-            t.leaf[leaf] = t.leaf.get(leaf, 0.0) + share * sets
+            t.leaf[leaf] = t.leaf.get(leaf, 0.0) + share * n
+            t._source(leaf, name, share, share * n, easy)
             seen(leaf, day)
             if m.parent:
                 parents[m.parent] = max(parents.get(m.parent, 0.0), share)
             groups[m.group] = max(groups.get(m.group, 0.0), share)
         for p, share in parents.items():
-            t.muscle[p] = t.muscle.get(p, 0.0) + share * sets
+            t.muscle[p] = t.muscle.get(p, 0.0) + share * n
+            t._source(p, name, share, share * n, easy)
             seen(p, day)
         for g, share in groups.items():
-            t.group[g] = t.group.get(g, 0.0) + share * sets
+            t.group[g] = t.group.get(g, 0.0) + share * n
             seen(g, day)
             by_ex = t.exercises.setdefault(g, {})
-            by_ex[name] = by_ex.get(name, 0.0) + share * sets
+            by_ex[name] = by_ex.get(name, 0.0) + share * n
+            by_day = t.days.setdefault(g, {})
+            by_day[day] = by_day.get(day, 0.0) + share * n
+            if factor < 1:
+                t.easy[g] = t.easy.get(g, 0) + sets
     return t
 
 

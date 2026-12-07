@@ -134,7 +134,7 @@ The gateway has recorded since 2026-11-30 (CLAUDE.md, "History"), but nothing re
 
 ### Health
 
-- **Muscles worked**, the rest of the ideas in [muscles.md](muscles.md) (the Muscles tab, picker, catalogue and assistant reading are built): a muscle filter in the logger's exercise picker, "fill the gap" suggestions, days-since list and reminder, muscles in the workout analysis and saved-workout preview, recap lines, a routine measure, warm-up sets.
+- **Muscles worked**, the rest of the ideas in [muscles.md](muscles.md) (the Muscles tab, picker, catalogue and assistant reading are built): a muscle filter in the logger's exercise picker, days-since list and reminder, muscles in the workout analysis and saved-workout preview, recap lines, a routine measure, warm-up sets.
 
 ### Digital wardrobe
 

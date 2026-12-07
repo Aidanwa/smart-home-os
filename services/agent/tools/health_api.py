@@ -16,6 +16,17 @@ logger = logging.getLogger(__name__)
 LB = 0.45359237
 DISTANCE = {"m": 1.0, "km": 1000.0, "mi": 1609.344}
 
+# health/muscles.py in the gateway (keep in sync): parents, with their heads in brackets.
+MUSCLE_KEYS = (
+    "pec_major (pec_clavicular, pec_sternal), serratus_anterior, deltoid (delt_front, delt_side, delt_rear), rotator_cuff, "
+    "lats, teres_major, rhomboids, trapezius (traps_upper, traps_mid, traps_lower), biceps_brachii (biceps_long, "
+    "biceps_short), brachialis, triceps_brachii (triceps_long, triceps_lateral, triceps_medial), brachioradialis, "
+    "wrist_flexors, wrist_extensors, erector_spinae, rectus_abdominis, obliques, transverse_abdominis, glute_max, "
+    "glute_med, hip_flexors, adductors, quadriceps (rectus_femoris, vastus_lateralis, vastus_medialis, "
+    "vastus_intermedius), hamstrings (biceps_femoris, semitendinosus, semimembranosus), gastrocnemius, soleus, "
+    "tibialis_anterior"
+)
+
 WORKOUT_FORMAT = (
     'JSON object: {"when": ISO-8601 with offset or null (now), "notes": str or null, "exercises": [...]}. '
     'Strength: {"name": "Flat bench barbell press", "sets": 3, "reps": 10, "weight": 135 or null, "unit": "lb"|"kg", '
@@ -23,7 +34,9 @@ WORKOUT_FORMAT = (
     '"minutes": 28, "effort": 6}. Sport or activity (pickleball, tennis, hiking, yoga...): {"name": "Pickleball", '
     '"minutes": 90, "effort": 7}; minutes required, ask if unknown; a score or result goes in notes. "when" is when it '
     'started; if null and minutes are given, it ended now. Use names from the user\'s exercise list; for one that '
-    'isn\'t there add "kind": "strength"|"cardio"|"sport" and, for strength, "category": "push"|"pull"|"legs"|"core"|"full_body".'
+    'isn\'t there add "kind": "strength"|"cardio"|"sport" and, for strength, "category": "push"|"pull"|"legs"|"core"|"full_body", '
+    '"main" and "helps": lists of the muscles it mainly works and those that assist, as keys from: ' + MUSCLE_KEYS + '. A '
+    'muscle with heads in brackets means all of them; name a head only when the lift favours it.'
 )
 
 
@@ -64,7 +77,11 @@ class HealthTools:
             t = g["target"]
             row = {"group": g["name"], "sets_per_week": g["per_week"], "status": g["status"],
                    "target": "ignored" if t.get("ignored") else f"{t['min']:g}-{t['max']:g}",
-                   "days_since": g["days_since"]}
+                   "days_since": g["days_since"], "times_per_week": g["times_per_week"]}
+            if g["easy_sets"]:
+                row["easy_sets"] = g["easy_sets"]
+            if g["could_help"]:
+                row["could_help"] = [e["name"] for e in g["could_help"]]
             parts = {}
             for m in g["muscles"]:
                 if m["heads"]:
@@ -81,11 +98,15 @@ class HealthTools:
                    .get(x["status"], x["status"])} for x in r["ratios"]]
         return {"status": "success", "from": r["from"], "to": r["to"], "workout_days": r["sessions"],
                 "strength_sets": r["strength_sets"], "cardio_and_sport_minutes": r["active_minutes"],
+                **({"logged_without_muscles": [e["name"] for e in r["unset"]]} if r["unset"] else {}),
                 "note": "Sets per week averaged over the range. A logged set counts 1 for each main muscle and 0.5 "
                         "for each helper; a group counts each set once. status: under/ok/over the user's target "
                         "band. Pairs are flagged past 1.5:1 (too_little = under 4 sets a week, can't judge). "
                         "Cardio and sports aren't counted as sets. by_muscle is per head/part; from = exercise: sets "
-                        "in the whole range.",
+                        "in the whole range. easy_sets: sets of exercises logged at effort 5 or below, counted half. "
+                        "times_per_week: days a week the group got at least a set. could_help: the user's own exercises "
+                        "for a group that's under. logged_without_muscles: exercises that don't count until the user "
+                        "sets their muscles (Workouts > Exercises).",
                 "groups": groups, "balance": ratios}
 
     async def health_log(self, user_id: str, entries: list | None = None, **kwargs):
@@ -134,6 +155,8 @@ class HealthTools:
                 if x.get("kind"):
                     entry["new_kind"] = x["kind"]
                     entry["new_category"] = x.get("category")
+                    entry["new_primary"] = [str(m) for m in x.get("main") or []]
+                    entry["new_secondary"] = [str(m) for m in x.get("helps") or []]
                 if x.get("sets") or x.get("reps"):
                     weight = x.get("weight")
                     if weight is not None and (x.get("unit") or "lb") == "lb":

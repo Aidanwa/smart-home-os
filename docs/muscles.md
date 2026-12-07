@@ -18,7 +18,29 @@ a week or a month against a target, so gaps and overdone muscles stand out.
   access) and `PUT /api/health/muscles/targets` (browser only).
 - Assistant: `health_get` with `muscles: true` returns the report trimmed (per group: sets a week,
   target, status, days since, per-head split, top exercises; the balance pairs), so "what have I
-  been neglecting this month?" works. `health_exercise` lists the exercise's muscles.
+  been neglecting this month?" works. `health_exercise` lists the exercise's muscles, and
+  `health_workout` can give a new exercise its muscles (`main`/`helps`, keys listed in
+  `MUSCLE_KEYS` in the agent's `tools/health_api.py`: keep in step with the catalogue).
+
+## On the page
+
+- **Missing muscles:** strength exercises logged in the range with no muscles set are listed at the
+  top (`unset`); tapping one opens the muscle picker. Past sets count once saved.
+- **Easy sets:** an exercise logged at effort 5 or below (`EASY_EFFORT`) counts half
+  (`EASY_FACTOR`); effort is per exercise in a workout, so all its sets do. No effort counts in
+  full. Each group says how many of its sets were easy, and the summary line gives the total.
+  Balance pairs use the same weighting.
+- **Times a week:** days a week a group got at least 1 set (`HIT_SETS`, so a single helper set
+  doesn't count as training it).
+- **Where the sets came from:** in an opened group, each muscle and head opens to the exercises that
+  gave it sets in the range (`Tally.sources`): sets credited, main or helping, and how many were
+  easy. "Rotator cuff 1.5" → "Face pull, helps, 1.5 sets".
+- **Weekly chart** (only in an opened group): sets in each of the last 12 seven-day windows ending
+  today, against the target band; the newest bar is the 7-day number.
+- **Could help** (only in an opened group that's under): up to 5 of the person's own exercises that
+  work it, main movers first, then the ones done most in the last 12 weeks. Just a list; nothing
+  starts a workout.
+- **Warm-ups** still count: sets have no warm-up marker yet (see the ideas below).
 - Frontend: `components/health/muscles.ts` (types, the tree), `MusclePicker.tsx` (in Workouts →
   Exercises), `MusclesView.tsx` and `BodyMap.tsx` (the Muscles tab).
 
@@ -162,8 +184,6 @@ The API keeps accepting the old names as aliases for a while, so nothing sending
 ## Feature ideas
 
 - **Body map** heat map, front and back (the second version above).
-- **"Fill the gap" suggestions:** under a group that's behind, the person's own exercises that hit it
-  most, ranked by how often they've done them. One tap starts a workout with it.
 - **Days since:** a "ready to train" list built from last-trained dates ("Legs: 6 days").
 - **Template and workout preview:** before starting a saved workout, the muscles it covers. After
   finishing, the analysis lists the sets per muscle this session.

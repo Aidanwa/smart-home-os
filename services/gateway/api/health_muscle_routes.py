@@ -21,6 +21,8 @@ from shared.database.models import HealthExercise, HealthSet, HealthWorkout, Hea
 router = APIRouter(prefix="/api/health/muscles", tags=["Health"])
 
 SETTING = "muscle_targets"
+HISTORY_WEEKS = 12  # the weekly chart in an opened group
+SUGGESTIONS = 5     # "could help" exercises under a group that's behind
 
 
 def _r(x: float) -> float:
@@ -33,40 +35,89 @@ async def read_muscles(request: Request, days: int = Query(7, ge=1, le=365), cal
     tz = request.app.state.scheduler.tz
     today = local_day(utcnow(), tz)
     first = today - timedelta(days=days - 1)
-    start, _ = day_bounds(first, tz)
+    oldest = min(first, today - timedelta(days=7 * HISTORY_WEEKS - 1))  # the weekly charts need 12 weeks
+    start, _ = day_bounds(oldest, tz)
     _, end = day_bounds(today, tz)
-    await _exercises(db, caller.id)  # converts lists stored with the old muscle names
+    mine = await _exercises(db, caller.id)  # also converts lists stored with the old muscle names
     await db.commit()
 
     sets_per_entry = (select(HealthSet.entry_id, func.count().label("n"))
                       .where(HealthSet.reps > 0).group_by(HealthSet.entry_id).subquery())
     rows = (await db.execute(
-        select(HealthWorkout.started_at, HealthExercise.name, HealthExercise.kind, HealthExercise.category,
-               HealthExercise.primary_muscles, HealthExercise.secondary_muscles,
-               func.coalesce(sets_per_entry.c.n, 0), HealthWorkoutEntry.duration_s)
+        select(HealthWorkout.started_at, HealthExercise.id, HealthExercise.name, HealthExercise.kind,
+               HealthExercise.category, HealthExercise.primary_muscles, HealthExercise.secondary_muscles,
+               func.coalesce(sets_per_entry.c.n, 0), HealthWorkoutEntry.duration_s, HealthWorkoutEntry.effort)
         .join(HealthWorkoutEntry, HealthWorkoutEntry.workout_id == HealthWorkout.id)
         .join(HealthExercise, HealthExercise.id == HealthWorkoutEntry.exercise_id)
         .outerjoin(sets_per_entry, sets_per_entry.c.entry_id == HealthWorkoutEntry.id)
         .where(HealthWorkout.user_id == caller.id, HealthWorkout.started_at >= start, HealthWorkout.started_at < end)
     )).all()
 
-    strength, active_s, by_cat, sessions = [], 0, {}, set()
-    for started, name, kind, cat, pm, sm, n, dur in rows:
+    strength, every, active_s, by_cat, sessions, easy_sets = [], [], 0, {}, set(), 0
+    times_done: dict = {}       # exercise id -> entries over the 12 weeks, for ranking suggestions
+    unset: dict = {}            # exercise id -> [name, sets]: logged in range but no muscles set
+    for started, ex_id, name, kind, cat, pm, sm, n, dur, effort in rows:
         day = local_day(started, tz)
+        in_range = day >= first
         if kind == "strength":
-            if n:
-                strength.append((day, name, muscles.from_legacy(pm), muscles.from_legacy(sm), int(n)))
-                by_cat[cat or "full_body"] = by_cat.get(cat or "full_body", 0) + int(n)
-                sessions.add(day)
-        elif dur:
+            if not n:
+                continue
+            times_done[ex_id] = times_done.get(ex_id, 0) + 1
+            pm, sm = muscles.from_legacy(pm), muscles.from_legacy(sm)
+            row = (day, name, pm, sm, int(n), effort)
+            every.append(row)
+            if not in_range:
+                continue
+            if not pm and not sm:
+                unset.setdefault(ex_id, [name, 0])[1] += int(n)
+            strength.append(row)
+            by_cat[cat or "full_body"] = by_cat.get(cat or "full_body", 0) + int(n) * muscles.set_factor(effort)
+            sessions.add(day)
+            if muscles.set_factor(effort) < 1:
+                easy_sets += int(n)
+        elif dur and in_range:
             active_s += dur
     t = muscles.tally(strength)
+    hist = muscles.tally(every)
     weeks = days / 7
     bands = muscles.targets(await prefs(db, caller.id))
+
+    def weekly(g: str) -> list[float]:
+        """Sets in each of the last HISTORY_WEEKS 7-day windows ending today, oldest first."""
+        per_day = hist.days.get(g, {})
+        out = []
+        for k in range(HISTORY_WEEKS - 1, -1, -1):
+            hi = today - timedelta(days=7 * k)
+            out.append(_r(sum(v for d, v in per_day.items() if hi - timedelta(days=6) <= d <= hi)))
+        return out
+
+    def could_help(g: str) -> list[dict]:
+        """The person's own exercises that work this group: main movers first, then the ones they
+        do most, then by name."""
+        found = []
+        for e in mine:
+            if e.kind != "strength" or e.hidden:
+                continue
+            pm, sm = e.primary_muscles or [], e.secondary_muscles or []
+            if any(muscles.BY_KEY[m].group == g or any(muscles.BY_KEY[h].group == g for h in muscles.leaves(m)) for m in pm):
+                role = "main"
+            elif any(muscles.BY_KEY[m].group == g or any(muscles.BY_KEY[h].group == g for h in muscles.leaves(m)) for m in sm):
+                role = "helps"
+            else:
+                continue
+            found.append({"name": e.name, "role": role, "times": times_done.get(e.id, 0)})
+        found.sort(key=lambda x: (x["role"] != "main", -x["times"], x["name"].lower()))
+        return found[:SUGGESTIONS]
 
     def last(key: str):
         d = t.last.get(key)
         return {"last": d.isoformat() if d else None, "days_since": (today - d).days if d else None}
+
+    def sources(key: str) -> list[dict]:
+        """Every exercise that gave this head or muscle sets in the range, most first."""
+        rows = sorted(t.sources.get(key, {}).items(), key=lambda kv: (-kv[1][0], kv[0].lower()))
+        return [{"name": n, "sets": _r(v[0]), "role": "main" if v[1] >= muscles.PRIMARY else "helps", "easy_sets": v[2]}
+                for n, v in rows]
 
     groups = []
     for g, gname, major in muscles.GROUPS:
@@ -81,14 +132,18 @@ async def read_muscles(request: Request, days: int = Query(7, ge=1, le=365), cal
             total = t.muscle.get(m.key, 0.0) if heads else t.leaf.get(m.key, 0.0)
             parts.append({
                 "key": m.key, "name": m.name, "anatomy": m.anatomy, "sets": _r(total), "per_week": _r(total / weeks),
-                **last(m.key),
+                **last(m.key), "exercises": sources(m.key),
                 "heads": [{"key": h, "name": muscles.BY_KEY[h].name, "anatomy": muscles.BY_KEY[h].anatomy,
-                           "sets": _r(t.leaf.get(h, 0.0)), "per_week": _r(t.leaf.get(h, 0.0) / weeks), **last(h)}
+                           "sets": _r(t.leaf.get(h, 0.0)), "per_week": _r(t.leaf.get(h, 0.0) / weeks), **last(h),
+                           "exercises": sources(h)}
                           for h in heads],
             })
+        status = muscles.status(per_week, bands[g])
         groups.append({
             "key": g, "name": gname, "major": major, "sets": _r(sets), "per_week": _r(per_week),
-            "target": bands[g], "status": muscles.status(per_week, bands[g]), **last(g),
+            "target": bands[g], "status": status, **last(g),
+            "times_per_week": _r(t.hit_days(g) / weeks), "easy_sets": t.easy.get(g, 0),
+            "weekly": weekly(g), "could_help": could_help(g) if status == "under" else [],
             "muscles": parts, "exercises": [{"name": n, "sets": _r(v)} for n, v in top],
         })
 
@@ -115,12 +170,15 @@ async def read_muscles(request: Request, days: int = Query(7, ge=1, le=365), cal
 
     return {
         "days": days, "from": first.isoformat(), "to": today.isoformat(),
-        "sessions": len(sessions), "strength_sets": sum(e[4] for e in strength), "active_minutes": round(active_s / 60),
+        "sessions": len(sessions), "strength_sets": sum(e[4] for e in strength), "easy_sets": easy_sets,
+        "active_minutes": round(active_s / 60),
+        "unset": [{"id": str(i), "name": v[0], "sets": v[1]} for i, v in unset.items()],
         "groups": groups, "ratios": ratios,
         # Every head and headless muscle, for the body map.
         "leaves": {k: {"per_week": _r(t.leaf.get(k, 0.0) / weeks), "group": muscles.BY_KEY[k].group}
                    for k in muscles.KEYS if k not in muscles.CHILDREN},
-        "limits": {"ratio": muscles.RATIO_LIMIT, "primary": muscles.PRIMARY, "secondary": muscles.SECONDARY},
+        "limits": {"ratio": muscles.RATIO_LIMIT, "primary": muscles.PRIMARY, "secondary": muscles.SECONDARY,
+                   "easy_effort": muscles.EASY_EFFORT, "easy_factor": muscles.EASY_FACTOR, "hit_sets": muscles.HIT_SETS},
     }
 
 

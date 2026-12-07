@@ -10,18 +10,32 @@ export type GroupStatus = 'under' | 'ok' | 'over' | 'ignored';
 export interface Target { min: number; max: number; ignored: boolean; custom: boolean }
 interface Last { last: string | null; days_since: number | null }
 
+/** An exercise that gave a muscle or head sets in the range: sets credited over the whole range,
+ *  whether it's a main or helping muscle there, and how many of its logged sets were easy. */
+export interface Source { name: string; sets: number; role: 'main' | 'helps'; easy_sets: number }
+
 export interface MuscleReport {
-  days: number; from: string; to: string; sessions: number; strength_sets: number; active_minutes: number;
+  days: number; from: string; to: string; sessions: number; strength_sets: number; easy_sets: number; active_minutes: number;
+  /** Strength exercises logged in the range with no muscles set: they count nowhere. */
+  unset: { id: string; name: string; sets: number }[];
   groups: (Last & {
     key: string; name: string; major: boolean; sets: number; per_week: number; target: Target; status: GroupStatus;
-    muscles: (Last & { key: string; name: string; anatomy: string; sets: number; per_week: number;
-      heads: (Last & { key: string; name: string; anatomy: string; sets: number; per_week: number })[] })[];
+    /** Days a week it got at least limits.hit_sets sets. */
+    times_per_week: number;
+    /** Logged sets of easy exercises (effort ≤ limits.easy_effort) that counted at limits.easy_factor. */
+    easy_sets: number;
+    /** Sets in each of the last 12 seven-day windows ending on `to`, oldest first. */
+    weekly: number[];
+    /** Only while under target: the person's own exercises that work it. */
+    could_help: { name: string; role: 'main' | 'helps'; times: number }[];
+    muscles: (Last & { key: string; name: string; anatomy: string; sets: number; per_week: number; exercises: Source[];
+      heads: (Last & { key: string; name: string; anatomy: string; sets: number; per_week: number; exercises: Source[] })[] })[];
     exercises: { name: string; sets: number }[];
   })[];
   ratios: { key: string; name: string; a: { name: string; per_week: number }; b: { name: string; per_week: number };
     status: 'balanced' | 'a_heavy' | 'b_heavy' | 'too_little' }[];
   leaves: Record<string, { per_week: number; group: string }>;
-  limits: { ratio: number; primary: number; secondary: number };
+  limits: { ratio: number; primary: number; secondary: number; easy_effort: number; easy_factor: number; hit_sets: number };
 }
 
 let tree: MuscleGroup[] | null = null;

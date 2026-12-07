@@ -768,12 +768,19 @@ class EntryIn(BaseModel):
     # Only when `exercise` isn't in your list yet: it's added with these.
     new_kind: Literal["strength", "cardio", "sport"] | None = None
     new_category: Literal["push", "pull", "legs", "core", "full_body", "cardio", "sport"] | None = None
+    new_primary: list[str] = Field(default_factory=list, max_length=10)  # muscles (health/muscles.py keys), strength only
+    new_secondary: list[str] = Field(default_factory=list, max_length=10)
     effort: int | None = Field(None, ge=1, le=10)
     sets: list[SetIn] = Field(default_factory=list, max_length=50)
     scheme: SchemeIn | None = None
     distance_m: float | None = Field(None, ge=0, le=1_000_000)
     duration_s: int | None = Field(None, ge=0, le=86_400)
     notes: str | None = Field(None, max_length=1000)
+
+    @field_validator("new_primary", "new_secondary")
+    @classmethod
+    def _muscles(cls, v):
+        return muscles.check(v)
 
 
 class WorkoutIn(BaseModel):
@@ -804,7 +811,10 @@ async def _resolve_exercise(db: AsyncSession, caller: Caller, entry: EntryIn, mi
                                  "new_category) to add it.")
     category = (entry.new_kind if entry.new_kind != "strength"
                 else entry.new_category if entry.new_category not in ("cardio", "sport") else None)
-    e = HealthExercise(user_id=caller.id, name=name, kind=entry.new_kind, category=category)
+    pm = entry.new_primary if entry.new_kind == "strength" else []
+    sm = [m for m in entry.new_secondary if m not in pm] if entry.new_kind == "strength" else []
+    e = HealthExercise(user_id=caller.id, name=name, kind=entry.new_kind, category=category,
+                       primary_muscles=pm, secondary_muscles=sm)
     db.add(e)
     await db.flush()
     mine.append(e)
