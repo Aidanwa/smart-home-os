@@ -74,7 +74,7 @@ export function TodoView() {
 
   return (
     <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-10 animate-in fade-in duration-500">
-      <div className="w-full max-w-2xl mx-auto">
+      <div className="w-full">
         <header className="mb-4 flex items-center justify-between gap-3">
           {inPlan || inReminders ? (
             <div className="flex items-center gap-1 -ml-2 min-w-0">
