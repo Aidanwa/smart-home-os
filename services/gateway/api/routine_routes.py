@@ -207,9 +207,9 @@ def _health_conditions(conditions: list) -> list[str]:
 
 
 def _health_texts(actions: list) -> list[str]:
-    """Notify texts (stored JSON) that use {health:…} placeholders."""
+    """Notify texts (stored JSON) that use {health:…} or {calendar:…} placeholders."""
     return sorted(t for a in actions or [] if a.get("type") == "notify"
-                  for t in (a.get("title") or "", a.get("message") or "") if templates.has_health(t))
+                  for t in (a.get("title") or "", a.get("message") or "") if templates.has_private(t))
 
 
 def _calendar_parts(triggers: list, conditions: list) -> list[str]:
@@ -232,7 +232,7 @@ def _check_health_owner(r: Routine, spec: RoutineSpec, access: Access):
     data = spec.model_dump(mode="json")
     if (_health_conditions(data["conditions"]) != _health_conditions(r.conditions)
             or _health_texts(data["actions"]) != _health_texts(r.actions)):
-        raise HTTPException(status_code=403, detail="Only the routine's owner can add or change its health conditions or {health:…} placeholders.")
+        raise HTTPException(status_code=403, detail="Only the routine's owner can add or change its health conditions or {health:…}/{calendar:…} placeholders.")
     if _calendar_parts(data["triggers"], data["conditions"]) != _calendar_parts(r.triggers, r.conditions):
         raise HTTPException(status_code=403, detail="Only the routine's owner can add or change its calendar triggers or conditions.")
 

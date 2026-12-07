@@ -452,9 +452,10 @@ class NotifyAction(_Strict):
 
     @model_validator(mode="after")
     def _health_owner_only(self):
-        # {health:…} reads the owner's own health data (scheduler/templates.py): never for anyone else.
-        if self.to != "owner" and any("{health:" in (t or "").lower() for t in (self.title, self.message)):
-            raise ValueError("a message with {health:…} can only go to the routine's owner")
+        # {health:…} and {calendar:…} read the owner's own data (scheduler/templates.py): never for anyone else.
+        for kind in ("health", "calendar"):
+            if self.to != "owner" and any("{" + kind + ":" in (t or "").lower() for t in (self.title, self.message)):
+                raise ValueError(f"a message with {{{kind}:…}} can only go to the routine's owner")
         return self
 
 

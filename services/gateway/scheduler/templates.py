@@ -8,8 +8,9 @@ Placeholders, in a notify action's title or message:
   {health:open_tasks}    the owner's daily tasks still open ("journal and check-in"); owner only
   {health:workouts}      the owner's workouts this week ("1 of 3", or "1" with no goal); owner only
   {health:recap}         the owner's weekly recap in one line (health/recap.py), their lines and units; owner only
+  {calendar:birthdays}   whose birthday it is today in the owner's calendar ("Mom (57) and Sam"); owner only
 
-{health:…} values are private: the notify step sends them only to the owner and keeps the unfilled
+{health:…} and {calendar:…} values are private: the notify step sends them only to the owner and keeps the unfilled
 text in the run history (admins can see any routine's runs).
 
 Stored with IDs ({0x00158d….temperature}, {room:<uuid>}) so renaming a device or room doesn't break
@@ -31,6 +32,8 @@ TOKEN = re.compile(r"\{([^{}]+)\}")
 ROOM = "room:"
 HEALTH = "health:"
 HEALTH_TOKENS = ("open_tasks", "workouts", "recap")
+CALENDAR = "calendar:"
+CALENDAR_TOKENS = ("birthdays",)
 MISSING = "?"
 
 TempUnit = str  # "F" | "C"
@@ -49,6 +52,21 @@ def has_tokens(text: str | None) -> bool:
 
 def has_health(text: str | None) -> bool:
     return any(m.group(1).strip().lower().startswith(HEALTH) for m in TOKEN.finditer(text or ""))
+
+
+def has_calendar(text: str | None) -> bool:
+    return any(m.group(1).strip().lower().startswith(CALENDAR) for m in TOKEN.finditer(text or ""))
+
+
+def has_private(text: str | None) -> bool:
+    """Placeholders that read the owner's own data: sent only to the owner, never kept filled in."""
+    return has_health(text) or has_calendar(text)
+
+
+def join_names(names: list[str]) -> str:
+    if len(names) <= 2:
+        return " and ".join(names)
+    return ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def _split(body: str) -> tuple[str, str] | None:
@@ -87,6 +105,12 @@ def to_ids(text: str | None, devices: dict, rooms: dict) -> tuple[str | None, li
             if what in HEALTH_TOKENS:
                 return "{" + HEALTH + what + "}"
             problems.append(f"{{{body}}}: use {{health:open_tasks}}, {{health:workouts}} or {{health:recap}}")
+            return m.group(0)
+        if low.startswith(CALENDAR):
+            what = low[len(CALENDAR):].strip()
+            if what in CALENDAR_TOKENS:
+                return "{" + CALENDAR + what + "}"
+            problems.append(f"{{{body}}}: use {{calendar:birthdays}}")
             return m.group(0)
         if low.startswith(ROOM):
             room = body[len(ROOM):].strip()
@@ -202,6 +226,7 @@ class Renderer:
         self.trigger = trigger or {}
         self.owner_id = owner_id
         self._health: dict | None = None
+        self._calendar: dict | None = None
         self._twin: dict | None = None
         self._exposes: dict | None = None
         self._rooms: dict | None = None
@@ -252,11 +277,37 @@ class Renderer:
                         self._health["recap"] = (await recap.for_owner(db, owner, self.tz, now))[1]
         return self._health
 
+    async def _load_calendar(self) -> dict:
+        """The owner's {calendar:…} values, read once. Empty when their calendar is off or doesn't
+        answer (they show as "?")."""
+        if self._calendar is None:
+            self._calendar = {}
+            if self.owner_id is not None:
+                from datetime import time, timedelta
+                from calendars import events, radicale
+                from scheduler.calendar_watch import calendar_on
+                if await calendar_on(self.owner_id):
+                    start = datetime.combine(datetime.now(self.tz).date(), time.min, self.tz)
+                    try:
+                        found = await events.list_events(str(self.owner_id), self.tz, start,
+                                                         start + timedelta(days=1), calendar=events.BIRTHDAYS)
+                    except (events.CalendarError, radicale.Unavailable):
+                        return self._calendar
+                    names = []
+                    for item in found:
+                        if not item.get("all_day"):
+                            continue
+                        name = re.sub(r"[’']s birthday$", "", item.get("title", "").strip(), flags=re.I) or "someone"
+                        names.append(f"{name} ({item['turns']})" if item.get("turns") else name)
+                    self._calendar["birthdays"] = join_names(names) if names else "nobody"
+        return self._calendar
+
     async def render(self, text: str | None, temp_unit: TempUnit) -> str | None:
         if not has_tokens(text):
             return text
         await self._load()
         health = await self._load_health() if has_health(text) else {}
+        calendar = await self._load_calendar() if has_calendar(text) else {}
 
         def sub(m: re.Match) -> str:
             body = m.group(1).strip()
@@ -272,6 +323,13 @@ class Renderer:
                 if what not in health:
                     return self._miss(f"{{{body}}}: health is off for the routine's owner")
                 return health[what]
+            if body.lower().startswith(CALENDAR):
+                what = body[len(CALENDAR):].strip().lower()
+                if what not in CALENDAR_TOKENS:
+                    return self._miss(f"{{{body}}}: not a calendar placeholder")
+                if what not in calendar:
+                    return self._miss(f"{{{body}}}: the routine owner's calendar is off or didn't answer")
+                return calendar[what]
             if body.startswith(ROOM):
                 room = self._rooms.get(body[len(ROOM):])
                 if room is None:

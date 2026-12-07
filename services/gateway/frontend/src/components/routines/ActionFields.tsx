@@ -8,6 +8,7 @@ import { COLOR_SWATCHES, effectLabel, hsToHex, xyToHex } from '../../lib/lightCa
 import { NumberField } from './NumberField';
 import { chip, input, label } from './styles';
 import { isReading } from './fieldLogic';
+import { useCalendarEnabled } from '../../lib/calendar';
 
 export interface ActionFieldsProps {
   action: Action;
@@ -573,7 +574,7 @@ export function NotifyFields({ action, onChange, attributes, rooms }: {
   );
 }
 
-/** Picks a placeholder for a notification: a device reading, a room, what triggered the run, or the time. */
+/** Picks a placeholder for a notification: a device reading, a room, what triggered the run, the time, or today's birthdays. */
 function ValuePicker({ attributes, rooms, onPick, onClose }: {
   attributes: AttributeMap; rooms: RoomOption[]; onPick: (token: string) => void; onClose: () => void;
 }) {
@@ -584,12 +585,17 @@ function ValuePicker({ attributes, rooms, onPick, onClose }: {
   const [device, setDevice] = useState('');
   const chosen = devices.find(d => d.ieee === device);
   const sensorRooms = rooms.filter(r => r.hasSensor);
+  const calendarOn = useCalendarEnabled() === true;
 
   return (
     <div className="border border-neutral-800 rounded-lg p-3 space-y-3">
       <div className="flex flex-wrap gap-2">
         <button type="button" className={chip(false)} onClick={() => onPick('{trigger}')}>What triggered it</button>
         <button type="button" className={chip(false)} onClick={() => onPick('{time}')}>The time</button>
+        {calendarOn && (
+          <button type="button" className={chip(false)} onClick={() => onPick('{calendar:birthdays}')}
+            title="Whose birthday it is today, from your calendar. Only sent to you.">Today's birthdays</button>
+        )}
       </div>
       <div>
         <span className={label}>A device reading</span>
