@@ -32,6 +32,7 @@ from api.history_routes import router as history_router
 from api.health_routes import router as health_router
 from api.health_reminder_routes import router as health_reminder_router
 from api.health_recap_routes import router as health_recap_router
+from api.health_muscle_routes import router as health_muscle_router
 from api.calendar_routes import router as calendar_router
 from api.calendar_event_routes import router as calendar_event_router
 from api.dav_routes import router as dav_router
@@ -165,6 +166,7 @@ def create_app() -> FastAPI:
     app.include_router(history_router)
     app.include_router(health_reminder_router)  # before health_router: more specific paths
     app.include_router(health_recap_router)
+    app.include_router(health_muscle_router)
     app.include_router(health_router)
     app.include_router(calendar_router)
     app.include_router(calendar_event_router)

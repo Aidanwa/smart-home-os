@@ -42,12 +42,51 @@ class HealthTools:
             detail = None
         return {"status": "error", "message": detail if isinstance(detail, str) else f"HTTP {res.status_code}"}
 
-    async def health_get(self, user_id: str, days: int | None = None, **kwargs):
-        """Tool: an overview of the last N days (default 7)."""
-        res = await self._call(user_id, "GET", "/api/health/summary", params={"days": max(1, min(days or 7, 90))})
+    async def health_get(self, user_id: str, days: int | None = None, muscles: bool | None = None, **kwargs):
+        """Tool: an overview of the last N days (default 7), or with muscles the sets per muscle group."""
+        days = max(1, min(days or 7, 90))
+        if muscles:
+            return await self._muscles(user_id, days)
+        res = await self._call(user_id, "GET", "/api/health/summary", params={"days": days})
         if res.status_code != 200:
             return self._error(res)
         return {"status": "success", "show_user_in": await self._units(user_id), **res.json()}
+
+    async def _muscles(self, user_id, days: int) -> dict:
+        """The Muscles page, trimmed to what a question needs: per group, sets a week against the
+        target band, and which muscles/heads and exercises the sets came from."""
+        res = await self._call(user_id, "GET", "/api/health/muscles", params={"days": days})
+        if res.status_code != 200:
+            return self._error(res)
+        r = res.json()
+        groups = []
+        for g in r["groups"]:
+            t = g["target"]
+            row = {"group": g["name"], "sets_per_week": g["per_week"], "status": g["status"],
+                   "target": "ignored" if t.get("ignored") else f"{t['min']:g}-{t['max']:g}",
+                   "days_since": g["days_since"]}
+            parts = {}
+            for m in g["muscles"]:
+                if m["heads"]:
+                    parts.update({h["name"]: h["per_week"] for h in m["heads"] if h["per_week"]})
+                elif m["per_week"]:
+                    parts[m["name"]] = m["per_week"]
+            if parts:
+                row["by_muscle"] = parts
+            if g["exercises"]:
+                row["from"] = {e["name"]: e["sets"] for e in g["exercises"][:3]}
+            groups.append(row)
+        ratios = [{"pair": x["name"], x["a"]["name"]: x["a"]["per_week"], x["b"]["name"]: x["b"]["per_week"],
+                   "status": {"a_heavy": f"too much {x['a']['name']}", "b_heavy": f"too much {x['b']['name']}"}
+                   .get(x["status"], x["status"])} for x in r["ratios"]]
+        return {"status": "success", "from": r["from"], "to": r["to"], "workout_days": r["sessions"],
+                "strength_sets": r["strength_sets"], "cardio_and_sport_minutes": r["active_minutes"],
+                "note": "Sets per week averaged over the range. A logged set counts 1 for each main muscle and 0.5 "
+                        "for each helper; a group counts each set once. status: under/ok/over the user's target "
+                        "band. Pairs are flagged past 1.5:1 (too_little = under 4 sets a week, can't judge). "
+                        "Cardio and sports aren't counted as sets. by_muscle is per head/part; from = exercise: sets "
+                        "in the whole range.",
+                "groups": groups, "balance": ratios}
 
     async def health_log(self, user_id: str, entries: list | None = None, **kwargs):
         """Tool: record readings (a coffee, a drink, creatine, a check-in, a weight, screen time, sleep) or a rest day."""
@@ -181,6 +220,8 @@ class HealthTools:
         keys = (["pace_s_per_km", "distance_m"] if ex["kind"] == "cardio" else ["duration_s"] if ex["kind"] == "sport"
                 else ["e1rm_kg", "top_weight_kg", "volume_kg", "best_set_reps"])
         records = {k: b for k in keys if (b := best(k, low=k == "pace_s_per_km"))}
+        worked = {k: v for k, v in (("main", ex.get("primary_muscles")), ("helps", ex.get("secondary_muscles"))) if v}
         return {"status": "success", "exercise": ex["name"], "kind": ex["kind"],
+                **({"muscles": worked} if worked else {}),
                 "note": "kg, m and s/km; e1rm is an Epley estimate. Records are within these sessions only.",
                 "show_user_in": await self._units(user_id), "sessions_newest_first": out, "records": records}

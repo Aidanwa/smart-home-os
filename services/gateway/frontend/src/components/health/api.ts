@@ -57,7 +57,7 @@ export interface WorkoutSet { reps: number | null; weight_kg: number | null; eff
 
 export interface WorkoutEntry {
   id: string; exercise_id: string; exercise: string; kind: ExerciseKind; category: string | null;
-  primary_muscles: string[]; effort: number | null; sets: WorkoutSet[];
+  primary_muscles: string[]; secondary_muscles: string[]; effort: number | null; sets: WorkoutSet[];
   distance_m: number | null; duration_s: number | null; pace_s_per_km: number | null; notes: string | null;
 }
 

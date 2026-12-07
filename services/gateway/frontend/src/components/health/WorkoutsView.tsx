@@ -7,6 +7,8 @@ import {
   type Exercise, type Workout, type WorkoutAnalysis,
 } from './api';
 import { WorkoutAnalysisView } from './WorkoutAnalysis';
+import { MusclePicker } from './MusclePicker';
+import { muscleIndex, useMuscleTree } from './muscles';
 import { ActivityLogDialog } from './ActivityLog';
 import { SaveAsDialog, SavedWorkoutsDialog } from './SavedWorkouts';
 import { draftFromWorkout, startDraft, templateExercises, type Draft } from './workoutDraft';
@@ -186,6 +188,9 @@ function ExercisesDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
   const [editing, setEditing] = useState<Exercise | null>(null);
   const [name, setName] = useState('');
   const [cat, setCat] = useState<string>('push');
+  const [pm, setPm] = useState<string[]>([]);
+  const [sm, setSm] = useState<string[]>([]);
+  const names = muscleIndex(useMuscleTree());
 
   const load = useCallback(async () => {
     const ex = await getJSON<Exercise[]>('/api/health/exercises?include_hidden=true', 'load your exercises');
@@ -212,7 +217,7 @@ function ExercisesDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
     <Dialog open={open} onOpenChange={o => { if (!o) setEditing(null); onOpenChange(o); }}>
       <DialogContent className="max-w-lg">
         <DialogTitle>Your exercises</DialogTitle>
-        <DialogDescription>Hide the ones you don’t use. New ones are added while logging a workout.</DialogDescription>
+        <DialogDescription>Tap one to rename it or set the muscles it works; hide the ones you don’t use. New ones are added while logging a workout.</DialogDescription>
         <div className="mt-4 max-h-[60dvh] overflow-y-auto space-y-4 -mx-1 px-1">
           {list === null && <p className="text-sm text-neutral-500">Loading…</p>}
           {groups.filter(g => g.items.length).map(g => (
@@ -230,16 +235,23 @@ function ExercisesDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                         ))}
                       </div>
                     )}
+                    <p className={`${sectionTitle} pt-1`}>Muscles worked</p>
+                    <MusclePicker primary={pm} secondary={sm} onChange={(p, s) => { setPm(p); setSm(s); }} />
                     <div className="flex gap-2">
                       <button type="button" className={`${quietBtn} flex-1`} onClick={() => setEditing(null)}>Cancel</button>
                       <button type="button" className={`${primaryBtn} flex-1`} disabled={!name.trim()}
-                        onClick={() => save(e, { name: name.trim(), category: e.kind === 'strength' ? cat : e.kind })}>Save</button>
+                        onClick={() => save(e, { name: name.trim(), category: e.kind === 'strength' ? cat : e.kind, primary_muscles: pm, secondary_muscles: sm })}>Save</button>
                     </div>
                   </li>
                 ) : (
                   <li key={e.id} className="flex items-center gap-2 py-1">
-                    <button type="button" onClick={() => { setEditing(e); setName(e.name); setCat(e.category ?? 'push'); }}
-                      className={`flex-1 min-w-0 text-left text-sm py-1.5 truncate ${e.hidden ? 'text-neutral-600 line-through' : 'text-neutral-200'}`}>{e.name}</button>
+                    <button type="button" onClick={() => { setEditing(e); setName(e.name); setCat(e.category ?? 'push'); setPm(e.primary_muscles); setSm(e.secondary_muscles); }}
+                      className="flex-1 min-w-0 text-left py-1.5">
+                      <span className={`block text-sm truncate ${e.hidden ? 'text-neutral-600 line-through' : 'text-neutral-200'}`}>{e.name}</span>
+                      {e.primary_muscles.length > 0 && !e.hidden && (
+                        <span className="block text-[11px] text-neutral-500 truncate">{e.primary_muscles.map(k => names.get(k)?.name ?? k).join(', ')}</span>
+                      )}
+                    </button>
                     <button type="button" onClick={() => save(e, { hidden: !e.hidden })} aria-label={e.hidden ? `Show ${e.name}` : `Hide ${e.name}`}
                       className="size-9 rounded-lg text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800 flex items-center justify-center">
                       {e.hidden ? <EyeOff size={15} /> : <Eye size={15} />}

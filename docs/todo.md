@@ -132,6 +132,10 @@ The gateway has recorded since 2026-11-30 (CLAUDE.md, "History"), but nothing re
 
 - **A running to-do list in the app** (Aidan, 2026-12-03): add items quickly, tick them off, and let the assistant add, list, complete and remove them ("add milk to my list", "what's on my list?"). To decide: per person or shared, and whether to keep it in Radicale as CalDAV `VTODO`s, which the iPhone's Reminders app can sync like the calendar does, instead of a new table (a new table needs a migration). Agent tools would follow the calendar's pattern: a short `todo_*` set, with API-token chats only able to add.
 
+### Health
+
+- **Muscles worked**, the rest of the ideas in [muscles.md](muscles.md) (the Muscles tab, picker, catalogue and assistant reading are built): a muscle filter in the logger's exercise picker, "fill the gap" suggestions, days-since list and reminder, muscles in the workout analysis and saved-workout preview, recap lines, a routine measure, warm-up sets.
+
 ### Digital wardrobe
 
 - A wardrobe table, filled one item at a time in the UI or in bulk from a CSV import.

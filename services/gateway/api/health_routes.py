@@ -28,7 +28,9 @@ from core.security import token_source
 from health import (drinks as drink_list, export, lifts, outside, photos, reminders, rest_timer, scale,
                     tasks as daily_tasks, templates as workout_templates)
 from health.crypto import decrypt_text, encrypt_text
-from health.exercises import CATEGORIES, DEFAULTS, EQUIPMENT, KINDS, MUSCLES
+from health import muscles
+from health.exercises import BY_KEY as DEFAULTS_BY_KEY, CATEGORIES, DEFAULTS, EQUIPMENT, KINDS
+from health.exercises_legacy import OLD_MUSCLES
 from health.metrics import GOALS, METRICS
 from health.store import (MEASURES, NewSample, add_samples, daily, day_bounds, get_profile, goals_of, local_day, measure,
                           utcnow, validate, week_start, zone)
@@ -167,7 +169,7 @@ async def list_metrics(caller: Caller = Depends(app_only)):
                      "integer": m.integer, "needs_end": m.has_end} for m in METRICS.values()],
         "goals": {k: {"min": lo, "max": hi} for k, (lo, hi) in GOALS.items()},
         "measures": {k: {"goal": g} for k, g in MEASURES.items()},
-        "exercise_options": {"kinds": KINDS, "categories": CATEGORIES, "equipment": EQUIPMENT, "muscles": MUSCLES},
+        "exercise_options": {"kinds": KINDS, "categories": CATEGORIES, "equipment": EQUIPMENT, "muscles": muscles.tree()},
     }
 
 
@@ -639,10 +641,7 @@ class ExerciseIn(BaseModel):
     @field_validator("primary_muscles", "secondary_muscles")
     @classmethod
     def _muscles(cls, v):
-        bad = [m for m in v if m not in MUSCLES]
-        if bad:
-            raise ValueError(f"unknown muscle(s): {', '.join(bad)} (use: {', '.join(MUSCLES)})")
-        return list(dict.fromkeys(v))
+        return muscles.check(v)  # health/muscles.py keys; old names are converted
 
 
 def _exercise_out(e: HealthExercise) -> dict:
@@ -651,11 +650,25 @@ def _exercise_out(e: HealthExercise) -> dict:
             "builtin": e.builtin_key is not None}
 
 
+def _upgrade_muscles(e: HealthExercise):
+    """Rows from before the muscle catalogue (health/muscles.py): a built-in still holding its old
+    default lists gets the new ones; anything else with old names has them converted."""
+    pm, sm = list(e.primary_muscles or []), list(e.secondary_muscles or [])
+    if e.builtin_key in OLD_MUSCLES and (pm, sm) == tuple(map(list, OLD_MUSCLES[e.builtin_key]))             and e.builtin_key in DEFAULTS_BY_KEY:
+        _, _, _, _, _, new_pm, new_sm = DEFAULTS_BY_KEY[e.builtin_key]
+        e.primary_muscles, e.secondary_muscles = list(new_pm), [m for m in new_sm if m not in new_pm]
+    elif muscles.is_legacy(pm) or muscles.is_legacy(sm):
+        e.primary_muscles = muscles.from_legacy(pm)
+        e.secondary_muscles = [m for m in muscles.from_legacy(sm) if m not in e.primary_muscles]
+
+
 async def _exercises(db: AsyncSession, user_id: uuid.UUID) -> list[HealthExercise]:
     """This person's list, with any defaults they don't have yet copied in (all of them the first
     time; built-ins added later, like the sports, on their next visit). A built-in they renamed is
     matched by its key; one whose name they already use for their own exercise is skipped."""
     rows = list((await db.scalars(select(HealthExercise).where(HealthExercise.user_id == user_id))).all())
+    for e in rows:
+        _upgrade_muscles(e)
     keys = {e.builtin_key for e in rows if e.builtin_key}
     names = {e.name.lower() for e in rows}
     new = [HealthExercise(user_id=user_id, builtin_key=k, name=n, kind=kind, category=cat, equipment=eq,
@@ -845,7 +858,7 @@ async def _workouts_out(db: AsyncSession, workouts: list[HealthWorkout], caller:
         pace = round(e.duration_s / (e.distance_m / 1000), 1) if e.distance_m and e.duration_s else None
         by_workout.setdefault(e.workout_id, []).append({
             "id": str(e.id), "exercise_id": str(ex.id), "exercise": ex.name, "kind": ex.kind, "category": ex.category,
-            "primary_muscles": ex.primary_muscles, "effort": e.effort, "sets": by_entry.get(e.id, []),
+            "primary_muscles": ex.primary_muscles, "secondary_muscles": ex.secondary_muscles, "effort": e.effort, "sets": by_entry.get(e.id, []),
             "distance_m": e.distance_m, "duration_s": e.duration_s, "pace_s_per_km": pace, "notes": None if private else e.notes,
         })
     return [{"id": str(w.id), "started_at": _iso(w.started_at), "ended_at": _iso(w.ended_at),

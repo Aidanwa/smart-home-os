@@ -9,10 +9,11 @@ import { TrendsView } from './TrendsView';
 import { PhotosView } from './PhotosView';
 import { HealthSettings } from './HealthSettings';
 import { RecapView } from './RecapView';
+import { MusclesView } from './MusclesView';
 
 /** Links: #health, #health/workouts, #health/workouts/new, #health/journal[/<date>], #health/trends,
- *  #health/photos, #health/settings[/reminders], #health/recap[/<monday>]. */
-const PARTS = [['today', 'Today'], ['workouts', 'Workouts'], ['journal', 'Journal'], ['trends', 'Trends'], ['photos', 'Photos']] as const;
+ *  #health/muscles, #health/photos, #health/settings[/reminders], #health/recap[/<monday>]. */
+const PARTS = [['today', 'Today'], ['workouts', 'Workouts'], ['muscles', 'Muscles'], ['journal', 'Journal'], ['trends', 'Trends'], ['photos', 'Photos']] as const;
 
 function subscribeHash(l: () => void) {
   window.addEventListener('hashchange', l);
@@ -84,6 +85,7 @@ export function HealthView() {
         {part === 'workouts' && (inLogger ? <WorkoutLogger onClose={() => go('workouts')} /> : <WorkoutsView today={today} go={go} hasDraft={hasDraft} />)}
         {part === 'journal' && <JournalView key={sub || today} today={today} day={/^\d{4}-\d{2}-\d{2}$/.test(sub) && sub <= today ? sub : today} goal={goal} go={go} />}
         {part === 'trends' && <TrendsView today={today} profile={profile} />}
+        {part === 'muscles' && <MusclesView />}
         {part === 'photos' && <PhotosView />}
         {inRecap && <RecapView key={sub} week={/^\d{4}-\d{2}-\d{2}$/.test(sub) ? sub : null} go={go} />}
         {inSettings && (profile ? <HealthSettings key={String(profile.exists)} profile={profile} onProfile={setProfile} /> : null)}

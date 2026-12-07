@@ -400,11 +400,14 @@ def health_tools() -> List[Dict[str, Any]]:
             "description": "The user's own health overview: daily values (steps, caffeine mg, alcohol drinks, water glasses, creatine g, "
                            "mood/energy/stress 1-5, screen time, sleep and time outside in minutes), weight trend (kg), workouts "
                            "(incl. sports), goals and today's progress. A day runs 4 am to 4 am. "
-                           "For questions about their fitness, habits or a recap. Answer in the units in show_user_in.",
+                           "For questions about their fitness, habits or a recap. Answer in the units in show_user_in. "
+                           "muscles=true instead returns strength sets per week per muscle group against their targets, "
+                           "and balance pairs (push/pull, quads/hamstrings...): for 'what am I neglecting' questions.",
             "parameters": {
                 "type": "object",
-                "properties": {"days": {"type": ["integer", "null"], "description": "How many days back, 1-90 (default 7)."}},
-                "required": ["days"],
+                "properties": {"days": {"type": ["integer", "null"], "description": "How many days back, 1-90 (default 7)."},
+                               "muscles": {"type": ["boolean", "null"], "description": "true for muscle group volume."}},
+                "required": ["days", "muscles"],
                 "additionalProperties": False,
             },
         },
@@ -449,8 +452,8 @@ def health_tools() -> List[Dict[str, Any]]:
     ]
     tools.insert(1, {
         "name": "health_exercise",
-        "description": "One exercise's recent sessions (sets, weights, e1RM, volume; pace and distance for cardio; time for sports) and the "
-                       "user's best in them. For 'how's my bench going' or progress questions.",
+        "description": "One exercise's recent sessions (sets, weights, e1RM, volume; pace and distance for cardio; time for sports), the "
+                       "user's best in them, and the muscles it works. For 'how's my bench going' or progress questions.",
         "parameters": {
             "type": "object",
             "properties": {
