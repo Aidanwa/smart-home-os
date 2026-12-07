@@ -99,7 +99,21 @@ export type LeafCondition =
   /** The owner's own calendar has (or hasn't) a matching event now / today / tomorrow. Only the owner may add or change one. */
   | { type: 'calendar'; when: 'now' | 'today' | 'tomorrow'; has: boolean; calendar: string | null; match: string | null; all_day: CalendarAllDay }
   /** Today/tomorrow is (or isn't) a public holiday (offline list). country: ISO code; subdiv: state/region or null. */
-  | { type: 'holiday'; when: 'today' | 'tomorrow'; is_holiday: boolean; country: string; subdiv: string | null };
+  | { type: 'holiday'; when: 'today' | 'tomorrow'; is_holiday: boolean; country: string; subdiv: string | null }
+  /** A count from the owner's own to-do list (scheduler/schema.py TodoCondition). Only the owner may add or change one. */
+  | { type: 'todo'; measure: TodoMeasure; op: ConditionOp; value: number };
+
+export type TodoMeasure = 'open' | 'due_today' | 'overdue' | 'frog_open' | 'tomorrow_frog';
+
+export const TODO_MEASURE_TEXT: Record<TodoMeasure, string> = {
+  open: 'open to-dos', due_today: 'to-dos due today or overdue', overdue: 'overdue to-dos',
+  frog_open: 'today’s frog still open (1 = yes)', tomorrow_frog: 'tomorrow’s frog picked (1 = yes)',
+};
+
+/** "My open to-dos is more than 0" */
+export function describeTodoCondition(c: { measure: TodoMeasure; op: ConditionOp; value: number }): string {
+  return `My ${TODO_MEASURE_TEXT[c.measure] ?? c.measure} ${c.op === 'eq' || c.op === 'ne' ? '' : 'is '}${OP_TEXT[c.op] ?? c.op} ${c.value}`;
+}
 
 export type HealthMeasure = 'journal_words_today' | 'checkins_today' | 'workouts_this_week' | 'outside_minutes_today'
   | 'steps_today' | 'caffeine_mg_today' | 'alcohol_drinks_today' | 'weighins_today' | 'open_tasks_today' | 'recap_has_data' | 'water_glasses_today' | 'creatine_grams_today';

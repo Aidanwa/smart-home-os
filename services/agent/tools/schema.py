@@ -1,6 +1,7 @@
 from typing import List, Dict, Any
 
-def get_agent_tools(has_spotify: bool = False, health: bool = False, calendar: bool = False) -> List[Dict[str, Any]]:
+def get_agent_tools(has_spotify: bool = False, health: bool = False, calendar: bool = False,
+                    todo: bool = False) -> List[Dict[str, Any]]:
     """
     Returns the dynamic list of tools available to the LLM agent.
     Conditionally injects Spotify tools if the user has linked their account, and the health tools
@@ -311,7 +312,49 @@ def get_agent_tools(has_spotify: bool = False, health: bool = False, calendar: b
     if calendar:
         tools.extend(calendar_tools())
 
+    if todo:
+        tools.extend(todo_tools())
+
     return tools
+
+
+def todo_tools() -> List[Dict[str, Any]]:
+    """The user's own to-do list, ranked "Eat That Frog" style (offered only if they turned on to-do
+    access; tools/todo_api.py)."""
+    n = ["string", "null"]
+    imp = {"type": n, "enum": ["A", "B", "C", "D", "E", None],
+           "description": "A must do (serious consequences), B should, C nice to do, D delegate, E drop. Add: null = B."}
+    eff = {"type": n, "enum": ["easy", "medium", "hard", None], "description": "How hard or dreaded. Add: null = medium."}
+    due = {"type": n, "description": "YYYY-MM-DD" }
+    add_props = {"title": {"type": "string"}, "importance": imp, "effort": eff, "due_date": due, "notes": {"type": n}}
+    upd_props = {"id": {"type": "string"}, "title": {"type": n}, "importance": imp, "effort": eff,
+                 "due_date": {"type": n, "description": "YYYY-MM-DD, or NONE to clear."},
+                 "notes": {"type": n, "description": "Replaces the notes (\"\" clears)."},
+                 "status": {"type": n, "enum": ["open", "done", "dropped", None], "description": "dropped = remove it."},
+                 "frog": {"type": n, "enum": ["today", "tomorrow", None], "description": "Make it that day's frog."}}
+    return [
+        {
+            "name": "todo_list",
+            "description": "The user's to-do list: today's frog (do it first) and open items best first, with ids.",
+            "parameters": {"type": "object", "properties": {"include_done": {"type": ["boolean", "null"], "description": "Also what's done today."}},
+                           "required": ["include_done"], "additionalProperties": False},
+        },
+        {
+            "name": "todo_add",
+            "description": "Add to the user's to-do list. Only set importance, effort or a date if they said or it's obvious.",
+            "parameters": {"type": "object", "properties": add_props, "required": list(add_props), "additionalProperties": False},
+        },
+        {
+            "name": "todo_done",
+            "description": "Tick a to-do off (id from todo_list).",
+            "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"], "additionalProperties": False},
+        },
+        {
+            "name": "todo_update",
+            "description": "Change, drop, reopen or make a frog of a to-do (id from todo_list). Null fields stay.",
+            "parameters": {"type": "object", "properties": upd_props, "required": list(upd_props), "additionalProperties": False},
+        },
+    ]
 
 
 def calendar_tools() -> List[Dict[str, Any]]:

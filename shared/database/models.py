@@ -144,6 +144,27 @@ class CalendarProfile(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class TodoItem(Base):
+    """One item on a person's to-do list (docs/todos.md). Private to its owner; ranked "frog first"
+    by gateway todos/rank.py. frog_day marks the day it was (or is planned to be) that day's frog."""
+    __tablename__ = "todo_items"
+    __table_args__ = (Index("ix_todo_items_user_status", "user_id", "status"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text)
+    importance: Mapped[str] = mapped_column(String(1), default="B", server_default="B", nullable=False)  # A-E
+    effort: Mapped[str] = mapped_column(String(6), default="medium", server_default="medium", nullable=False)  # easy | medium | hard
+    due_date: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(8), default="open", server_default="open", nullable=False)  # open | done | dropped
+    frog_day: Mapped[date | None] = mapped_column(Date)
+    source: Mapped[str] = mapped_column(String(10), default="app", server_default="app", nullable=False)  # app | assistant | shortcut
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Home(Base):
     """Global Home Configuration, Location & Weather Context (Singleton)"""
     __tablename__ = "home_profile"

@@ -67,6 +67,7 @@ export function newCondition(type: LeafCondition['type'], attributes: AttributeM
   if (type === 'health') return { type, measure: 'journal_words_today', op: 'lt', value: null };
   if (type === 'calendar') return { type, when: 'today', has: false, calendar: null, match: 'Day off', all_day: 'include' };
   if (type === 'holiday') return { type, when: 'today', is_holiday: false, country: 'US', subdiv: null };
+  if (type === 'todo') return { type, measure: 'open', op: 'gt', value: 0 };
   const [device, info] = Object.entries(attributes).sort((a, b) => a[1].friendly_name.localeCompare(b[1].friendly_name))[0] ?? ['', undefined];
   const attribute = firstReading(info?.properties, true)?.property ?? '';
   const d = defaultComparison(findInfo(attributes, device, attribute), attribute, info?.current?.[attribute]);

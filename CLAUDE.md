@@ -43,7 +43,7 @@ No hot reload; Docker is the loop. Deploy: push from the PC, then on the Pi `cd 
 3. `docker compose run --rm -T --no-deps gateway sh -c "cd /app/shared && uv run --no-sync alembic upgrade head && uv run --no-sync alembic check"` ("No new upgrade operations detected" = migration matches the models).
 4. `docker compose up -d gateway`.
 
-Current head: `c4e8a2f6d1b3` (`users.session_version`). Apply a migration before deploying code that needs it (eagerly loaded relations like `Home.residents` break every read, and the scheduler at startup, without their table). `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
+Current head: `a9d4e7f2c816` (`todo_items`; not yet applied on the Pi as of 2026-12-07). Apply a migration before deploying code that needs it (eagerly loaded relations like `Home.residents` break every read, and the scheduler at startup, without their table). `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
 
 **Dependencies:** `uv add <pkg> --package gateway|agent|shared`; `npm install` in the frontend.
 
@@ -95,12 +95,12 @@ There are no unit tests.
 - `schema.py` is the source of truth for routine JSON (`extra=forbid`); `components/routines/types.ts` mirrors it. Keep both in sync.
 - In-memory state is rebuilt from Postgres at startup. Only the process holding a Postgres advisory lock schedules (and runs curves, history, health housekeeping). If startup fails, the gateway still serves. Routine routes call `scheduler.reload(id)`; home profile changes call `reload_all()`.
 - **Triggers:** time (optional one-time `date`), sun (needs the home location), device (edge-triggered; the first reading only seeds unless `fire_on_start`; `for_s`, `cooldown_s`, `rearm`), room (device trigger on `room:<id>`), presence (`who`: user id, `anyone`, `everyone`; mapped in `presence.target()`), calendar (see Calendar).
-- **Conditions:** AND, plus one level of `any`; checked when a trigger fires, skipped by Run now. Health and calendar conditions use the owner's own data: only the owner may add or change them, and skip reasons never include values or event text (admins see every run). Holiday uses the offline `holidays` package (`country` + optional `subdiv`).
+- **Conditions:** AND, plus one level of `any`; checked when a trigger fires, skipped by Run now. Health, calendar and to-do conditions use the owner's own data: only the owner may add or change them, and skip reasons never include values or event text (admins see every run). Holiday uses the offline `holidays` package (`country` + optional `subdiv`).
 - **Delete when done** (one-time routines only): deleted with its runs once a scheduled run succeeds (or is skipped by conditions) and no times are left. Failed, partial and missed runs keep it. The agent sets it for reminders.
 - **Late fires:** a time/sun fire later than `max(grace, 30 s)` is logged `missed`; missed ones are caught up once at startup.
 - **Actions:** device, group, delay, fade (native or stepped), Spotify (via the agent's internal endpoint), run routine (loops refused, max depth 5), ask the agent (max 2 per routine per hour), notify (web push).
 - **Push retries** ([core/push.py](services/gateway/core/push.py)): when the push service is unreachable or busy, each device's message waits in Redis (`gateway:push_queue`) and retries for up to 2 h, across restarts; one over 2 minutes late says when it's from. A notify step with any `queued` is `partial`, so an undelivered one-time reminder isn't deleted. The test send never retries.
-- **Notify placeholders** ([scheduler/templates.py](services/gateway/scheduler/templates.py)): `{Device.property}`, `{trigger}`, `{room:Name}`, `{time}`, and owner-only `{health:open_tasks|workouts|recap}` and `{calendar:birthdays}` (today's names, with ages when known; run history keeps them unfilled). Filled when sent, in each recipient's temperature unit. Stored with IEEE/room IDs; `routine_routes.py` shows names and converts typed names back on save. An unreadable value sends as "?" and makes the step partial.
+- **Notify placeholders** ([scheduler/templates.py](services/gateway/scheduler/templates.py)): `{Device.property}`, `{trigger}`, `{room:Name}`, `{time}`, and owner-only `{health:open_tasks|workouts|recap}`, `{calendar:birthdays}` and `{todo:frog|top3|due_today|open}` (today's names, with ages when known; run history keeps them unfilled). Filled when sent, in each recipient's temperature unit. Stored with IEEE/room IDs; `routine_routes.py` shows names and converts typed names back on save. An unreadable value sends as "?" and makes the step partial.
 - **Units:** values are device-native: °C, and mired for colour temperature (validated only against 50–1000; each bulb's range comes from its exposes). The UI shows each user's temperature unit (`ui_settings.temperature_unit`, "F" default; `lib/tempUnit.ts`) and warmth as % of each bulb's range (`lib/colorTemp.ts`).
 
 ## Day curves (`services/gateway/curves/`)
@@ -158,6 +158,15 @@ A private calendar per person in Radicale, synced with the iPhone's Calendar app
 - **Routines** (`scheduler/calendar_watch.py`): reads each owner's next 48 h every 2 minutes and at once on hub writes (`Scheduler.calendar_changed`); each fire is recorded under its time, so restarts catch up (2 h back) without repeats. Runs store only the event's start time. Calendar triggers and conditions are owner-only and need the owner's calendar on.
 - **Privacy:** never log titles, places, notes or request bodies. Access-log paths hold only user ids and event ids.
 - Deleting an account deletes its Radicale folder (best effort; logs the path to remove by hand). The nightly bundle includes the `.ics` files.
+
+## To-do list (`services/gateway/todos/`, `api/todo*_routes.py`, `components/todos/`)
+
+Each person's own running list, ranked "frog first" (*Eat That Frog*). Design, ranking weights, routes and tools: [docs/todos.md](docs/todos.md).
+- **Ranking** is `todos/rank.py` (no I/O): importance A–E first, a deadline lifts about one letter, difficulty breaks ties. The hub sorts; the UI shows the order and `reasons`. D/E are listed apart and never frogs. Days run 04:00–04:00 like health.
+- **The frog** is `todo_items.frog_day`: reading today's frog (the tab, a condition, `{todo:frog}`) pins the top A–C item for the day if none is marked. `PUT /api/todos/frog` swaps or plans tomorrow's.
+- **Private to each person**, like Health and Calendar: no route takes a user id, admins get nothing extra, never log titles or notes. Every account has it (no on/off). Reading/changing needs the browser, or the assistant with `agent_settings.todo_access` (browser-only, off by default); API tokens can only add.
+- **Agent:** `todo_list`, `todo_add`, `todo_done`, `todo_update` plus a prompt line with the frog. Token chats get only `todo_add`; routine runs only `todo_list`.
+- **Routines:** a `todo` condition and `{todo:frog|top3|due_today|open}` placeholders, both owner-only. Ready-made reminders (`todos/reminders.py`, preset `todo:<key>`) are private like health ones (`PRIVATE_PRESETS` in `routine_routes.py`, `api/realtime.py`) and reuse the `HealthReminders` form.
 
 ## Agent (`services/agent`)
 

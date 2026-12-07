@@ -24,7 +24,7 @@ from scheduler import agent_client, templates
 from api.calendar_routes import calendar_on
 from scheduler.schema import (AgentAction, DeviceAction, DeviceCondition, DeviceTrigger, FadeAction, GroupAction, HealthCondition, NotifyAction,
                               PresenceCondition, PresenceTrigger, RoomCondition, RoomTrigger, RoutineAction, RoutineSpec,
-                              SpotifyCtrlAction, SpotifyPlayAction, is_one_time, leaf_conditions)
+                              SpotifyCtrlAction, SpotifyPlayAction, TodoCondition, is_one_time, leaf_conditions)
 from core import presence, push
 from core.rooms import all_rooms
 from scheduler.timing import upcoming
@@ -48,9 +48,13 @@ async def get_name_maps(request: Request, access: Access = Depends(get_access)) 
     return devices, rooms
 
 
+PRIVATE_PRESETS = ("health:", "todo:")
+
+
 def _private(preset: str | None) -> bool:
-    """Made from a health reminder (health/reminders.py): only its owner sees it, not even admins."""
-    return bool(preset and preset.startswith("health:"))
+    """Made from a health or to-do reminder (health/reminders.py, todos/reminders.py): only its owner
+    sees it, not even admins."""
+    return bool(preset and preset.startswith(PRIVATE_PRESETS))
 
 
 def _mine(r: Routine, access: Access) -> bool:
@@ -61,7 +65,8 @@ def _visible_clause(access: Access):
     """SQL filter on Routine for what this user may see (the same rule as _mine)."""
     if not access.is_admin:
         return Routine.owner_user_id == access.user_id
-    return or_(Routine.owner_user_id == access.user_id, Routine.preset.is_(None), ~Routine.preset.startswith("health:"))
+    return or_(Routine.owner_user_id == access.user_id, Routine.preset.is_(None),
+               ~or_(*(Routine.preset.startswith(p) for p in PRIVATE_PRESETS)))
 
 
 async def _check_refs(request: Request, spec: RoutineSpec, access: Access) -> None:
@@ -203,6 +208,8 @@ def _health_conditions(conditions: list) -> list[str]:
         for leaf in (c.get("conditions", []) if c.get("type") == "any" else [c]):
             if leaf.get("type") == "health":
                 out.append(json.dumps(HealthCondition.model_validate(leaf).model_dump(mode="json"), sort_keys=True))
+            elif leaf.get("type") == "todo":
+                out.append(json.dumps(TodoCondition.model_validate(leaf).model_dump(mode="json"), sort_keys=True))
     return sorted(out)
 
 
@@ -232,7 +239,7 @@ def _check_health_owner(r: Routine, spec: RoutineSpec, access: Access):
     data = spec.model_dump(mode="json")
     if (_health_conditions(data["conditions"]) != _health_conditions(r.conditions)
             or _health_texts(data["actions"]) != _health_texts(r.actions)):
-        raise HTTPException(status_code=403, detail="Only the routine's owner can add or change its health conditions or {health:…}/{calendar:…} placeholders.")
+        raise HTTPException(status_code=403, detail="Only the routine's owner can add or change its health or to-do conditions or {health:…}/{calendar:…}/{todo:…} placeholders.")
     if _calendar_parts(data["triggers"], data["conditions"]) != _calendar_parts(r.triggers, r.conditions):
         raise HTTPException(status_code=403, detail="Only the routine's owner can add or change its calendar triggers or conditions.")
 

@@ -194,7 +194,7 @@ export function RoutineEditor({ initial, isNew, devices, groups, attributes, tem
         ))}
         {cond.editable && <div className="flex flex-wrap gap-2">
           {([['time_window', 'Between times'], ['days', 'Days'], ['sun', 'Dark / light'], ['room', 'Room'], ['presence', 'Home / away'], ['device', 'Device reading'],
-            ['holiday', 'Public holiday'],
+            ['holiday', 'Public holiday'], ['todo', 'My to-do list'],
             ...(calendarOn ? [['calendar', 'My calendar']] as const : []),
             ...(healthOn ? [['health', 'My health']] as const : [])] as const).map(([type, text]) => (
             <button key={type} type="button" className={addBtn}

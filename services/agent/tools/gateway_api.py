@@ -110,6 +110,27 @@ class GatewayClient:
         more = f" (+{len(found) - 10} more)" if len(found) > 10 else ""
         return ("Calendar today: " + "; ".join(parts) + more) if parts else "Calendar today: nothing."
 
+    async def todo_today(self, user_id: str) -> str:
+        """One line for the system prompt: today's frog and how many to-dos are open or due (titles of
+        the frog only). Only called for people who let the assistant use their to-do list."""
+        try:
+            res = await self.client.get("/api/todos", cookies=self._mint_user_context_cookie(user_id))
+            if res.status_code != 200:
+                return ""
+            data = res.json()
+        except Exception as e:
+            logger.warning(f"Couldn't load the to-do list for the prompt: {type(e).__name__}")
+            return ""
+        frog = data.get("frog")
+        counts = data.get("counts") or {}
+        if frog is None:
+            head = "no frog (nothing open)"
+        elif frog.get("status") == "done":
+            head = f"today's frog \"{frog.get('title', '')}\" is done"
+        else:
+            head = f"today's frog: \"{frog.get('title', '')}\""
+        return (f"To-do list: {head}; {counts.get('open', 0)} open, {counts.get('due_today', 0)} due today or overdue.")
+
     async def _units_line(self, user_id: str) -> str:
         """Device temperatures are °C (Z2M native); say which unit this user reads (Settings → Account)."""
         try:

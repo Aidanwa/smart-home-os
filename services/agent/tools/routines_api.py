@@ -46,6 +46,7 @@ CONDITIONS (all must hold; for OR use one {"type":"any","conditions":[...]}):
  {"type":"calendar","when":"now"|"today"|"tomorrow","has":true|false,"calendar":NAME or null,"match":text or null,"all_day":"include"|"exclude"|"only"}
   e.g. skip on days off: {"type":"calendar","when":"today","has":false,"calendar":null,"match":"day off","all_day":"include"}
  {"type":"holiday","when":"today"|"tomorrow","is_holiday":true|false,"country":"US","subdiv":"NY" or null}  (public holidays)
+ {"type":"todo","measure":"open"|"due_today"|"overdue"|"frog_open"|"tomorrow_frog","op":..,"value":N}  (the user's own to-do list; frog ones are 1/0)
  Only when it's dark in a room: a device condition on its sensor's "illuminance" (lux), e.g. "lt" 30.
 ACTIONS (in order):
  {"type":"device","device":NAME,"set":{"state":"ON"|"OFF"|"TOGGLE","brightness":0-254,"color_temp":mired,"color":{"hex":"#rrggbb"} (colour bulbs; not with color_temp),"effect":NAME (from the device's effects),"transition":s}}
@@ -64,7 +65,8 @@ ACTIONS (in order):
   the bins out" = one-time time trigger + notify; "tell me when the washer is done" = power trigger + notify.
   Title and message can include live values, filled in when sent: {DEVICE NAME.attribute} (e.g. "Freezer is
   {Freezer sensor.temperature}"; formatted with units, temperature in each reader's °F/°C setting), {trigger}
-  (the reading/room state/arrival that fired it), {room:ROOM NAME} (occupied/empty), {time}.
+  (the reading/room state/arrival that fired it), {room:ROOM NAME} (occupied/empty), {time}; to "owner" only:
+  {todo:frog} (today's frog), {todo:top3}, {todo:due_today}, {todo:open} (count) from their to-do list.
  {"type":"routine","routine":ROUTINE_NAME,"wait":false,"check_conditions":false}
   Starts another routine (its own run). wait: finish it before the next action. check_conditions: obey its
   conditions (default: ignored, like Run now). Off routines don't run; loops are refused.

@@ -10,6 +10,7 @@ from core.presence import PRESENCE_PREFIX
 from core.rooms import ROOM_PREFIX, room_state
 from scheduler.schema import (DAYS, HEALTH_GOALS, AnyCondition, CalendarCondition, DaysCondition, DeviceCondition,
                               HealthCondition, HolidayCondition, PresenceCondition, RoomCondition, SunCondition,
+                              TodoCondition,
                               TimeWindowCondition)
 from scheduler.timing import Location, local_hhmm, sun_is_up
 
@@ -141,6 +142,8 @@ async def _check(c, bus, now, tz, loc, owner_id=None) -> str | None:
         return await check_condition(c, now, tz, owner_id)
     if isinstance(c, HolidayCondition):
         return _check_holiday(c, now, tz)
+    if isinstance(c, TodoCondition):
+        return await _check_todo(c, now, tz, owner_id)
     return f"unknown condition type {getattr(c, 'type', '?')}"
 
 
@@ -161,6 +164,17 @@ def _check_holiday(c: HolidayCondition, now: datetime, tz: ZoneInfo) -> str | No
     if (name is not None) == c.is_holiday:
         return None
     return f"{c.when} is {name}" if name else f"{c.when} isn't a public holiday"
+
+
+async def _check_todo(c: TodoCondition, now: datetime, tz: ZoneInfo, owner_id) -> str | None:
+    """The reason never includes the count: an admin can see any routine's runs."""
+    if owner_id is None:
+        return "to-do conditions need the routine's owner"
+    from shared.database.core import AsyncSessionLocal
+    from todos.store import measure
+    async with AsyncSessionLocal() as db:
+        actual = await measure(db, owner_id, c.measure, now, tz)
+    return None if compare(c.op, actual, c.value) else "a to-do condition wasn't met"
 
 
 async def _check_health(c: HealthCondition, now: datetime, tz: ZoneInfo, owner_id) -> str | None:

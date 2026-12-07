@@ -9,8 +9,12 @@ Placeholders, in a notify action's title or message:
   {health:workouts}      the owner's workouts this week ("1 of 3", or "1" with no goal); owner only
   {health:recap}         the owner's weekly recap in one line (health/recap.py), their lines and units; owner only
   {calendar:birthdays}   whose birthday it is today in the owner's calendar ("Mom (57) and Sam"); owner only
+  {todo:frog}            today's frog from the owner's to-do list (todos/store.py); owner only
+  {todo:top3}            the owner's top three open to-dos; owner only
+  {todo:due_today}       the owner's open to-dos due today or overdue; owner only
+  {todo:open}            how many to-dos the owner has open; owner only
 
-{health:…} and {calendar:…} values are private: the notify step sends them only to the owner and keeps the unfilled
+{health:…}, {calendar:…} and {todo:…} values are private: the notify step sends them only to the owner and keeps the unfilled
 text in the run history (admins can see any routine's runs).
 
 Stored with IDs ({0x00158d….temperature}, {room:<uuid>}) so renaming a device or room doesn't break
@@ -34,6 +38,8 @@ HEALTH = "health:"
 HEALTH_TOKENS = ("open_tasks", "workouts", "recap")
 CALENDAR = "calendar:"
 CALENDAR_TOKENS = ("birthdays",)
+TODO = "todo:"
+TODO_TOKENS = ("frog", "top3", "due_today", "open")
 MISSING = "?"
 
 TempUnit = str  # "F" | "C"
@@ -58,9 +64,13 @@ def has_calendar(text: str | None) -> bool:
     return any(m.group(1).strip().lower().startswith(CALENDAR) for m in TOKEN.finditer(text or ""))
 
 
+def has_todo(text: str | None) -> bool:
+    return any(m.group(1).strip().lower().startswith(TODO) for m in TOKEN.finditer(text or ""))
+
+
 def has_private(text: str | None) -> bool:
     """Placeholders that read the owner's own data: sent only to the owner, never kept filled in."""
-    return has_health(text) or has_calendar(text)
+    return has_health(text) or has_calendar(text) or has_todo(text)
 
 
 def join_names(names: list[str]) -> str:
@@ -111,6 +121,12 @@ def to_ids(text: str | None, devices: dict, rooms: dict) -> tuple[str | None, li
             if what in CALENDAR_TOKENS:
                 return "{" + CALENDAR + what + "}"
             problems.append(f"{{{body}}}: use {{calendar:birthdays}}")
+            return m.group(0)
+        if low.startswith(TODO):
+            what = low[len(TODO):].strip()
+            if what in TODO_TOKENS:
+                return "{" + TODO + what + "}"
+            problems.append(f"{{{body}}}: use {{todo:frog}}, {{todo:top3}}, {{todo:due_today}} or {{todo:open}}")
             return m.group(0)
         if low.startswith(ROOM):
             room = body[len(ROOM):].strip()
@@ -227,6 +243,7 @@ class Renderer:
         self.owner_id = owner_id
         self._health: dict | None = None
         self._calendar: dict | None = None
+        self._todo: dict | None = None
         self._twin: dict | None = None
         self._exposes: dict | None = None
         self._rooms: dict | None = None
@@ -302,12 +319,24 @@ class Renderer:
                     self._calendar["birthdays"] = join_names(names) if names else "nobody"
         return self._calendar
 
+    async def _load_todo(self) -> dict:
+        """The owner's {todo:…} values, read once (todos/store.py)."""
+        if self._todo is None:
+            self._todo = {}
+            if self.owner_id is not None:
+                import uuid
+                from todos.store import placeholders
+                async with AsyncSessionLocal() as db:
+                    self._todo = await placeholders(db, uuid.UUID(str(self.owner_id)), datetime.now(self.tz), self.tz)
+        return self._todo
+
     async def render(self, text: str | None, temp_unit: TempUnit) -> str | None:
         if not has_tokens(text):
             return text
         await self._load()
         health = await self._load_health() if has_health(text) else {}
         calendar = await self._load_calendar() if has_calendar(text) else {}
+        todo = await self._load_todo() if has_todo(text) else {}
 
         def sub(m: re.Match) -> str:
             body = m.group(1).strip()
@@ -330,6 +359,13 @@ class Renderer:
                 if what not in calendar:
                     return self._miss(f"{{{body}}}: the routine owner's calendar is off or didn't answer")
                 return calendar[what]
+            if body.lower().startswith(TODO):
+                what = body[len(TODO):].strip().lower()
+                if what not in TODO_TOKENS:
+                    return self._miss(f"{{{body}}}: not a to-do placeholder")
+                if what not in todo:
+                    return self._miss(f"{{{body}}}: the routine has no owner")
+                return todo[what]
             if body.startswith(ROOM):
                 room = self._rooms.get(body[len(ROOM):])
                 if room is None:

@@ -267,6 +267,16 @@ class CalendarCondition(_Strict):
     all_day: CalendarAllDay = "include"
 
 
+class TodoCondition(_Strict):
+    """A count from the routine owner's own to-do list (todos/store.py MEASURES): open items, due
+    today (incl. overdue), overdue, whether today's frog is still open, whether tomorrow's frog has
+    been picked (1/0). Skip reasons never include the value."""
+    type: Literal["todo"]
+    measure: Literal["open", "due_today", "overdue", "frog_open", "tomorrow_frog"]
+    op: Literal["gt", "gte", "lt", "lte", "eq", "ne"]
+    value: float = Field(ge=0, le=10_000)
+
+
 class HolidayCondition(_Strict):
     """Whether today or tomorrow is a public holiday, from the offline `holidays` package.
     `country` is an ISO code (US); `subdiv` a state or region code (NY), or null for national ones."""
@@ -291,7 +301,7 @@ class HolidayCondition(_Strict):
 
 
 LeafCondition = Annotated[Union[TimeWindowCondition, DaysCondition, DeviceCondition, SunCondition, RoomCondition,
-                                PresenceCondition, HealthCondition, CalendarCondition, HolidayCondition],
+                                PresenceCondition, HealthCondition, CalendarCondition, HolidayCondition, TodoCondition],
                           Field(discriminator="type")]
 
 
@@ -302,7 +312,8 @@ class AnyCondition(_Strict):
 
 
 Condition = Annotated[Union[TimeWindowCondition, DaysCondition, DeviceCondition, SunCondition, RoomCondition,
-                            PresenceCondition, HealthCondition, CalendarCondition, HolidayCondition, AnyCondition],
+                            PresenceCondition, HealthCondition, CalendarCondition, HolidayCondition, TodoCondition,
+                            AnyCondition],
                       Field(discriminator="type")]
 
 
@@ -452,8 +463,8 @@ class NotifyAction(_Strict):
 
     @model_validator(mode="after")
     def _health_owner_only(self):
-        # {health:…} and {calendar:…} read the owner's own data (scheduler/templates.py): never for anyone else.
-        for kind in ("health", "calendar"):
+        # {health:…}, {calendar:…} and {todo:…} read the owner's own data (scheduler/templates.py): never for anyone else.
+        for kind in ("health", "calendar", "todo"):
             if self.to != "owner" and any("{" + kind + ":" in (t or "").lower() for t in (self.title, self.message)):
                 raise ValueError(f"a message with {{{kind}:…}} can only go to the routine's owner")
         return self

@@ -17,6 +17,8 @@ Built, but nobody has seen it work for real yet:
 - **Health, added 2026-12-02:** the rest timer's "Rest over" push on the iPhone (with the app in the background), Download my data on the iPhone, saved workouts and Do again, and the first nightly mirror of health photos (`~/backups/health_photos` on the Pi, `health_photos\` in the PC backup folder).
 - **Health reminders, added 2026-12-03** (Health → Settings → Reminders): a real reminder arriving on the iPhone at its time, the "Still open: …" wording, and pausing them by turning health off and on. The weekly recap: its Sunday push opening the recap page, and the card on Today with a real week of data.
 
+- **To-do list, added 2026-12-07** ([todos.md](todos.md)): the whole feature once the migration is applied: the tab on a phone (seven nav items), the frog card and Plan tomorrow, the three reminders arriving, the assistant's `todo_*` tools, and the "Add to my list" Shortcut.
+
 - **Notifications, the untested parts.** Confirmed so far: turning them on in the iPhone app, the test send, the Notify action, and Ask the agent replies. Not yet seen: the routine failed/missed/partial alerts, tapping one to open that routine's history, and one-time reminders made by the agent ("remind me at 6 to take the bins out").
 - **Web search in the agent** (OpenAI's built-in tool, Settings → Agent). Confirmed 2026-11-30 with real OpenAI calls on all three models in Settings, using a fake lamp tool: searching, links in plain search replies, and searching then calling a tool and finishing the reply. Not yet seen: the toggle and search chips in the app, a real device action after a search, and a Siri answer without links. **Known gap:** a reply after a search and then a tool call can have no source links (seen on gpt-5.4-mini), because the citations only come with text written in the same response as the search. OpenAI requires links, so keep the sources from the search and add them to the final reply.
 
@@ -127,10 +129,6 @@ The gateway has recorded since 2026-11-30 (CLAUDE.md, "History"), but nothing re
 - Calendar: a Calendar tab, a household calendar, read-only feeds and more; details under "Later" in [calendar.md](calendar.md).
 - Wake-on-LAN: "turn on my PC" from the agent or a routine.
 - Pi-hole (already on the Pi): "pause ad blocking for 5 minutes" as an agent tool, plus blocked-query stats.
-
-### To-do list
-
-- **A running to-do list in the app** (Aidan, 2026-12-03): add items quickly, tick them off, and let the assistant add, list, complete and remove them ("add milk to my list", "what's on my list?"). To decide: per person or shared, and whether to keep it in Radicale as CalDAV `VTODO`s, which the iPhone's Reminders app can sync like the calendar does, instead of a new table (a new table needs a migration). Agent tools would follow the calendar's pattern: a short `todo_*` set, with API-token chats only able to add.
 
 ### Health
 

@@ -28,8 +28,11 @@ function summary(s: Settings): string {
   return `${s.times.map(clock).join(', ')} · ${describeDays(s.days).toLowerCase()}`;
 }
 
-export function HealthReminders() {
-  const { list, setList } = useReminders();
+const HEALTH_HELP = '{health:open_tasks} is what’s left today, {health:workouts} is this week’s count, {health:recap} is the week in one line.';
+
+/** base and help let the To-do tab reuse this (todos/reminders.py). */
+export function HealthReminders({ base = '/api/health/reminders', help = HEALTH_HELP }: { base?: string; help?: string } = {}) {
+  const { list, setList } = useReminders(base);
   const loaded = !!list;
 
   // #health/settings/reminders (the bell on Today) scrolls here once it's drawn.
@@ -53,13 +56,13 @@ export function HealthReminders() {
         </div>
       )}
       <ul className="mt-2 divide-y divide-neutral-800/70">
-        {list.reminders.map(r => <ReminderRow key={r.key} r={r} onSaved={replace} />)}
+        {list.reminders.map(r => <ReminderRow key={r.key} r={r} base={base} help={help} onSaved={replace} />)}
       </ul>
     </section>
   );
 }
 
-function ReminderRow({ r, onSaved }: { r: Reminder; onSaved: (r: Reminder) => void }) {
+function ReminderRow({ r, base, help, onSaved }: { r: Reminder; base: string; help: string; onSaved: (r: Reminder) => void }) {
   const [s, setS] = useState<Settings>(r.settings);
   const [showMessage, setShowMessage] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -70,7 +73,7 @@ function ReminderRow({ r, onSaved }: { r: Reminder; onSaved: (r: Reminder) => vo
   useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current); }, []);
 
   const save = async (enabled: boolean, settings: Settings, opts: { reset?: boolean; quiet?: boolean } = {}) => {
-    const res = await send<Reminder>('PUT', `/api/health/reminders/${r.key}`, { enabled, ...settings, reset: !!opts.reset }, `save the ${r.title.toLowerCase()} reminder`);
+    const res = await send<Reminder>('PUT', `${base}/${r.key}`, { enabled, ...settings, reset: !!opts.reset }, `save the ${r.title.toLowerCase()} reminder`);
     if (!res) return null;
     onSaved(res);
     if (!opts.quiet) {
@@ -100,7 +103,7 @@ function ReminderRow({ r, onSaved }: { r: Reminder; onSaved: (r: Reminder) => vo
 
   const test = async () => {
     setBusy(true);
-    const ok = await send('POST', `/api/health/reminders/${r.key}/test`, undefined, 'send a test');
+    const ok = await send('POST', `${base}/${r.key}/test`, undefined, 'send a test');
     setBusy(false);
     if (ok) toast.success('Sent', { description: 'It should arrive on your devices in a moment.' });
   };
@@ -189,7 +192,7 @@ function ReminderRow({ r, onSaved }: { r: Reminder; onSaved: (r: Reminder) => vo
                 <input className={fieldInput} maxLength={300} value={s.message} aria-label="Message"
                   onChange={e => edit({ ...s, message: e.target.value })} />
                 <p className="text-[11px] text-neutral-500">
-                  {'{health:open_tasks}'} is what’s left today, {'{health:workouts}'} is this week’s count, {'{health:recap}'} is the week in one line. Empty uses “{r.defaults.message}”.
+                  {help} Empty uses “{r.defaults.message}”.
                 </p>
               </div>
             )}

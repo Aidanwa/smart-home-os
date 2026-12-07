@@ -179,6 +179,15 @@ If the hub answers "No people found… text of 0 characters", *People* was empty
 
 The birthday's title is "<name>’s birthday". To change one later, edit it in the Calendar app, or ask the assistant (with Settings → Agent → Calendar on): "Sam's birthday is the 5th, not the 4th", "remember Sam wants a Kindle".
 
+## 8. To-do list
+
+Tokens can **add** to-dos but never read them back. New Shortcut, named **Add to my list**:
+
+1. **Ask for Input** (Text): "What do you need to do?"
+2. **Get Contents of URL**: POST `https://<pi-host>.<tailnet>.ts.net:8000/api/todos`, header `Authorization` = `Bearer shos_…`, Request Body JSON with `title` = *Provided Input*. Optional keys: `importance` (`A`–`E`, default `B`), `effort` (`easy`/`medium`/`hard`), `due_date` (`yyyy-MM-dd`), `notes`.
+
+Say "Add to my list" to Siri to run it. Rank it later in the To-do tab. With Settings → Agent → To-do list on, "Ask the house" can also add ("add renew passport, A, due Friday").
+
 ## Troubleshooting
 
 - **401 "API token not recognised"**: the token was revoked or mistyped. Check there's exactly one space after `Bearer`.

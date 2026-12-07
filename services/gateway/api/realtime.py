@@ -44,7 +44,7 @@ class _RoutineOwners:
                     row = (await db.execute(
                         select(Routine.owner_user_id, Routine.preset).where(Routine.id == uuid.UUID(routine_id))
                     )).one_or_none()
-                self._owner[routine_id] = ((str(row[0]), bool(row[1] and row[1].startswith("health:")))
+                self._owner[routine_id] = ((str(row[0]), bool(row[1] and row[1].startswith(("health:", "todo:"))))
                                            if row else (None, False))
             except ValueError:
                 self._owner[routine_id] = (None, False)

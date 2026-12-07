@@ -27,10 +27,11 @@ import { SettingsView } from './components/settings/SettingsView';
 import { RoomsView } from './components/rooms/RoomsView';
 import { RoutinesView } from './components/routines/RoutinesView';
 import { HealthView } from './components/health/HealthView';
+import { TodoView } from './components/todos/TodoView';
 import { useHealthEnabled } from './lib/health';
 import { useRoutineAlerts } from './hooks/useRoutines';
 
-const TABS = ['home', 'agent', 'rooms', 'routines', 'health', 'settings'] as const;
+const TABS = ['home', 'todo', 'agent', 'rooms', 'routines', 'health', 'settings'] as const;
 type Tab = typeof TABS[number];
 
 /** The tab lives in the URL hash (#routines), so refresh, Back and links work. Spotify's
@@ -298,6 +299,8 @@ function AuthenticatedDashboard() {
         {activeTab === 'routines' && <RoutinesView devices={devices} />}
 
         {activeTab === 'health' && <HealthView />}
+
+        {activeTab === 'todo' && <TodoView />}
 
         {activeTab === 'settings' && (
           <div className="flex-1 overflow-y-auto p-4 sm:p-6 md:p-10">

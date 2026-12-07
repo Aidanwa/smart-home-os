@@ -36,6 +36,8 @@ from api.health_muscle_routes import router as health_muscle_router
 from api.calendar_routes import router as calendar_router
 from api.calendar_event_routes import router as calendar_event_router
 from api.dav_routes import router as dav_router
+from api.todo_reminder_routes import router as todo_reminder_router
+from api.todo_routes import router as todo_router
 from calendars import radicale
 from core.access import Access, get_access, load_access
 from shared.database.core import AsyncSessionLocal
@@ -170,6 +172,8 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(calendar_router)
     app.include_router(calendar_event_router)
+    app.include_router(todo_reminder_router)  # before todo_router: more specific paths
+    app.include_router(todo_router)
     app.include_router(dav_router)  # /dav and /.well-known/caldav: before the SPA catch-all
 
     # ----------------------------------------------------------------------

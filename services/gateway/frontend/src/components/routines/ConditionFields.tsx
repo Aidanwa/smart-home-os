@@ -1,6 +1,6 @@
 import { Trash2 } from 'lucide-react';
 import type { AttributeMap, CalendarOption, ConditionOp, LeafCondition, PersonOption, RoomOption, TempUnit } from './types';
-import { describeCalendarCondition, describeHealthCondition, describeHolidayCondition, HEALTH_MEASURE_GOAL, HEALTH_MEASURE_TEXT, OP_TEXT, type HealthMeasure } from './types';
+import { describeCalendarCondition, describeHealthCondition, describeHolidayCondition, describeTodoCondition, HEALTH_MEASURE_GOAL, HEALTH_MEASURE_TEXT, OP_TEXT, TODO_MEASURE_TEXT, type HealthMeasure, type TodoMeasure } from './types';
 import { NumberField } from './NumberField';
 import { CurrentReading, DeviceAttributePicker, OpSelect, ValueInput } from './DeviceFields';
 import { defaultComparison, findInfo, opsFor } from './fieldLogic';
@@ -9,7 +9,7 @@ import { card, chip, iconBtn, input } from './styles';
 
 const TITLES: Record<LeafCondition['type'], string> = {
   time_window: 'Between times', days: 'On days', device: 'Device reading', sun: 'Sun', room: 'Room occupancy', presence: 'Home / away',
-  health: 'My health', calendar: 'My calendar', holiday: 'Public holiday',
+  health: 'My health', calendar: 'My calendar', holiday: 'Public holiday', todo: 'My to-do list',
 };
 
 export function ConditionRow({ condition, onChange, onRemove, attributes, tempUnit, rooms = [], people = [], householdVisible = true, calendars = [] }: {
@@ -94,6 +94,23 @@ function Fields({ condition: c, onChange, attributes, tempUnit, rooms, people, h
         <WhoPicker people={people} who={c.who} householdVisible={householdVisible} onPick={who => onChange({ ...c, who })} />
         <PresenceChoice who={c.who} state={c.state} people={people} asCondition onChange={state => onChange({ ...c, state })} />
         <MinutesField text="And has been for at least" seconds={c.for_s} onChange={for_s => onChange({ ...c, for_s })} />
+      </>
+    );
+  }
+  if (c.type === 'todo') {
+    const ops: ConditionOp[] = ['gt', 'gte', 'lt', 'lte', 'eq'];
+    return (
+      <>
+        <select className={input} value={c.measure} aria-label="Measure" onChange={e => onChange({ ...c, measure: e.target.value as TodoMeasure })}>
+          {(Object.keys(TODO_MEASURE_TEXT) as TodoMeasure[]).map(m => <option key={m} value={m}>My {TODO_MEASURE_TEXT[m]}</option>)}
+        </select>
+        <div className="grid grid-cols-2 gap-2">
+          <select className={input} value={c.op} aria-label="Comparison" onChange={e => onChange({ ...c, op: e.target.value as ConditionOp })}>
+            {ops.map(o => <option key={o} value={o}>{OP_TEXT[o]}</option>)}
+          </select>
+          <NumberField value={c.value} min={0} max={10_000} className={input} ariaLabel="Value" onChange={value => onChange({ ...c, value })} />
+        </div>
+        <p className="text-xs text-neutral-500">{describeTodoCondition(c)}. Uses only your own to-do list.</p>
       </>
     );
   }

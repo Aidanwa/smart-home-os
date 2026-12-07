@@ -58,6 +58,19 @@ async def calendar_access(user_id: str) -> bool:
         return False
 
 
+async def todo_access(user_id: str) -> bool:
+    """Whether this user lets the assistant use their to-do list (Settings → Agent). Off by default.
+    The gateway enforces the same."""
+    try:
+        async with AsyncSessionLocal() as session:
+            settings = await session.scalar(
+                select(UserPreference.agent_settings).where(UserPreference.user_id == uuid.UUID(user_id))) or {}
+        return settings.get("todo_access") is True
+    except Exception as e:
+        logger.warning(f"Couldn't read the to-do access setting: {e}")
+        return False
+
+
 async def build_llm_provider(user_id: str, db: AsyncSession) -> BaseLLMProvider:
     """
     Dynamically builds the correct LLM provider based on the user's database settings.

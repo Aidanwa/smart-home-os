@@ -3,7 +3,7 @@ import logging
 import json
 from typing import Callable, List, Dict, Any, AsyncGenerator, Tuple
 from core.memory import MemoryManager
-from core.provider_factory import calendar_access, health_access, web_search_enabled
+from core.provider_factory import calendar_access, health_access, todo_access, web_search_enabled
 from tools.weather_service import WeatherService
 from tools.gateway_api import GatewayClient
 from tools.spotify_service import SpotifyService
@@ -44,9 +44,11 @@ WEB_SEARCH_NOTE = (
     "or who's home in a search."
 )
 
-# Never offered to a request made with an API token (for_token): they read health or calendar data
-# back. Such a request can still add an event or a birthday. Today's events stay out of its prompt.
-TOKEN_HIDDEN_TOOLS = frozenset({"health_get", "health_exercise", "cal_list", "cal_update", "cal_delete"})
+# Never offered to a request made with an API token (for_token): they read health, calendar or to-do
+# data back. Such a request can still add an event, a birthday or a to-do. Today's events and frog
+# stay out of its prompt.
+TOKEN_HIDDEN_TOOLS = frozenset({"health_get", "health_exercise", "cal_list", "cal_update", "cal_delete",
+                                "todo_list", "todo_done", "todo_update"})
 
 
 class SmartHomeOrchestrator:
@@ -74,7 +76,7 @@ class SmartHomeOrchestrator:
         self.spotify = spotify_service
         self.system_prompt_tmpl = system_prompt_tmpl
         self.tools_schema = []
-        self._has_spotify, self._health, self._calendar = False, False, False  # what tools_schema was built for
+        self._has_spotify, self._health, self._calendar, self._todo = False, False, False, False  # what tools_schema was built for
         self.tool_map = {k: v for k, v in tool_map.items() if k not in excluded_tools}
         self.excluded_tools = excluded_tools
         self.ephemeral = ephemeral
@@ -156,6 +158,11 @@ class SmartHomeOrchestrator:
             today = await self.gateway.calendar_today(user_id)
             if today:
                 time_str += "\n" + today
+        # Today's frog, for people who let the assistant use their to-do list (not for API-token chats).
+        if "todo_list" not in self.excluded_tools and await todo_access(user_id):
+            todo_line = await self.gateway.todo_today(user_id)
+            if todo_line:
+                time_str += "\n" + todo_line
 
         # Build Instructions
         instructions = self.system_prompt_tmpl.format(
@@ -169,9 +176,9 @@ class SmartHomeOrchestrator:
 
         return instructions, current_weather, current_spotify
 
-    def _tools_for(self, has_spotify: bool, health: bool = False, calendar: bool = False) -> list:
-        self._has_spotify, self._health, self._calendar = has_spotify, health, calendar
-        return [t for t in get_agent_tools(has_spotify=has_spotify, health=health, calendar=calendar)
+    def _tools_for(self, has_spotify: bool, health: bool = False, calendar: bool = False, todo: bool = False) -> list:
+        self._has_spotify, self._health, self._calendar, self._todo = has_spotify, health, calendar, todo
+        return [t for t in get_agent_tools(has_spotify=has_spotify, health=health, calendar=calendar, todo=todo)
                 if t["name"] not in self.excluded_tools]
 
     def for_token(self):
@@ -208,7 +215,8 @@ class SmartHomeOrchestrator:
 
         # 2. Pre-check Spotify credentials so the tools schema is ready instantly
         has_spotify = await self.spotify.check_credentials(user_id)
-        self.tools_schema = self._tools_for(has_spotify, await health_access(user_id), await calendar_access(user_id))
+        self.tools_schema = self._tools_for(has_spotify, await health_access(user_id), await calendar_access(user_id),
+                                            await todo_access(user_id))
 
         return {"status": "success", "message": "Agent caches initialized."}
 
@@ -248,10 +256,11 @@ class SmartHomeOrchestrator:
         # Health access is read for every message, so turning it off takes effect at once.
         health = await health_access(user_id)
         calendar = await calendar_access(user_id)
+        todo = await todo_access(user_id)
         if not self.tools_schema:
-            self.tools_schema = self._tools_for(await self.spotify.check_credentials(user_id), health, calendar)
-        elif health != self._health or calendar != self._calendar:
-            self.tools_schema = self._tools_for(self._has_spotify, health, calendar)
+            self.tools_schema = self._tools_for(await self.spotify.check_credentials(user_id), health, calendar, todo)
+        elif health != self._health or calendar != self._calendar or todo != self._todo:
+            self.tools_schema = self._tools_for(self._has_spotify, health, calendar, todo)
         logger.debug(f"Tools schema for user {user_id}: {[tool['name'] for tool in self.tools_schema]}")
         # 2. Retrieve Pruned History
         # "tool_call" items (web searches) are only there for the chat to show.

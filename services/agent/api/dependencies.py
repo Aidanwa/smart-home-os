@@ -9,6 +9,7 @@ from tools.gateway_api import GatewayClient
 from tools.routines_api import RoutineTools
 from tools.health_api import HealthTools
 from tools.calendar_api import CalendarTools
+from tools.todo_api import TodoTools
 from core.memory import MemoryManager
 from tools.weather_service import WeatherService
 from shared.database.core import get_db
@@ -30,6 +31,7 @@ spotify_service = SpotifyService()
 routine_tools = RoutineTools(gateway_client)
 health_tools = HealthTools(gateway_client)
 calendar_tools = CalendarTools(gateway_client)
+todo_tools = TodoTools(gateway_client)
 
 # Voice Services
 try:
@@ -108,15 +110,22 @@ TOOL_REGISTRY = {
     "cal_update": calendar_tools.cal_update,
     "cal_delete": calendar_tools.cal_delete,
     "cal_birthday": calendar_tools.cal_birthday,
+
+    # to-do list (offered only if the user turned on to-do access; see tools/todo_api.py)
+    "todo_list": todo_tools.todo_list,
+    "todo_add": todo_tools.todo_add,
+    "todo_done": todo_tools.todo_done,
+    "todo_update": todo_tools.todo_update,
 }
 
 # Routine runs ("ask the agent" actions) must not edit routines (a routine could rewrite itself)
 # or the user's long-term memory.
 # They mustn't record health data either (nobody said it happened); health_get stays, for recaps.
-# The calendar is read-only there too (cal_list stays, for briefings).
+# The calendar and to-do list are read-only there too (cal_list and todo_list stay, for briefings).
 ROUTINE_RUN_EXCLUDED_TOOLS = frozenset({"update_memory", "rt_save", "rt_enable", "rt_run", "rt_delete", "rt_format", "rt_list",
                                         "health_log", "health_workout",
-                                        "cal_add", "cal_update", "cal_delete", "cal_birthday"})
+                                        "cal_add", "cal_update", "cal_delete", "cal_birthday",
+                                        "todo_add", "todo_done", "todo_update"})
 ROUTINE_RUN_NOTE = (
     "\n\nYou are running unattended as part of the routine '{routine}'. Nobody is reading or listening "
     "and nobody can answer questions: act on the instruction with the tools, or say briefly why you didn't."

@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { Bot, CalendarDays, Globe, HeartPulse, KeyRound, Server } from 'lucide-react';
+import { Bot, CalendarDays, Globe, HeartPulse, KeyRound, ListTodo, Server } from 'lucide-react';
 import { toast } from 'sonner';
 import { request } from '../../lib/api';
 import { useHealthEnabled } from '../../lib/health';
@@ -25,6 +25,7 @@ export function AgentSettings() {
   const healthOn = useHealthEnabled() === true;
   const [calendarAccess, setCalendarAccess] = useState(false);
   const calendarOn = useCalendarEnabled() === true;
+  const [todoAccess, setTodoAccess] = useState(false);
   const [hasCustomKey, setHasCustomKey] = useState(false);
   const [apiKey, setApiKey] = useState('');
   
@@ -47,6 +48,7 @@ export function AgentSettings() {
           setWebSearch(agentPrefs.web_search === true);
           setHealthAccess(agentPrefs.health_access === true);
           setCalendarAccess(agentPrefs.calendar_access === true);
+          setTodoAccess(agentPrefs.todo_access === true);
 
           // Read explicitly from the JSONB data
           if (agentPrefs.has_custom_api_key !== undefined) setHasCustomKey(agentPrefs.has_custom_api_key);
@@ -107,6 +109,7 @@ export function AgentSettings() {
             ...(healthOn ? { health_access: healthAccess } : {}),
             // Only while the calendar is on (Settings → Connections).
             ...(calendarOn ? { calendar_access: calendarAccess } : {}),
+            todo_access: todoAccess,
           }
         })
       }));
@@ -224,6 +227,26 @@ export function AgentSettings() {
             </label>
           </div>
         )}
+
+        <div className="p-4 bg-neutral-950 border border-neutral-800 rounded-xl flex items-center gap-3">
+          <div className="w-8 h-8 shrink-0 rounded-lg bg-neutral-900 border border-neutral-800 flex items-center justify-center">
+            <ListTodo size={14} className="text-neutral-400" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-sm font-medium text-neutral-200">To-do list</h3>
+            <p className="text-xs text-neutral-500">Lets the assistant read your to-do list (titles, notes, dates), add to it, tick things off and pick your frog. What it reads goes to OpenAI with your question. Siri and Shortcuts can only add, not read.</p>
+          </div>
+          <label className="relative inline-flex items-center cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              className="sr-only peer"
+              aria-label="To-do list"
+              checked={todoAccess}
+              onChange={() => setTodoAccess(!todoAccess)}
+            />
+            <div className="w-9 h-5 bg-neutral-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-neutral-300 after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-blue-500"></div>
+          </label>
+        </div>
 
         {/* Authentication Context Section */}
         <div className="p-4 bg-neutral-950 border border-neutral-800 rounded-xl space-y-4">
