@@ -1,7 +1,8 @@
 """Frog-first ranking for to-dos (docs/todos.md), after Brian Tracy's "Eat That Frog". No I/O.
 
-Importance (ABCDE) comes first: a deadline lifts an item by about one letter, and difficulty breaks
-ties ("if you have to eat two frogs, eat the ugliest one first"), then the oldest goes first.
+Importance (ABCDE) comes first: a deadline lifts an item by up to about one and a half letters, and difficulty breaks
+ties ("if you have to eat two frogs, eat the ugliest one first"). Equal scores go by the closest due
+date (undated last), then the oldest goes first.
 D (delegate) and E (eliminate) are never frogs; E items are kept out of the main list.
 """
 from datetime import date, datetime
@@ -19,9 +20,9 @@ def deadline_points(due: date | None, today: date) -> tuple[int, str | None]:
         return 0, None
     days = (due - today).days
     if days < 0:
-        return 35, "overdue"
+        return 50, "overdue"
     if days == 0:
-        return 30, "due today"
+        return 45, "due today"
     if days == 1:
         return 20, "due tomorrow"
     if days <= 7:
@@ -37,9 +38,10 @@ def score(importance: str, effort: str, due: date | None, today: date) -> tuple[
 
 
 def sort_key(item, today: date):
-    """For sorted(): highest score first, then the oldest."""
+    """For sorted(): highest score first, then the closest due date (undated last), then the oldest."""
     s, _ = score(item.importance, item.effort, item.due_date, today)
-    return (-s, item.created_at.timestamp() if item.created_at else 0.0)
+    due = item.due_date.toordinal() if item.due_date else float("inf")
+    return (-s, due, item.created_at.timestamp() if item.created_at else 0.0)
 
 
 def ranked(items: list, today: date) -> list:

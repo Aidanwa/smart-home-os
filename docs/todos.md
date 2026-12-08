@@ -8,19 +8,19 @@ A running to-do list for each person, ranked "frog first" after Brian Tracy's *E
 - **ABCDE:** A = must do (serious consequences), B = should do (mild), C = nice to do, D = delegate, E = drop. Never do a B while an A is open.
 - **Plan the night before:** pick tomorrow's frog in the evening.
 
-So importance comes first, a deadline lifts an item by about one letter, and difficulty breaks ties.
+So importance comes first, a deadline lifts an item by up to about one and a half letters, and difficulty breaks ties.
 
 ## Ranking (`services/gateway/todos/rank.py`, no I/O)
 
-`score = importance + deadline + difficulty`, then the oldest first:
+`score = importance + deadline + difficulty`; equal scores go by the closest due date (undated last), then the oldest first:
 
 | | |
 |---|---|
 | Importance | A 100 · B 70 · C 40 · D 10 · E 0 |
-| Deadline | overdue +35 · today +30 · tomorrow +20 · within 7 days +10 · later or none 0 |
+| Deadline | overdue +50 · today +45 · tomorrow +20 · within 7 days +10 · later or none 0 |
 | Difficulty | hard +8 · medium +4 · easy 0 |
 
-A B due today ranks with an A that has no deadline; a C never beats an A. The hub sorts and sends `reasons` ("A", "due today", "hard"). D/E are listed apart ("Delegate or drop") and are never frogs. A C or D item with no date, untouched for 30 days, is `stale` and asks "Still want this?" (Keep = an empty PATCH, which touches `updated_at`).
+A B due today or overdue beats an A with no deadline; a C never beats an A. The hub sorts and sends `reasons` ("A", "due today", "hard"). D/E are listed apart ("Delegate or drop") and are never frogs. A C or D item with no date, untouched for 30 days, is `stale` and asks "Still want this?" (Keep = an empty PATCH, which touches `updated_at`).
 
 **Days** run 04:00 to 04:00 in the home's zone (`health.store.local_day`), like health days.
 

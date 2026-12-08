@@ -120,7 +120,7 @@ export function TodoView() {
         <TodoEditDialog key={editing.id} t={editing} today={today} isFrog={list.frog?.id === editing.id} onClose={() => setEditing(null)} />
       )}
       <Celebration open={celebrate} onOpenChange={setCelebrate} emoji="🐸" title="Frog eaten"
-        subtitle={list && list.streak > 1 ? `${list.streak} days in a row. The hardest part of today is done.` : 'The hardest part of today is done. Everything else is a bonus.'} />
+        subtitle={list && list.streak > 1 ? `${list.streak} days in a row. The hardest part of today is done.` : 'The hardest part of today is done.'} />
     </div>
   );
 }
@@ -145,9 +145,7 @@ function FrogCard({ list, onDone, onOpen }: { list: TodoList; onDone: (t: Todo) 
               {!eaten && <Meta t={frog} today={list.day} />}
             </span>
           </button>
-          {eaten ? (
-            <p className="mt-3 text-sm text-emerald-300">Eaten. Everything else today is a bonus.</p>
-          ) : (
+          {!eaten && (
             <div className="mt-4 flex gap-2">
               <button type="button" className={`${primaryBtn} flex-1 !bg-emerald-600 hover:!bg-emerald-500`} onClick={() => onDone(frog)}>Eat it (done)</button>
               <button type="button" className={quietBtn} disabled={!choices.length} onClick={() => setSwap(true)}>Swap</button>
