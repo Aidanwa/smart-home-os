@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Bookmark, Check, ChevronDown, ChevronUp, History, Plus, Search, Timer, Trash2, X } from 'lucide-react';
+import { Bookmark, Check, ChevronDown, ChevronUp, Plus, Search, Timer, Trash2, X } from 'lucide-react';
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { dialogButton } from '../ui/dialog-styles';
 import { NumberField } from '../routines/NumberField';
 import { fmtDuration, fmtPace, kgTo, mTo, round, toKg, toM, useUnits, type Units } from '../../lib/units';
 import {
-  analysisHeadline, card, CATEGORY_TEXT, fieldInput, fmtMinutes, getJSON, healthChanged, primaryBtn, quietBtn, send, toLocalInput,
+  analysisHeadline, card, CATEGORY_TEXT, fieldInput, getJSON, healthChanged, primaryBtn, quietBtn, send, toLocalInput,
   type Exercise, type ExerciseKind, type ExerciseSession, type Workout, type WorkoutAnalysis,
 } from './api';
 import { Celebration } from './Celebration';
@@ -71,7 +71,7 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
   const update = (key: string, f: (e: DraftEntry) => DraftEntry) =>
     setDraft(d => ({ ...d, entries: d.entries.map(e => (e.key === key ? f(e) : e)) }));
 
-  // Last session of each exercise (for "Last time" and the hints), once per entry.
+  // Last session of each exercise (for the greyed hints and last RPE), once per entry.
   useEffect(() => {
     for (const e of draft.entries) {
       if (e.lastLoaded || asked.current.has(e.key)) continue;
@@ -86,19 +86,6 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
   const addExercise = (ex: Exercise) => {
     setPicking(false);
     setDraft(d => ({ ...d, entries: [...d.entries.map(e => ({ ...e, open: false })), entryFor(ex, [{ weight: null, reps: null, done: false }], true)] }));
-  };
-
-  const sameAsLast = (e: DraftEntry) => {
-    if (!e.last) return;
-    if (e.kind === 'sport') {
-      update(e.key, x => ({ ...x, minutes: e.last!.duration_s ? round(e.last!.duration_s / 60, 1) : null, effort: x.effort ?? e.last!.effort }));
-    } else if (e.kind === 'cardio') {
-      update(e.key, x => ({ ...x, distance: e.last!.distance_m ? round(mTo(e.last!.distance_m, units.distance), 2) : null,
-        minutes: e.last!.duration_s ? round(e.last!.duration_s / 60, 1) : null }));
-    } else {
-      update(e.key, x => ({ ...x, sets: e.last!.sets.map(s => ({
-        weight: s.weight_kg === null ? null : round(kgTo(s.weight_kg, units.weight), 1), reps: s.reps, done: false, warmup: !!s.warmup })) }));
-    }
   };
 
   // Ticking a set: empty boxes take last time's numbers, and the rest timer starts.
@@ -191,7 +178,7 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
 
       <div className="grid gap-3 xl:grid-cols-2 items-start">
       {draft.entries.map(e => (
-        <EntryCard key={e.key} e={e} update={f => update(e.key, f)} sameAsLast={() => sameAsLast(e)} toggleDone={i => toggleDone(e, i)}
+        <EntryCard key={e.key} e={e} update={f => update(e.key, f)} toggleDone={i => toggleDone(e, i)}
           finishExercise={() => { update(e.key, x => ({ ...x, open: false })); setPickerSearch(''); if (draft.rest_until) skipRest(); }}
           remove={() => setDraft(d => ({ ...d, entries: d.entries.filter(x => x.key !== e.key) }))} />
       ))}
@@ -251,17 +238,15 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
   );
 }
 
-function EntryCard({ e, update, remove, sameAsLast, toggleDone, finishExercise }: {
-  e: DraftEntry; update: (f: (e: DraftEntry) => DraftEntry) => void; remove: () => void; sameAsLast: () => void;
+function EntryCard({ e, update, remove, toggleDone, finishExercise }: {
+  e: DraftEntry; update: (f: (e: DraftEntry) => DraftEntry) => void; remove: () => void;
   toggleDone: (i: number) => void; finishExercise: () => void;
 }) {
   const units = useUnits();
   const numIn = 'w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-2 text-sm text-center text-neutral-100 placeholder:text-neutral-600 focus:outline-none focus:border-neutral-600';
-  const lastText = e.last ? (e.kind === 'sport'
-    ? `${fmtMinutes(e.last.duration_s)}${e.last.effort ? `, effort ${e.last.effort}` : ''}`
-    : e.kind === 'cardio'
-    ? `${e.last.distance_m ? `${round(mTo(e.last.distance_m, units.distance), 2)} ${units.distance}` : ''}${e.last.duration_s ? ` in ${fmtDuration(e.last.duration_s)}` : ''}`
-    : e.last.sets.map(s => `${s.warmup ? 'W ' : ''}${s.weight_kg ? round(kgTo(s.weight_kg, units.weight), 1) : 'BW'}×${s.reps ?? 0}`).join(', ')) : null;
+  // Last session's numbers show greyed in the empty boxes.
+  const lastMin = e.last?.duration_s ? String(round(e.last.duration_s / 60, 1)) : undefined;
+  const lastDist = e.last?.distance_m ? String(round(mTo(e.last.distance_m, units.distance), 2)) : undefined;
   const done = e.sets.filter(s => s.reps && !s.warmup).length;
   // Working sets are numbered 1, 2, 3…; warm-ups show W and don't take a number.
   const setLabel = (i: number) => (e.sets[i].warmup ? 'W' : String(e.sets.slice(0, i + 1).filter(s => !s.warmup).length));
@@ -277,26 +262,20 @@ function EntryCard({ e, update, remove, sameAsLast, toggleDone, finishExercise }
       </div>
       {e.open && (
         <div className="mt-3 space-y-3">
-          {lastText && (
-            <div className="flex items-center justify-between gap-2 rounded-lg bg-neutral-950/60 px-3 py-2">
-              <span className="text-xs text-neutral-400 min-w-0 truncate"><History size={12} className="inline mr-1" />Last time: {lastText}</span>
-              <button type="button" onClick={sameAsLast} className="shrink-0 text-xs text-blue-300 hover:text-blue-200">Same as last time</button>
-            </div>
-          )}
           {e.kind === 'sport' ? (
             <label className="block">
               <span className="block text-xs text-neutral-500 mb-1">Time (minutes)</span>
-              <NumberField value={e.minutes} onChange={v => update(x => ({ ...x, minutes: v }))} min={0} max={1440} className={numIn} ariaLabel="Minutes" />
+              <NumberField value={e.minutes} onChange={v => update(x => ({ ...x, minutes: v }))} min={0} max={1440} className={numIn} ariaLabel="Minutes" placeholder={lastMin} />
             </label>
           ) : e.kind === 'cardio' ? (
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
                 <span className="block text-xs text-neutral-500 mb-1">Distance ({units.distance})</span>
-                <NumberField value={e.distance} onChange={v => update(x => ({ ...x, distance: v }))} min={0} max={1000} className={numIn} ariaLabel="Distance" />
+                <NumberField value={e.distance} onChange={v => update(x => ({ ...x, distance: v }))} min={0} max={1000} className={numIn} ariaLabel="Distance" placeholder={lastDist} />
               </label>
               <label className="block">
                 <span className="block text-xs text-neutral-500 mb-1">Time (minutes)</span>
-                <NumberField value={e.minutes} onChange={v => update(x => ({ ...x, minutes: v }))} min={0} max={1440} className={numIn} ariaLabel="Minutes" />
+                <NumberField value={e.minutes} onChange={v => update(x => ({ ...x, minutes: v }))} min={0} max={1440} className={numIn} ariaLabel="Minutes" placeholder={lastMin} />
               </label>
               {e.distance && e.minutes ? (
                 <p className="col-span-2 text-xs text-neutral-400">Pace {fmtPace(e.minutes * 60 / (toM(e.distance, units.distance) / 1000), units.distance)}</p>
@@ -344,7 +323,10 @@ function EntryCard({ e, update, remove, sameAsLast, toggleDone, finishExercise }
             </div>
           )}
           <div>
-            <span className="block text-xs text-neutral-500 mb-1">{e.kind === 'sport' ? 'Effort' : 'RPE'} (1 easy – 10 all-out)</span>
+            <span className="block text-xs text-neutral-500 mb-1">
+              {e.kind === 'sport' ? 'Effort' : 'RPE'} (1 easy – 10 all-out)
+              {e.last?.effort ? <span className="text-neutral-400"> · last time <span className="font-semibold text-neutral-200 tabular-nums">{e.last.effort}</span></span> : null}
+            </span>
             <div className="grid grid-cols-10 gap-1" role="radiogroup" aria-label="RPE">
               {Array.from({ length: 10 }, (_, i) => i + 1).map(n => (
                 <button key={n} type="button" role="radio" aria-checked={e.effort === n}
