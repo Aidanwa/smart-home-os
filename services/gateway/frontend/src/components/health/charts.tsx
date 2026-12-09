@@ -172,15 +172,20 @@ export function BarChart({ points, fmt, goal, label }: { points: Point[]; fmt: (
   );
 }
 
+/** Points drawn without a line. name: shown in the readout (only on days it has a value); r: a bigger, solid dot. */
+interface Dots { color: string; points: Point[]; name?: string; r?: number; opacity?: number }
+
 /** One or more lines over the same days (gaps where there's no value), crosshair readout. */
-export function LineChart({ series, fmt, domain, label, dots }: {
-  series: { name: string; color: string; points: Point[] }[]; fmt: (v: number) => string;
-  domain?: [number, number]; label: string; dots?: { color: string; points: Point[] };
+export function LineChart({ series, fmt, domain, label, dots, yFmt }: {
+  /** connect: draw across days with no value instead of breaking the line. */
+  series: { name: string; color: string; points: Point[]; connect?: boolean }[]; fmt: (v: number) => string;
+  domain?: [number, number]; label: string; dots?: Dots | Dots[]; yFmt?: (v: number) => string;
 }) {
+  const dotSets = dots === undefined ? [] : Array.isArray(dots) ? dots : [dots];
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const dates = series[0]?.points.map(p => p.date) ?? [];
-  const all = [...series.flatMap(s => s.points), ...(dots?.points ?? [])].map(p => p.value).filter((v): v is number => v !== null);
+  const all = [...series.flatMap(s => s.points), ...dotSets.flatMap(d => d.points)].map(p => p.value).filter((v): v is number => v !== null);
   const lo0 = domain ? domain[0] : all.length ? Math.min(...all) : 0;
   const hi0 = domain ? domain[1] : all.length ? Math.max(...all) : 1;
   const padv = domain ? 0 : Math.max((hi0 - lo0) * 0.15, Math.abs(hi0) * 0.01, 0.5);
@@ -189,10 +194,10 @@ export function LineChart({ series, fmt, domain, label, dots }: {
   const inner = Math.max(1, width - PAD.left - PAD.right);
   const x = (i: number) => PAD.left + (dates.length <= 1 ? inner / 2 : inner * i / (dates.length - 1));
   const y = (v: number) => PAD.top + (H - PAD.top - PAD.bottom) * (1 - (v - lo) / (hi - lo || 1));
-  const path = (pts: Point[]) => {
+  const path = (pts: Point[], connect = false) => {
     let d = '', pen = false;
     pts.forEach((p, i) => {
-      if (p.value === null) { pen = false; return; }
+      if (p.value === null) { if (!connect) pen = false; return; }
       d += `${pen ? 'L' : 'M'}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`;
       pen = true;
     });
@@ -214,13 +219,14 @@ export function LineChart({ series, fmt, domain, label, dots }: {
       }} onBlur={() => setHover(null)}>
       {width > 0 && (
         <svg width={width} height={H} role="img" aria-label={label}>
-          <YAxis values={yt} y={y} width={width} fmt={compact} />
+          <YAxis values={yt} y={y} width={width} fmt={yFmt ?? compact} />
           {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={H - PAD.bottom} stroke="#525252" strokeWidth={1} />}
-          {dots?.points.map((p, i) => p.value === null ? null : (
-            <circle key={p.date} cx={x(i)} cy={y(p.value)} r={3} fill={dots.color} opacity={0.55} />
-          ))}
+          {dotSets.map((d, k) => d.points.map((p, i) => p.value === null ? null : (
+            <circle key={`${k}-${p.date}`} cx={x(i)} cy={y(p.value)} r={d.r ?? 3} fill={d.color} opacity={d.opacity ?? 0.55}
+              stroke={d.r ? SURFACE : undefined} strokeWidth={d.r ? 2 : undefined} />
+          )))}
           {series.map(s => (
-            <path key={s.name} d={path(s.points)} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+            <path key={s.name} d={path(s.points, s.connect)} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
           ))}
           {series.map(s => {
             const last = [...s.points.keys()].reverse().find(i => s.points[i].value !== null);
@@ -236,12 +242,14 @@ export function LineChart({ series, fmt, domain, label, dots }: {
       )}
       {hover !== null && dates[hover] && (
         <Tooltip x={x(hover)} width={width}>
-          {dots && (
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-neutral-100">{dots.points[hover]?.value == null ? '–' : fmt(dots.points[hover].value!)}</span>
-              <span className="text-neutral-500">that day</span>
+          {dotSets.map((d, k) => (d.name && d.points[hover]?.value == null) ? null : (
+            <div key={k} className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-neutral-100">{d.points[hover]?.value == null ? '–' : fmt(d.points[hover].value!)}</span>
+              <span className="inline-flex items-center gap-1 text-neutral-500 truncate">
+                {d.name && <span className="size-2 rounded-full shrink-0" style={{ background: d.color }} />}{d.name ?? 'that day'}
+              </span>
             </div>
-          )}
+          ))}
           {series.map(s => (
             <div key={s.name} className="flex items-center justify-between gap-2">
               <span className="font-semibold text-neutral-100">{s.points[hover]?.value == null ? '–' : fmt(s.points[hover].value!)}</span>

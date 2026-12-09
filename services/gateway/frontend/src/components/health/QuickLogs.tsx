@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { ChevronDown, Beef, Coffee, GlassWater, Minus, Pill, Plus, Smile, Wine } from 'lucide-react';
+import { ChevronDown, Beef, Coffee, GlassWater, Minus, Pill, Plus, Smile, Wine, X } from 'lucide-react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { dialogButton } from '../ui/dialog-styles';
 import { NumberField } from '../routines/NumberField';
@@ -66,9 +66,10 @@ function DrinkDialog({ open, onOpenChange, kind, drinks, onDrinks }: {
   const [busy, setBusy] = useState(false);
   // Protein only: log an amount that isn't a preset, optionally named (then offered as a new preset).
   const [custom, setCustom] = useState<'off' | 'form' | 'ask'>('off');
+  const [editing, setEditing] = useState(false);
   const chosen = mine.find(d => d.id === pick) ?? mine.find(d => d.default) ?? mine[0];
 
-  const reset = () => { setPick(null); setCount(1); setAdding(false); setName(''); setAmount(null); setServing(''); setCustom('off'); };
+  const reset = () => { setPick(null); setCount(1); setAdding(false); setName(''); setAmount(null); setServing(''); setCustom('off'); setEditing(false); };
   const close = (o: boolean) => { if (!o) reset(); onOpenChange(o); };
 
   const saveNew = async () => {
@@ -102,6 +103,23 @@ function DrinkDialog({ open, onOpenChange, kind, drinks, onDrinks }: {
     }
     setBusy(false);
     if (ok) close(false);
+  };
+
+  // Delete a preset (one of each kind always stays, so the one-tap button has something to log).
+  const removePreset = async (d: Drink) => {
+    const before = drinks;
+    setBusy(true);
+    const res = await send<{ drinks: Drink[] }>('PUT', '/api/health/drinks', { drinks: drinks.filter(x => x.id !== d.id) }, 'delete that preset');
+    setBusy(false);
+    if (!res) return;
+    onDrinks(res.drinks);
+    if (pick === d.id) setPick(null);
+    toast.success(`${d.name} deleted`, {
+      action: { label: 'Undo', onClick: async () => {
+        const back = await send<{ drinks: Drink[] }>('PUT', '/api/health/drinks', { drinks: before }, 'put it back');
+        if (back) onDrinks(back.drinks);
+      } },
+    });
   };
 
   const log = async () => {
@@ -149,6 +167,33 @@ function DrinkDialog({ open, onOpenChange, kind, drinks, onDrinks }: {
           </>
         ) : !adding ? (
           <>
+            {editing ? (
+              <>
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  {mine.map(d => (
+                    <div key={d.id} className="min-h-14 rounded-xl border border-neutral-800 bg-neutral-950 pl-3 pr-1 py-1 flex items-center gap-1">
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-sm text-neutral-100 truncate">{d.name}</span>
+                        <span className="block text-xs text-neutral-500">{fmtAmount(kind, d.amount)}{d.serving ? ` / ${d.serving}` : ''}</span>
+                      </span>
+                      {mine.length > 1 && (
+                        <button type="button" aria-label={`Delete ${d.name}`} disabled={busy} onClick={() => removePreset(d)}
+                          className="size-10 shrink-0 rounded-lg text-neutral-500 hover:text-red-300 hover:bg-neutral-800 flex items-center justify-center disabled:opacity-40">
+                          <X size={16} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-3 text-xs text-neutral-500">
+                  {mine.length > 1 ? 'Tap × to delete one. ' : ''}One always stays for the one-tap button. Rename, change amounts or pick the one-tap choice in Health → Settings.
+                </p>
+                <div className="mt-6 flex gap-3">
+                  <button type="button" className={dialogButton.primary} onClick={() => setEditing(false)}>Done</button>
+                </div>
+              </>
+            ) : (
+            <>
             <div className="mt-4 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Drink">
               {mine.map(d => (
                 <button key={d.id} type="button" role="radio" aria-checked={chosen?.id === d.id} onClick={() => setPick(d.id)}
@@ -169,6 +214,9 @@ function DrinkDialog({ open, onOpenChange, kind, drinks, onDrinks }: {
                 </button>
               )}
             </div>
+            <button type="button" onClick={() => setEditing(true)} className="mt-3 text-xs text-blue-300 hover:text-blue-200">
+              Edit presets
+            </button>
             {chosen && (
               <div className="mt-5 flex items-center justify-between gap-3">
                 <span className="text-sm text-neutral-400">How many{chosen.serving ? ` ${chosen.serving}s` : ''}?</span>
@@ -187,6 +235,8 @@ function DrinkDialog({ open, onOpenChange, kind, drinks, onDrinks }: {
                 {chosen ? `Log ${fmtAmount(kind, chosen.amount * count)}` : 'Log'}
               </button>
             </div>
+            </>
+            )}
           </>
         ) : (
           <>

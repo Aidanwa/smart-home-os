@@ -53,6 +53,7 @@ export type ExerciseKind = 'strength' | 'cardio' | 'sport';
 export interface Exercise {
   id: string; name: string; kind: ExerciseKind; category: string | null; equipment: string | null;
   primary_muscles: string[]; secondary_muscles: string[]; hidden: boolean; builtin: boolean;
+  builtin_key?: string | null;  // a built-in's key ("treadmill" gets an incline box)
 }
 
 /** warmup: logged but left out of stats, records and muscle counts. drop: a drop continuing the set
@@ -64,6 +65,7 @@ export interface WorkoutEntry {
   primary_muscles: string[]; secondary_muscles: string[]; effort: number | null; sets: WorkoutSet[];
   distance_m: number | null; duration_s: number | null; pace_s_per_km: number | null; notes: string | null;
   superset_next?: boolean;  // done as a superset with the next entry
+  incline_pct?: number | null; builtin_key?: string | null;
 }
 
 export interface Workout {
@@ -93,7 +95,7 @@ export interface WorkoutAnalysis {
 
 export interface ExerciseSession {
   date: string; workout_id: string; sets: WorkoutSet[]; effort: number | null;
-  distance_m: number | null; duration_s: number | null; stats: LiftStats;
+  distance_m: number | null; duration_s: number | null; incline_pct?: number | null; stats: LiftStats;
 }
 
 /** A saved workout: exercises and how many set rows to start with. No weights: the logger shows last time's. */

@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { HeartPulse, Play, Square, Timer } from 'lucide-react';
 import { NumberField } from '../routines/NumberField';
-import { fmtDuration, mTo, round, toM, useUnits } from '../../lib/units';
+import { fmtDuration, fmtPace, mTo, round, toM, useUnits } from '../../lib/units';
 import { card, dayLabel, getJSON, healthChanged, primaryBtn, quietBtn, send } from './api';
 import { BarChart, ChartCard, LineChart } from './charts';
 import { useNowTick, type Point } from './chartUtil';
@@ -21,8 +21,18 @@ export interface CardioWeek {
 export interface FitnessTest {
   date: string; test: TestKey; place: Place; workout_id: string; distance_m: number | null; duration_s: number | null; vo2max: number;
 }
+/** A run at effort 8+ (6-60 min, a mile or more) that gives an estimate. */
+export interface HardRun {
+  date: string; workout_id: string; place: Place; effort: number; distance_m: number; duration_s: number;
+  incline_pct: number | null; vo2max: number;
+}
+interface EasyPace {
+  exercise_id: string; exercise: string; n: number; weeks: { week: string; pace_s_per_km: number; n: number }[];
+}
 interface Overview {
   weeks: { week: string; minutes: number; hard: number }[]; goal: number | null; tests: FitnessTest[];
+  runs: HardRun[]; easy_pace: EasyPace[];
+  estimate: { vo2max: number; date: string; source: 'run' | 'test'; days: number } | null;
   next_test: NextTest | null; this_week: CardioWeek;
   test_kinds: { key: TestKey; label: string; about: string; distance_m: number | null; duration_s: number | null }[];
   default_test: TestKey;
@@ -108,7 +118,11 @@ export function FitnessTestDue({ next, go }: { next: NextTest; go: (p: string) =
 }
 
 /** Trends: weekly cardio minutes against the goal, and the fitness tests. */
+const TEST_COLOR = '#a78bfa', TREADMILL_COLOR = '#38bdf8', RUN_COLOR = '#d4d4d4';
+const PACE_COLORS = ['#60a5fa', '#f59e0b', '#a78bfa', '#34d399'];
+
 export function CardioTrends({ range }: { range: number }) {
+  const units = useUnits();
   const [data, setData] = useState<Overview | null>(null);
   const weeks = Math.min(52, Math.max(8, Math.ceil(range / 7)));
   useEffect(() => {
@@ -119,9 +133,33 @@ export function CardioTrends({ range }: { range: number }) {
   if (!data) return null;
   const pts: Point[] = data.weeks.map(w => ({ date: w.week, value: w.minutes }));
   const anyCardio = data.weeks.some(w => w.minutes > 0);
-  const outdoor = data.tests.filter(t => t.place === 'outdoors'), indoor = data.tests.filter(t => t.place === 'treadmill');
   const last = data.tests[data.tests.length - 1];
   const sameBefore = last ? [...data.tests].reverse().find(t => t !== last && t.test === last.test && t.place === last.place) : undefined;
+
+  // Fitness estimate: tests (outdoors as a line, treadmill as big dots) and hard runs (small dots), on one date axis.
+  const first = data.weeks[0]?.week ?? '';
+  const tests = data.tests.filter(t => t.date >= first);
+  const dates = [...new Set([...tests.map(t => t.date), ...data.runs.map(r => r.date)])].sort();
+  const best = (list: { date: string; vo2max: number }[], d: string) => {
+    const v = list.filter(x => x.date === d).map(x => x.vo2max);
+    return v.length ? Math.max(...v) : null;
+  };
+  const outdoorTests = tests.filter(t => t.place === 'outdoors'), treadmillTests = tests.filter(t => t.place === 'treadmill');
+  const est = data.estimate;
+  const estLine = est ? `about ${round(est.vo2max, 1)} now (best of ${est.days / 7} weeks, ${est.source === 'test' ? 'a fitness test' : 'a hard run'} on ${dayLabel(est.date)})` : '';
+  const change = sameBefore ? `${last.vo2max >= sameBefore.vo2max ? '+' : '−'}${round(Math.abs(last.vo2max - sameBefore.vo2max), 1)} since the last ${TEST_LABEL[last.test]}` : '';
+  const runText = (r: HardRun) => `${round(mTo(r.distance_m, units.distance), 2)} ${units.distance} in ${fmtDuration(r.duration_s)}${r.place === 'treadmill' ? `, treadmill${r.incline_pct ? ` ${r.incline_pct}%` : ''}` : ''}`;
+  const rows = [
+    ...tests.map(t => ({ date: t.date, from: `${TEST_LABEL[t.test]} · ${PLACE_LABEL[t.place]}`, v: t.vo2max })),
+    ...data.runs.map(r => ({ date: r.date, from: `Hard run (${r.effort}) · ${runText(r)}`, v: r.vo2max })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
+
+  // Easy pace: weekly median at effort 4-5, per exercise, in the reader's unit (s per km or mi).
+  const perUnit = (sPerKm: number) => (units.distance === 'mi' ? sPerKm * 1.609344 : sPerKm);
+  const clockFmt = (s: number) => { const n = Math.round(s); return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`; };
+  const paces = data.easy_pace.slice(0, PACE_COLORS.length);
+  const weekDates = data.weeks.map(w => w.week);
+
   return (
     <>
       {anyCardio && (
@@ -130,15 +168,38 @@ export function CardioTrends({ range }: { range: number }) {
           <BarChart label="Cardio minutes per week" points={pts} goal={data.goal} fmt={v => `${Math.round(v)} min`} />
         </ChartCard>
       )}
-      {data.tests.length > 0 && (
+      {dates.length > 0 && (
         <ChartCard title="Fitness estimate (VO₂ max)"
-          subtitle={`ml/kg/min from your fitness tests${sameBefore ? ` · ${last.vo2max >= sameBefore.vo2max ? '+' : '−'}${round(Math.abs(last.vo2max - sameBefore.vo2max), 1)} since the last ${TEST_LABEL[last.test]}` : ''}`}
-          legend={[{ name: 'Outdoors', color: '#a78bfa', kind: 'rect' as const }, { name: 'Treadmill', color: '#38bdf8', kind: 'rect' as const }].filter(l => (l.name === 'Outdoors' ? outdoor : indoor).length)}
-          table={{ head: ['Date', 'Test', 'Where', 'VO₂ max'], rows: data.tests.map(t => [t.date, TEST_LABEL[t.test], PLACE_LABEL[t.place], t.vo2max]).reverse() }}>
+          subtitle={['ml/kg/min', estLine, change].filter(Boolean).join(' · ')}
+          legend={[
+            ...(outdoorTests.length ? [{ name: 'Test outdoors', color: TEST_COLOR }] : []),
+            ...(treadmillTests.length ? [{ name: 'Test on a treadmill', color: TREADMILL_COLOR, kind: 'rect' as const }] : []),
+            ...(data.runs.length ? [{ name: 'Hard run', color: RUN_COLOR, kind: 'rect' as const }] : []),
+          ]}
+          table={{ head: ['Date', 'From', 'VO₂ max'], rows: rows.map(r => [r.date, r.from, r.v]) }}>
           <LineChart label="Fitness estimate" fmt={v => round(v, 1).toString()}
-            series={[{ name: 'Outdoors', color: '#a78bfa', points: data.tests.map(t => ({ date: t.date, value: t.place === 'outdoors' ? t.vo2max : null })) }]}
-            dots={{ color: '#38bdf8', points: data.tests.map(t => ({ date: t.date, value: t.place === 'treadmill' ? t.vo2max : null })) }} />
-          {data.tests.length === 1 && <p className="mt-2 text-xs text-neutral-500">One test so far: the line starts with your next one.</p>}
+            series={[{ name: 'Test outdoors', color: TEST_COLOR, connect: true, points: dates.map(d => ({ date: d, value: best(outdoorTests, d) })) }]}
+            dots={[
+              { name: 'Test on a treadmill', color: TREADMILL_COLOR, r: 4.5, opacity: 1, points: dates.map(d => ({ date: d, value: best(treadmillTests, d) })) },
+              { name: 'Hard run', color: RUN_COLOR, opacity: 0.7, points: dates.map(d => ({ date: d, value: best(data.runs, d) })) },
+            ]} />
+          <p className="mt-2 text-xs text-neutral-500">
+            Runs and treadmill runs at effort 8 or more, 6 to 60 minutes and at least a mile, count. Tests are the most reliable.
+          </p>
+        </ChartCard>
+      )}
+      {paces.length > 0 && (
+        <ChartCard title="Easy pace" subtitle={`weekly median at effort 4–5 · lower is fitter`}
+          legend={paces.map((p, i) => ({ name: p.exercise, color: PACE_COLORS[i] }))}
+          table={{ head: ['Week of', ...paces.map(p => p.exercise)],
+            rows: [...weekDates].reverse().map(w => [w, ...paces.map(p => {
+              const x = p.weeks.find(y => y.week === w);
+              return x ? fmtPace(x.pace_s_per_km, units.distance) : '–';
+            })]) }}>
+          <LineChart label="Easy pace" fmt={v => `${clockFmt(v)} /${units.distance}`} yFmt={clockFmt}
+            series={paces.map((p, i) => ({ name: p.exercise, color: PACE_COLORS[i], connect: true,
+              points: weekDates.map(w => { const x = p.weeks.find(y => y.week === w); return { date: w, value: x ? perUnit(x.pace_s_per_km) : null }; }) }))} />
+          <p className="mt-2 text-xs text-neutral-500">If the same easy effort gets faster, you’re getting fitter, even without hard runs.</p>
         </ChartCard>
       )}
     </>

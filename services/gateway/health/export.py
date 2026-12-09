@@ -110,15 +110,15 @@ def _files(b: Bundle, now: datetime) -> Iterator[tuple[str, bytes | None, object
         for pos, (e, name, kind, sets) in enumerate(entries, 1):
             base = [str(w.id), w.local_date.isoformat(), pos, name, kind]
             tail = [e.effort or "", e.distance_m or "", e.duration_s or "", e.notes or ""]
-            link = "yes" if e.superset_next else ""
+            link = ["yes" if e.superset_next else "", e.incline_pct if e.incline_pct is not None else ""]
             if sets:
                 rows += [base + [i, s.reps if s.reps is not None else "", s.weight_kg if s.weight_kg is not None else "",
-                                 s.effort or ""] + tail + ["yes" if s.warmup else "", "yes" if s.is_drop else "", link]
+                                 s.effort or ""] + tail + ["yes" if s.warmup else "", "yes" if s.is_drop else "", *link]
                          for i, s in enumerate(sets, 1)]
             else:
-                rows.append(base + ["", "", "", ""] + tail + ["", "", link])
+                rows.append(base + ["", "", "", ""] + tail + ["", "", *link])
     yield "sets.csv", _csv(["workout_id", "local_date", "exercise_number", "exercise", "kind", "set", "reps", "weight_kg",
-                            "set_effort", "exercise_effort", "distance_m", "duration_s", "exercise_notes", "warmup", "drop", "superset_next"], rows), None
+                            "set_effort", "exercise_effort", "distance_m", "duration_s", "exercise_notes", "warmup", "drop", "superset_next", "incline_pct"], rows), None
     for j in b.journal:
         yield f"journal/{j.local_date.isoformat()}.txt", decrypt_text(j.body_enc).encode("utf-8"), None
     seen: set[str] = set()

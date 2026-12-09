@@ -648,7 +648,7 @@ class ExerciseIn(BaseModel):
 def _exercise_out(e: HealthExercise) -> dict:
     return {"id": str(e.id), "name": e.name, "kind": e.kind, "category": e.category, "equipment": e.equipment,
             "primary_muscles": e.primary_muscles, "secondary_muscles": e.secondary_muscles, "hidden": e.hidden,
-            "builtin": e.builtin_key is not None}
+            "builtin": e.builtin_key is not None, "builtin_key": e.builtin_key}
 
 
 def _upgrade_muscles(e: HealthExercise):
@@ -783,6 +783,7 @@ class EntryIn(BaseModel):
     scheme: SchemeIn | None = None
     distance_m: float | None = Field(None, ge=0, le=1_000_000)
     duration_s: int | None = Field(None, ge=0, le=86_400)
+    incline_pct: float | None = Field(None, ge=0, le=40)  # treadmill only
     superset_next: bool = False  # done as a superset with the next exercise
     notes: str | None = Field(None, max_length=1000)
 
@@ -850,6 +851,7 @@ async def _fill_workout(db: AsyncSession, caller: Caller, w: HealthWorkout, body
         row = HealthWorkoutEntry(workout_id=w.id, exercise_id=ex.id, position=pos, effort=entry.effort,
                                  distance_m=None if ex.kind == "sport" else entry.distance_m,
                                  duration_s=entry.duration_s, notes=entry.notes,
+                                 incline_pct=entry.incline_pct if ex.builtin_key == "treadmill" else None,
                                  superset_next=entry.superset_next and pos < len(body.entries) - 1)
         db.add(row)
         await db.flush()
@@ -883,7 +885,7 @@ async def _workouts_out(db: AsyncSession, workouts: list[HealthWorkout], caller:
             "id": str(e.id), "exercise_id": str(ex.id), "exercise": ex.name, "kind": ex.kind, "category": ex.category,
             "primary_muscles": ex.primary_muscles, "secondary_muscles": ex.secondary_muscles, "effort": e.effort, "sets": by_entry.get(e.id, []),
             "distance_m": e.distance_m, "duration_s": e.duration_s, "pace_s_per_km": pace, "notes": None if private else e.notes,
-            "superset_next": e.superset_next,
+            "superset_next": e.superset_next, "incline_pct": e.incline_pct, "builtin_key": ex.builtin_key,
         })
     return [{"id": str(w.id), "started_at": _iso(w.started_at), "ended_at": _iso(w.ended_at),
              "date": w.local_date.isoformat(), "notes": None if private else w.notes, "source": w.source,
@@ -958,7 +960,13 @@ async def cardio_overview(request: Request, caller: Caller = Depends(app_only), 
         out.append({"week": w.isoformat(), "minutes": round(cardio.week_total(by_day, w)),
                     "hard": round(sum(v["hard"] for d, v in by_day.items() if w <= d <= w + timedelta(days=6)))})
     week = await daily_tasks.cardio_week(db, caller.id, today, goals, by_day)
-    return {"weeks": out, "goal": goals.get("cardio_minutes"), "tests": await cardio.tests(db, caller.id),
+    tests = await cardio.tests(db, caller.id)
+    runs = await cardio.hard_runs(db, caller.id, min(first, today - timedelta(days=cardio.ESTIMATE_DAYS)), today,
+                                  {t["workout_id"] for t in tests})
+    return {"weeks": out, "goal": goals.get("cardio_minutes"), "tests": tests,
+            "runs": [r for r in runs if r["date"] >= first.isoformat()],
+            "estimate": cardio.headline(runs, tests, today),
+            "easy_pace": await cardio.easy_pace(db, caller.id, first, today),
             "next_test": week["next_test"], "this_week": week,
             "test_kinds": [{"key": k, "label": v[0], "about": v[1], "distance_m": v[2], "duration_s": v[3]}
                            for k, v in cardio.TESTS.items()],
@@ -1009,7 +1017,8 @@ async def add_fitness_test(body: FitnessTestIn, request: Request, caller: Caller
                       ended_at=ended, local_date=local_day(started, tz), tz=tz.key)
     db.add(w)
     await db.flush()
-    db.add(HealthWorkoutEntry(workout_id=w.id, exercise_id=ex.id, position=0, effort=10, distance_m=dist, duration_s=secs))
+    db.add(HealthWorkoutEntry(workout_id=w.id, exercise_id=ex.id, position=0, effort=10, distance_m=dist, duration_s=secs,
+                              incline_pct=1.0 if body.place == "treadmill" else None))
     db.add(HealthSample(user_id=caller.id, metric=cardio.TEST_METRIC, start_at=started, end_at=ended, value=round(value, 2),
                         label=f"{body.test}:{body.place}", source=caller.via, tz=tz.key, local_date=w.local_date,
                         dedupe_key=f"{cardio.KEY_PREFIX}{w.id}"))
@@ -1225,13 +1234,14 @@ async def summary(request: Request, caller: Caller = Depends(reader), db: AsyncS
                 part["warmup_sets"] = warm
             if e.get("superset_next"):
                 part["superset_with_next"] = True
-            for k in ("effort", "distance_m", "duration_s", "pace_s_per_km"):
+            for k in ("effort", "distance_m", "duration_s", "pace_s_per_km", "incline_pct"):
                 if e[k] is not None:
                     part[k] = e[k]
             items.append(part)
         brief.append({"date": w["date"], "exercises": items})
     profile = await get_profile(db, caller.id)
     today = {name: await measure(db, caller.id, name, now, tz) for name in MEASURES if "journal" not in name}
+    tests = await cardio.tests(db, caller.id)
     return {
         "from": first.isoformat(), "to": last.isoformat(), "timezone": tz.key,
         "units": {k: METRICS[k].unit for k in keys},
@@ -1244,7 +1254,10 @@ async def summary(request: Request, caller: Caller = Depends(reader), db: AsyncS
         # minutes of cardio and sport, effort 7+ counted double, effort 1-2 not at all; goal is per week
         "cardio_minutes_this_week": today["cardio_minutes_this_week"],
         "fitness_tests": [{k: t[k] for k in ("date", "test", "place", "vo2max", "distance_m", "duration_s")}
-                          for t in (await cardio.tests(db, caller.id))[-5:]],  # VO2 max estimates, ml/kg/min
+                          for t in tests[-5:]],  # VO2 max estimates, ml/kg/min
+        # best of the last 8 weeks, from a fitness test or a hard run (effort 8+, 6-60 min, a mile or more)
+        "vo2max_estimate": cardio.headline(await cardio.hard_runs(db, caller.id, last - timedelta(days=cardio.ESTIMATE_DAYS), last,
+                                                                  {t["workout_id"] for t in tests}), tests, last),
         "goals": {k: v for k, v in goals_of(profile).items() if "journal" not in k},
         "today": today,
         "week_starts": week_start(last).isoformat(),

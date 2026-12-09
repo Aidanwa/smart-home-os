@@ -14,6 +14,7 @@ export interface DraftEntry {
   last: ExerciseSession | null; open: boolean;
   lastLoaded?: boolean;  // the last session was looked up (there may be none)
   superset_next?: boolean;  // done as a superset with the exercise below it
+  treadmill?: boolean; incline?: number | null;  // a treadmill run's incline (%)
 }
 export interface Draft {
   id: string;  // the workout's id, so sending Finish again can't save it twice
@@ -34,8 +35,9 @@ export function readDraft(): Draft | null {
 export const hasDraft = () => readDraft() !== null;
 export const emptyDraft = (): Draft => ({ id: newId(), started_at: new Date().toISOString(), entries: [], notes: '' });
 
-export function entryFor(ex: { id: string; name: string; kind: ExerciseKind }, sets: DraftSet[], open = false): DraftEntry {
+export function entryFor(ex: { id: string; name: string; kind: ExerciseKind; builtin_key?: string | null }, sets: DraftSet[], open = false): DraftEntry {
   return {
+    ...(ex.builtin_key === 'treadmill' ? { treadmill: true, incline: null } : {}),
     key: `${ex.id}-${Math.random().toString(36).slice(2, 9)}`, exercise_id: ex.id, name: ex.name, kind: ex.kind,
     sets: ex.kind === 'strength' ? sets : [], effort: null, distance: null, minutes: null, last: null, open,
   };
@@ -65,7 +67,7 @@ export function draftFromWorkout(w: Workout): Draft {
   return {
     ...emptyDraft(),
     entries: openFirst(w.entries.map(e => ({
-      ...entryFor({ id: e.exercise_id, name: e.exercise, kind: e.kind },
+      ...entryFor({ id: e.exercise_id, name: e.exercise, kind: e.kind, builtin_key: e.builtin_key },
         e.sets.length ? groupSets(e.sets).map(g => ({ ...blank(), warmup: !!g.set.warmup,
           ...(g.drops.length ? { drops: g.drops.map(() => ({ weight: null, reps: null })) } : {}) })) : [blank()]),
       superset_next: !!e.superset_next,

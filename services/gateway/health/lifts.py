@@ -102,7 +102,7 @@ async def _sets(db: AsyncSession, entry_ids: list) -> dict:
 
 async def history(db: AsyncSession, user_id: uuid.UUID, exercise_ids: list, before, limit: int | None = None) -> dict:
     """Earlier sessions per exercise (newest first): {exercise_id: [{"date", "workout_id", "sets",
-    "effort", "distance_m", "duration_s"}]}. before: only workouts that started earlier (None: all)."""
+    "effort", "distance_m", "duration_s", "incline_pct"}]}. before: only workouts that started earlier (None: all)."""
     q = (select(HealthWorkoutEntry, HealthWorkout).join(HealthWorkout, HealthWorkout.id == HealthWorkoutEntry.workout_id)
          .where(HealthWorkout.user_id == user_id, HealthWorkoutEntry.exercise_id.in_(exercise_ids))
          .order_by(HealthWorkout.started_at.desc(), HealthWorkoutEntry.position))
@@ -116,7 +116,7 @@ async def history(db: AsyncSession, user_id: uuid.UUID, exercise_ids: list, befo
         if limit is not None and len(lst) >= limit:
             continue
         lst.append({"date": w.local_date.isoformat(), "workout_id": str(w.id), "sets": sets.get(e.id, []),
-                    "effort": e.effort, "distance_m": e.distance_m, "duration_s": e.duration_s})
+                    "effort": e.effort, "distance_m": e.distance_m, "duration_s": e.duration_s, "incline_pct": e.incline_pct})
     return out
 
 

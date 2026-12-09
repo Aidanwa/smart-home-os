@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dia
 import { dialogButton } from '../ui/dialog-styles';
 import { NumberField } from '../routines/NumberField';
 import { fieldInput, getJSON, healthChanged, send, toLocalInput, type Exercise, type Workout, type WorkoutAnalysis } from './api';
+import { effortHint } from './effort';
 
 const chip = (on: boolean) =>
   `min-h-10 px-3 rounded-lg text-sm ${on ? 'bg-blue-600 text-white' : 'bg-neutral-800 text-neutral-300 hover:bg-neutral-700'}`;
@@ -123,6 +124,7 @@ function ActivityForm({ close }: { close: () => void }) {
                 </button>
               ))}
             </div>
+            <p className="mt-1.5 text-[11px] text-neutral-400">{effortHint(effort)}</p>
           </div>
           <label className="block">
             <span className="block text-xs text-neutral-500 mb-1">Notes</span>

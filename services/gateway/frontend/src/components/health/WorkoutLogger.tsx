@@ -18,6 +18,7 @@ import {
 import { Celebration } from './Celebration';
 import { WorkoutAnalysisView } from './WorkoutAnalysis';
 import { useNowTick } from './chartUtil';
+import { effortHint } from './effort';
 import { SaveAsDialog, StartFrom } from './SavedWorkouts';
 import {
   DRAFT, emptyDraft, entryFor, groupSets, moveTo, readDraft, removeAt, supersetStart, templateExercises,
@@ -166,6 +167,7 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
         ]),
         distance_m: e.kind === 'cardio' && e.distance ? round(toM(e.distance, units.distance), 1) : null,
         duration_s: e.kind !== 'strength' && e.minutes ? Math.round(e.minutes * 60) : null,
+        incline_pct: e.treadmill && e.incline !== null && e.incline !== undefined ? e.incline : null,
       }])),
     };
     const saved = await send<Workout>('POST', '/api/health/workouts', body, 'save the workout');
@@ -398,6 +400,13 @@ function EntryCard({ e, handle, update, remove, toggleDone, onToggleOpen, finish
                 <span className="block text-xs text-neutral-500 mb-1">Time (minutes)</span>
                 <NumberField value={e.minutes} onChange={v => update(x => ({ ...x, minutes: v }))} min={0} max={1440} className={numIn} ariaLabel="Minutes" placeholder={lastMin} />
               </label>
+              {e.treadmill && (
+                <label className="block col-span-2">
+                  <span className="block text-xs text-neutral-500 mb-1">Incline (%) · 1% is like running outside</span>
+                  <NumberField value={e.incline ?? null} onChange={v => update(x => ({ ...x, incline: v }))} min={0} max={40} className={numIn}
+                    ariaLabel="Incline percent" placeholder={e.last?.incline_pct != null ? String(e.last.incline_pct) : undefined} />
+                </label>
+              )}
               {e.distance && e.minutes ? (
                 <p className="col-span-2 text-xs text-neutral-400">Pace {fmtPace(e.minutes * 60 / (toM(e.distance, units.distance) / 1000), units.distance)}</p>
               ) : null}
@@ -495,6 +504,7 @@ function EntryCard({ e, handle, update, remove, toggleDone, onToggleOpen, finish
                 </button>
               ))}
             </div>
+            {e.kind !== 'strength' && <p className="mt-1.5 text-[11px] text-neutral-400">{effortHint(e.effort)}</p>}
           </div>
           {finishExercise ? (
             <button type="button" onClick={finishExercise}

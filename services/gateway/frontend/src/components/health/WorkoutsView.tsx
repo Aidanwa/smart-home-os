@@ -155,7 +155,7 @@ function WorkoutDialog({ workout, onClose, units, onAgain }: {
                       {e.superset_next && <span className="text-xs text-violet-300 font-normal"> · superset with next</span>}</p>
                     <p className="text-xs text-neutral-400 mt-0.5">
                       {e.kind === 'sport' ? fmtMinutes(e.duration_s) : e.kind === 'cardio'
-                        ? `${fmtDistance(e.distance_m, units.distance)} · ${fmtDuration(e.duration_s)} · ${fmtPace(e.pace_s_per_km, units.distance)}`
+                        ? `${fmtDistance(e.distance_m, units.distance)} · ${fmtDuration(e.duration_s)} · ${fmtPace(e.pace_s_per_km, units.distance)}${e.incline_pct ? ` · ${e.incline_pct}% incline` : ''}`
                         : groupSets(e.sets).map(g => [g.set, ...g.drops].map((s, j) => `${j ? '↓' : s.warmup ? 'W ' : ''}${s.weight_kg ? round(kgTo(s.weight_kg, units.weight), 1) : 'BW'}×${s.reps ?? 0}`).join(' ')).join(', ')}
                     </p>
                   </li>

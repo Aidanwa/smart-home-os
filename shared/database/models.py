@@ -559,7 +559,7 @@ class HealthWorkout(Base):
 
 class HealthWorkoutEntry(Base):
     """One exercise in a workout. effort: 1-10 for the exercise as a whole. Cardio has distance and
-    duration (pace is worked out from them); strength has HealthSet rows. superset_next: done as a
+    duration (pace is worked out from them), and a treadmill an incline; strength has HealthSet rows. superset_next: done as a
     superset with the entry after it (position + 1)."""
     __tablename__ = "health_workout_entries"
 
@@ -572,6 +572,7 @@ class HealthWorkoutEntry(Base):
     duration_s: Mapped[int | None] = mapped_column(Integer)
     notes: Mapped[str | None] = mapped_column(Text)
     superset_next: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    incline_pct: Mapped[float | None] = mapped_column(Double)  # treadmill incline (%), for the fitness estimate
 
 
 class HealthSet(Base):
