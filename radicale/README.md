@@ -14,7 +14,7 @@ Its packages are pure Python, pinned with hashes. Change the version in `require
 uv pip compile radicale/requirements.in --generate-hashes --python-version 3.12 --python-platform aarch64-unknown-linux-gnu -o radicale/requirements.txt
 ```
 
-Read the changelog first (storage format and config changes), then on the Pi: `docker compose build radicale && docker compose up -d radicale`. It's a small build, but it's still an SD card write: see CLAUDE.md before building.
+Read the changelog first (storage format and config changes), then on the Pi: `docker compose build radicale && docker compose up -d radicale`. It's a small build, but it's still a big disk write: see CLAUDE.md about Zigbee before building.
 
 ## Restoring
 

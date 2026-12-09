@@ -13,7 +13,7 @@ Browser / Shortcuts / iPhone Calendar ──HTTPS (Tailscale)──► gateway :
    gateway, scale ──MQTT──► Mosquitto :1884 ◄── Zigbee2MQTT   (both host systemd services, not in compose)
 ```
 
-- **Production** is a Pi 4 (4 GB, SD card, Debian 12) at `<pi-host>.<tailnet>.ts.net`, repo in `~/smart-home-os`, SSH `ssh smarthome-pi`. The PC doesn't run the stack. The Pi also runs Pi-hole, Tailscale, and Spotify Soloist ("Bedroom Speakers", its own project in `~/soloist`; the app sees only a Spotify device).
+- **Production** is a Pi 4 (4 GB, USB SSD, Debian 12) at `<pi-host>.<tailnet>.ts.net`, repo in `~/smart-home-os`, SSH `ssh smarthome-pi`. The PC doesn't run the stack. The Pi also runs Pi-hole, Tailscale, and Spotify Soloist ("Bedroom Speakers", its own project in `~/soloist`; the app sees only a Spotify device).
 - Keep it lightweight: agent 1 GB limit, Whisper `tiny.en` int8 on CPU, a small DB pool. No heavy dependencies without reason.
 - Only the gateway publishes a port. Compose reaches the broker at `host.docker.internal:1884`. `TLS_HOST` in `.env` picks the cert; `CONTAINER_DNS` is the containers' first DNS server (private, never in tracked files; docs/raspberry-pi.md, "Container DNS").
 - Pi setup, backups, restore and cron scripts: [docs/raspberry-pi.md](docs/raspberry-pi.md) and [deploy/pi/](deploy/pi/) (edit there, re-`install` on the Pi). Day-to-day commands: [docs/runningstuff.md](docs/runningstuff.md).
@@ -28,7 +28,7 @@ Browser / Shortcuts / iPhone Calendar ──HTTPS (Tailscale)──► gateway :
 ## Running and deploying
 
 No hot reload; Docker is the loop. Deploy: push from the PC, then on the Pi `cd ~/smart-home-os && git pull && docker compose up -d --build gateway`.
-- **Big SD card writes make Zigbee drop out** for seconds up to ~5 minutes: a build, `docker load`, even copying a 200 MB file (docs/raspberry-pi.md, "Zigbee2MQTT and the SD card"). Warn Aidan before a build, and check `systemctl show zigbee2mqtt -p NRestarts` before and after.
+- **Big writes made Zigbee drop out** on the old SD card, for seconds up to ~5 minutes (a build, `docker load`, even a 200 MB copy). The Pi has booted from a USB SSD since 2026-12-09, which should fix it but isn't proven yet (docs/raspberry-pi.md, "Zigbee2MQTT and disk writes"). Until a build has passed without a drop, warn Aidan before a build, and check `systemctl show zigbee2mqtt -p NRestarts` before and after.
 - Build one service at a time (parallel builds time out). `up -d --build agent` also builds the gateway, so use `docker compose build agent && docker compose up -d --no-deps agent`. Agent changes: deploy the agent first, then the gateway.
 - If only code or the frontend changed (not `uv.lock`, a `pyproject.toml` or a Dockerfile), skip the full build: `npm run build` on the PC, copy the changed files and `dist` to the Pi, and add them in a one-off `FROM smart-home-os-gateway:prev` + `COPY` build tagged `:latest` (`:prev` is the last full build, so layers don't pile up; include everything changed since it). Pull the repo on the Pi as well.
 - Rebuilding the gateway restarts the agent; "agent unreachable" for ~40 s is normal.

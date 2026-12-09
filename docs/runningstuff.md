@@ -1,6 +1,6 @@
 # Running and managing it
 
-Production is the Pi at `https://<pi-host>.<tailnet>.ts.net:8000`. Setup and restore: [raspberry-pi.md](raspberry-pi.md). Deploy rules (build one service at a time, SD card writes, migrations): CLAUDE.md, "Running and deploying".
+Production is the Pi at `https://<pi-host>.<tailnet>.ts.net:8000`. Setup and restore: [raspberry-pi.md](raspberry-pi.md). Deploy rules (build one service at a time, Zigbee and disk writes, migrations): CLAUDE.md, "Running and deploying".
 
 ## From the PC
 

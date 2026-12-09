@@ -1,19 +1,19 @@
 # The Raspberry Pi
 
-Production runs on `<pi-host>`, a Pi 4 (4 GB, Debian 12 / Raspberry Pi OS Lite 64-bit, SD card, Wi-Fi only). It runs the compose stack in `~/smart-home-os`, plus host services: Mosquitto, Zigbee2MQTT, Pi-hole, Tailscale and Soloist. Everyday commands: [runningstuff.md](runningstuff.md). Deploys and migrations: CLAUDE.md.
+Production runs on `<pi-host>`, a Pi 4 (4 GB, Debian 12 / Raspberry Pi OS Lite 64-bit, boots from a USB SSD, Wi-Fi only). It runs the compose stack in `~/smart-home-os`, plus host services: Mosquitto, Zigbee2MQTT, Pi-hole, Tailscale and Soloist. Everyday commands: [runningstuff.md](runningstuff.md). Deploys and migrations: CLAUDE.md.
 
 ## Hardware notes
 
 - **64-bit only** (`uname -m` = `aarch64`): the Python wheels (ctranslate2, onnxruntime, asyncpg) don't exist for 32-bit.
 - **Power:** the official 5 V/3 A supply. `vcgencmd get_throttled` should print `0x0`.
-- **Storage:** the SD card is the weakest part (see "Zigbee2MQTT and the SD card"). Moving to a USB SSD is the planned fix.
+- **Storage:** a 250 GB SATA SSD in a USB enclosure, in a **black (USB 2) port**, with no SD card in the slot. See "Booting from the SSD".
 - **Memory:** add `cgroup_enable=memory` to `/boot/firmware/cmdline.txt`, or the agent's 1 GB limit isn't enforced.
 
-## Set up a Pi, or restore after a dead SD card
+## Set up a Pi, or restore after a dead disk
 
 Everything comes from the newest nightly bundle (`<pc-backup-dir>\` on the PC, or `~/backups` on the Pi).
 
-1. Flash Raspberry Pi OS Lite **64-bit**, hostname `<pi-host>`, user `<user>`, SSH on. Install Tailscale (`curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`). Remove the old machine in the Tailscale admin first, so the name doesn't become `<pi-host>-1`.
+1. Flash Raspberry Pi OS Lite **64-bit** straight onto the SSD (Raspberry Pi Imager on the PC, SSD in its USB enclosure), hostname `<pi-host>`, user `<user>`, SSH on. Install Tailscale (`curl -fsSL https://tailscale.com/install.sh | sh && sudo tailscale up`). Remove the old machine in the Tailscale admin first, so the name doesn't become `<pi-host>-1`.
 2. Copy the bundle over and unpack it: `mkdir ~/restore && tar -xzf smarthome-*.tar.gz -C ~/restore`.
 3. **Mosquitto:** `sudo apt install mosquitto`, `sudo cp -a ~/restore/mosquitto/. /etc/mosquitto/`, `sudo systemctl restart mosquitto`. It listens on `127.0.0.1:1883` (anonymous, local only) and `0.0.0.0:1884` (password auth). Containers reach it over the Docker bridge, so they must use 1884 and `<mqtt-user>`.
 4. **Zigbee2MQTT:** install per its docs (Node.js, `/home/zigbee2mqtt/zigbee2mqtt`, systemd unit). **Before the first start**, copy `~/restore/zigbee2mqtt/.` into its `data/` and `chown -R zigbee2mqtt:` it. The same coordinator stick means no re-pairing. Install the priority file and converters (sections below).
@@ -74,13 +74,23 @@ The gateway and agent take their DNS servers from `docker-compose.yml`: `CONTAIN
 - Check: `docker exec home_agent cat /etc/resolv.conf` should have an `ExtServers` line, not `NO EXTERNAL NAMESERVERS DEFINED`. Test DNS inside the containers, not only on the Pi.
 - After changing `CONTAINER_DNS`, recreate both (a restart isn't enough): `docker compose up -d --no-deps --no-build gateway agent`.
 
-## Zigbee2MQTT and the SD card
+## Booting from the SSD
 
-Big writes to the SD card make Zigbee drop out. On 2026-11-29 it happened six times, during builds, `docker load` and a 200 MB copy: the USB stick dropped the link (`ERROR_EXCEEDED_MAXIMUM_ACK_TIMEOUT_COUNT`), Z2M restarted, and Zigbee was down from seconds to nearly 5 minutes.
+Since 2026-12-09 the Pi boots from the SSD. It was cloned from the SD card with [rpi-clone](https://github.com/geerlingguy/rpi-clone) (`/usr/local/sbin`), which gives the copy its own PARTUUIDs and fixes `cmdline.txt` and `fstab` to match. The bootloader's default boot order (SD, then USB) needs no change while the slot is empty.
 
-- **It's the card, not the CPU.** The Pi was mostly idle before each drop; writes averaged 234 ms; loading a 200 MB image took over 7 minutes.
-- **Likely cause (not proven):** Z2M saves its database with `fsyncSync`, which blocks it until the card catches up, so it can't answer the stick. Its log was silent for 8–22 s before each drop checked.
-- **Fix: a USB SSD** (or a new, fast card). Building elsewhere isn't enough, because copying and loading the image also write to the card.
+- **USB 2, not USB 3.** In a blue (USB 3) port the SSD knocked the 2.4 GHz Wi-Fi off within a minute (USB 3 gives off 2.4 GHz noise); it came back as soon as the SSD was unplugged. On USB 2 it reads about 31 MB/s with no Wi-Fi loss, plenty for this workload. To try USB 3 again, use an extension cable of 30 cm or more to move the SSD away from the Pi, and watch the Wi-Fi.
+- **The old SD card** is kept as a fallback, frozen at the switch. Booting from it rolls back everything since, so restore from a bundle instead unless the SSD has died.
+- **TRIM isn't active:** the enclosure reports no discard support (`lsblk --discard /dev/sda` shows 0), so `fstrim.timer` does nothing yet. Usually fixed with a udev rule setting `provisioning_mode=unmap`. Not urgent while the disk is mostly empty.
+- Check: `findmnt /` should show `/dev/sda2`; `journalctl -k -b | grep -iE "usb .*reset|I/O error"` should be empty.
+- Stopping containers with `docker stop` before a reboot keeps them stopped after it (`unless-stopped`); `docker start` them, or use `docker compose` to stop instead.
+
+## Zigbee2MQTT and disk writes
+
+Big writes to the old SD card made Zigbee drop out. On 2026-11-29 it happened six times, during builds, `docker load` and a 200 MB copy: the USB stick dropped the link (`ERROR_EXCEEDED_MAXIMUM_ACK_TIMEOUT_COUNT`), Z2M restarted, and Zigbee was down from seconds to nearly 5 minutes.
+
+- **It was the card, not the CPU.** The Pi was mostly idle before each drop; writes averaged 234 ms; loading a 200 MB image took over 7 minutes.
+- **Likely cause (not proven):** Z2M saves its database with `fsyncSync`, which blocks it until the disk catches up, so it can't answer the stick. Its log was silent for 8–22 s before each drop checked.
+- **The SSD should fix it** (2026-12-09), but no build has run on it yet. After the first few builds, compare `NRestarts` before and after; once they pass without a drop, drop the warning in CLAUDE.md.
 - `systemctl show zigbee2mqtt -p NRestarts` counts drops since the last manual restart.
 
 Z2M also runs with raised priority. It's harmless but **doesn't stop the drops**. [deploy/pi/zigbee2mqtt-priority.conf](../deploy/pi/zigbee2mqtt-priority.conf):
