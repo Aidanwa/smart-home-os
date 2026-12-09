@@ -47,7 +47,7 @@ WEB_SEARCH_NOTE = (
 # Never offered to a request made with an API token (for_token): they read health, calendar or to-do
 # data back. Such a request can still add an event, a birthday or a to-do. Today's events and frog
 # stay out of its prompt.
-TOKEN_HIDDEN_TOOLS = frozenset({"health_get", "health_exercise", "cal_list", "cal_update", "cal_delete",
+TOKEN_HIDDEN_TOOLS = frozenset({"health_get", "health_exercise", "health_exercise_save", "cal_list", "cal_update", "cal_delete",
                                 "todo_list", "todo_done", "todo_update"})
 
 

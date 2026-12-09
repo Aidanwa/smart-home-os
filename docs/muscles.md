@@ -18,7 +18,8 @@ a week or a month against a target, so gaps and overdone muscles stand out.
   access) and `PUT /api/health/muscles/targets` (browser only).
 - Assistant: `health_get` with `muscles: true` returns the report trimmed (per group: sets a week,
   target, status, days since, per-head split, top exercises; the balance pairs), so "what have I
-  been neglecting this month?" works. `health_exercise` lists the exercise's muscles, and
+  been neglecting this month?" works. `health_exercise` lists the exercise's muscles,
+  `health_exercise_save` adds an exercise or changes one (muscles included; it can't hide or delete), and
   `health_workout` can give a new exercise its muscles (`main`/`helps`, keys listed in
   `MUSCLE_KEYS` in the agent's `tools/health_api.py`: keep in step with the catalogue).
 
@@ -41,6 +42,7 @@ a week or a month against a target, so gaps and overdone muscles stand out.
   work it, main movers first, then the ones done most in the last 12 weeks. Just a list; nothing
   starts a workout.
 - **Warm-ups** don't count: a set marked warm-up in the logger (tap its number) is left out.
+- **Drop sets** count once: a set and its drops (the ↓ rows) are one set.
 - Frontend: `components/health/muscles.ts` (types, the tree), `MusclePicker.tsx` (in Workouts →
   Exercises), `MusclesView.tsx` and `BodyMap.tsx` (the Muscles tab).
 
@@ -123,7 +125,9 @@ heads only slightly, it lists the parent muscle, not a guess at a head.
 - A **group's** total counts each set once, at its highest role. A set that hits the long head and the
   brachialis is 1 for Arms, not 2.
 - Cardio entries don't count towards sets. They're shown separately as minutes, for the legs.
-- Not counted: sets with no reps, and warm-up sets (`health_sets.warmup`, also kept out of records).
+- Not counted: sets with no reps, warm-up sets (`health_sets.warmup`, also kept out of records), and
+  drops (`health_sets.is_drop`): a set with its drops counts as one set. Drops add to volume but not
+  to records (e1RM, top weight, best reps).
 
 ## Coverage view
 

@@ -11,7 +11,7 @@ import { MusclePicker } from './MusclePicker';
 import { muscleIndex, useMuscleTree } from './muscles';
 import { ActivityLogDialog } from './ActivityLog';
 import { SaveAsDialog, SavedWorkoutsDialog } from './SavedWorkouts';
-import { draftFromWorkout, startDraft, templateExercises, type Draft } from './workoutDraft';
+import { draftFromWorkout, groupSets, startDraft, templateExercises, type Draft } from './workoutDraft';
 
 function mondayOf(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number);
@@ -86,7 +86,7 @@ export function WorkoutsView({ today, go, hasDraft }: { today: string; go: (p: s
             </div>
             <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
               {ws.map(w => {
-                const sets = w.entries.reduce((a, e) => a + e.sets.filter(s => !s.warmup).length, 0);
+                const sets = w.entries.reduce((a, e) => a + e.sets.filter(s => !s.warmup && !s.drop).length, 0);
                 const mins = w.ended_at ? Math.round((Date.parse(w.ended_at) - Date.parse(w.started_at)) / 60000) : null;
                 return (
                   <li key={w.id}>
@@ -106,7 +106,7 @@ export function WorkoutsView({ today, go, hasDraft }: { today: string; go: (p: s
       })}
 
       <WorkoutDialog workout={open} onClose={() => setOpen(null)} units={units}
-        onAgain={w => { setOpen(null); start(draftFromWorkout(w, units)); }} />
+        onAgain={w => { setOpen(null); start(draftFromWorkout(w)); }} />
       <ExercisesDialog open={exercises} onOpenChange={setExercises} />
       <ActivityLogDialog open={activity} onOpenChange={setActivity} />
       <SavedWorkoutsDialog open={saved} onOpenChange={setSaved} onStart={start} />
@@ -146,13 +146,14 @@ function WorkoutDialog({ workout, onClose, units, onAgain }: {
             </DialogDescription>
             {analysis ? <WorkoutAnalysisView a={analysis} /> : (
               <ul className="mt-4 space-y-3">
-                {workout.entries.map(e => (
-                  <li key={e.id}>
-                    <p className="text-sm font-medium text-neutral-100">{e.exercise}{e.effort ? <span className="text-xs text-neutral-500 font-normal"> · {e.kind === 'sport' ? 'effort' : 'RPE'} {e.effort}</span> : null}</p>
+                {workout.entries.map((e, i) => (
+                  <li key={e.id} className={e.superset_next || workout.entries[i - 1]?.superset_next ? 'border-l-2 border-violet-500/60 pl-2.5' : ''}>
+                    <p className="text-sm font-medium text-neutral-100">{e.exercise}{e.effort ? <span className="text-xs text-neutral-500 font-normal"> · {e.kind === 'sport' ? 'effort' : 'RPE'} {e.effort}</span> : null}
+                      {e.superset_next && <span className="text-xs text-violet-300 font-normal"> · superset with next</span>}</p>
                     <p className="text-xs text-neutral-400 mt-0.5">
                       {e.kind === 'sport' ? fmtMinutes(e.duration_s) : e.kind === 'cardio'
                         ? `${fmtDistance(e.distance_m, units.distance)} · ${fmtDuration(e.duration_s)} · ${fmtPace(e.pace_s_per_km, units.distance)}`
-                        : e.sets.map(s => `${s.warmup ? 'W ' : ''}${s.weight_kg ? round(kgTo(s.weight_kg, units.weight), 1) : 'BW'}×${s.reps ?? 0}`).join(', ')}
+                        : groupSets(e.sets).map(g => [g.set, ...g.drops].map((s, j) => `${j ? '↓' : s.warmup ? 'W ' : ''}${s.weight_kg ? round(kgTo(s.weight_kg, units.weight), 1) : 'BW'}×${s.reps ?? 0}`).join(' ')).join(', ')}
                     </p>
                   </li>
                 ))}

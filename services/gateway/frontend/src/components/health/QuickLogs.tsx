@@ -7,6 +7,9 @@ import { NumberField } from '../routines/NumberField';
 import { fieldInput, send, type Drink } from './api';
 import { AMOUNT_RANGE, fmtAmount, logDrink, logSamples } from './logging';
 
+/** A one-off protein amount (grams); more than a preset allows, since it can be a whole meal. */
+const CUSTOM_MAX = 300;
+
 const UNIT = { caffeine: 'mg', alcohol: 'drinks', water: 'glasses', creatine: 'g', protein_intake: 'g' } as const;
 const ICON = { caffeine: Coffee, alcohol: Wine, water: GlassWater, creatine: Pill, protein_intake: Beef } as const;
 const ICON_COLOR = { caffeine: 'text-amber-400', alcohol: 'text-rose-400', water: 'text-sky-400', creatine: 'text-lime-300', protein_intake: 'text-orange-300' } as const;
@@ -61,9 +64,11 @@ function DrinkDialog({ open, onOpenChange, kind, drinks, onDrinks }: {
   const [amount, setAmount] = useState<number | null>(null);
   const [serving, setServing] = useState('');
   const [busy, setBusy] = useState(false);
+  // Protein only: log an amount that isn't a preset, optionally named (then offered as a new preset).
+  const [custom, setCustom] = useState<'off' | 'form' | 'ask'>('off');
   const chosen = mine.find(d => d.id === pick) ?? mine.find(d => d.default) ?? mine[0];
 
-  const reset = () => { setPick(null); setCount(1); setAdding(false); setName(''); setAmount(null); setServing(''); };
+  const reset = () => { setPick(null); setCount(1); setAdding(false); setName(''); setAmount(null); setServing(''); setCustom('off'); };
   const close = (o: boolean) => { if (!o) reset(); onOpenChange(o); };
 
   const saveNew = async () => {
@@ -81,6 +86,24 @@ function DrinkDialog({ open, onOpenChange, kind, drinks, onDrinks }: {
     toast.success(`${name.trim()} saved to your drinks`);
   };
 
+  const customName = name.trim();
+  const canSave = !!customName && amount !== null && amount <= AMOUNT_RANGE[kind][1]
+    && !mine.some(d => d.name.toLowerCase() === customName.toLowerCase());
+  const logCustom = async (save: boolean) => {
+    if (amount === null) return;
+    setBusy(true);
+    const ok = await logSamples([{ metric: kind, value: amount, label: customName || null }],
+      `${customName || 'Protein'} · ${fmtAmount(kind, amount)}`);
+    if (ok && save) {
+      const res = await send<{ drinks: Drink[] }>('PUT', '/api/health/drinks', {
+        drinks: [...drinks, { kind, name: customName, amount, serving: null, default: false }],
+      }, 'save it as a preset');
+      if (res) { onDrinks(res.drinks); toast.success(`${customName} saved to your foods`); }
+    }
+    setBusy(false);
+    if (ok) close(false);
+  };
+
   const log = async () => {
     if (!chosen) return;
     setBusy(true);
@@ -94,7 +117,37 @@ function DrinkDialog({ open, onOpenChange, kind, drinks, onDrinks }: {
       <DialogContent>
         <DialogTitle>{TITLE[kind]}</DialogTitle>
         <DialogDescription>{DESCRIPTION[kind]}</DialogDescription>
-        {!adding ? (
+        {custom === 'ask' ? (
+          <>
+            <p className="mt-4 text-sm text-neutral-200">
+              Save <span className="font-medium">{customName}</span> ({fmtAmount(kind, amount ?? 0)}) as a preset, so it’s one tap next time?
+            </p>
+            <div className="mt-6 flex gap-3">
+              <button type="button" className={dialogButton.cancel} disabled={busy} onClick={() => logCustom(false)}>Just log it</button>
+              <button type="button" className={dialogButton.primary} disabled={busy} onClick={() => logCustom(true)}>Log and save</button>
+            </div>
+          </>
+        ) : custom === 'form' ? (
+          <>
+            <div className="mt-4 space-y-3">
+              <label className="block">
+                <span className="block text-xs font-medium text-neutral-400 mb-1">Protein (g)</span>
+                <NumberField value={amount} onChange={setAmount} min={1} max={CUSTOM_MAX} className={fieldInput} ariaLabel="Grams of protein" />
+              </label>
+              <label className="block">
+                <span className="block text-xs font-medium text-neutral-400 mb-1">What was it? (optional)</span>
+                <input className={fieldInput} value={name} maxLength={40} placeholder={NAME_HINT[kind]} onChange={e => setName(e.target.value)} />
+              </label>
+            </div>
+            <div className="mt-6 flex gap-3">
+              <button type="button" className={dialogButton.cancel} onClick={() => { setCustom('off'); setName(''); setAmount(null); }}>Back</button>
+              <button type="button" className={dialogButton.primary} disabled={amount === null || busy}
+                onClick={() => (canSave ? setCustom('ask') : logCustom(false))}>
+                {amount === null ? 'Log' : `Log ${fmtAmount(kind, amount)}`}
+              </button>
+            </div>
+          </>
+        ) : !adding ? (
           <>
             <div className="mt-4 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Drink">
               {mine.map(d => (
@@ -107,8 +160,14 @@ function DrinkDialog({ open, onOpenChange, kind, drinks, onDrinks }: {
               ))}
               <button type="button" onClick={() => setAdding(true)}
                 className="min-h-14 rounded-xl border border-dashed border-neutral-700 px-3 py-2 text-sm text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800/40 flex items-center gap-1.5">
-                <Plus size={16} /> New drink
+                <Plus size={16} /> {kind === 'protein_intake' ? 'New food' : 'New drink'}
               </button>
+              {kind === 'protein_intake' && (
+                <button type="button" onClick={() => { setName(''); setAmount(null); setCustom('form'); }}
+                  className="min-h-14 rounded-xl border border-dashed border-neutral-700 px-3 py-2 text-sm text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800/40 flex items-center gap-1.5">
+                  <Plus size={16} /> Other amount
+                </button>
+              )}
             </div>
             {chosen && (
               <div className="mt-5 flex items-center justify-between gap-3">

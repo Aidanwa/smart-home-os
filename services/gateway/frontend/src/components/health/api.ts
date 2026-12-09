@@ -53,13 +53,15 @@ export interface Exercise {
   primary_muscles: string[]; secondary_muscles: string[]; hidden: boolean; builtin: boolean;
 }
 
-/** warmup: logged but left out of stats, records and muscle counts. */
-export interface WorkoutSet { reps: number | null; weight_kg: number | null; effort: number | null; warmup?: boolean }
+/** warmup: logged but left out of stats, records and muscle counts. drop: a drop continuing the set
+ *  before it; the two count as one set, and drops add only to volume. */
+export interface WorkoutSet { reps: number | null; weight_kg: number | null; effort: number | null; warmup?: boolean; drop?: boolean }
 
 export interface WorkoutEntry {
   id: string; exercise_id: string; exercise: string; kind: ExerciseKind; category: string | null;
   primary_muscles: string[]; secondary_muscles: string[]; effort: number | null; sets: WorkoutSet[];
   distance_m: number | null; duration_s: number | null; pace_s_per_km: number | null; notes: string | null;
+  superset_next?: boolean;  // done as a superset with the next entry
 }
 
 export interface Workout {
@@ -93,7 +95,7 @@ export interface ExerciseSession {
 }
 
 /** A saved workout: exercises and how many set rows to start with. No weights: the logger shows last time's. */
-export interface WorkoutTemplate { id: string; name: string; exercises: { exercise_id: string; sets: number }[] }
+export interface WorkoutTemplate { id: string; name: string; exercises: { exercise_id: string; sets: number; superset_next?: boolean }[] }
 
 export interface JournalDay { date: string; words: number; updated_at: string | null }
 export interface Photo { id: string; taken_at: string; date: string; angle: string | null; size_bytes: number }

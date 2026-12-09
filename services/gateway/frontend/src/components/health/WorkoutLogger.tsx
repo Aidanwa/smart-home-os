@@ -1,23 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { toast } from 'sonner';
-import { Bookmark, Check, ChevronDown, ChevronUp, Plus, Search, Timer, Trash2, X } from 'lucide-react';
+import { Bookmark, Check, ChevronDown, ChevronUp, Link2, Plus, Search, Timer, Trash2, X } from 'lucide-react';
+import {
+  DndContext, DragOverlay, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors,
+  type DragEndEvent, type DragStartEvent, type Modifier,
+} from '@dnd-kit/core';
+import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { dialogButton } from '../ui/dialog-styles';
 import { NumberField } from '../routines/NumberField';
 import { fmtDuration, fmtPace, kgTo, mTo, round, toKg, toM, useUnits, type Units } from '../../lib/units';
 import {
   analysisHeadline, card, CATEGORY_TEXT, fieldInput, getJSON, healthChanged, primaryBtn, quietBtn, send, toLocalInput,
-  type Exercise, type ExerciseKind, type ExerciseSession, type Workout, type WorkoutAnalysis,
+  type Exercise, type ExerciseKind, type ExerciseSession, type Workout, type WorkoutAnalysis, type WorkoutSet,
 } from './api';
 import { Celebration } from './Celebration';
 import { WorkoutAnalysisView } from './WorkoutAnalysis';
 import { useNowTick } from './chartUtil';
 import { SaveAsDialog, StartFrom } from './SavedWorkouts';
-import { DRAFT, emptyDraft, entryFor, readDraft, templateExercises, type Draft, type DraftEntry, type DraftSet } from './workoutDraft';
+import {
+  DRAFT, emptyDraft, entryFor, groupSets, moveTo, readDraft, removeAt, supersetStart, templateExercises,
+  type Draft, type DraftEntry, type DraftSet,
+} from './workoutDraft';
 
 const REST_KEY = 'health-rest-seconds';  // this device's rest length; 0 = no timer
 const REST_CHOICES = [0, 30, 45, 60, 90, 120, 150, 180, 240, 300];
 const readRest = () => { const n = Number(localStorage.getItem(REST_KEY) ?? 90); return REST_CHOICES.includes(n) ? n : 90; };
+const HOLD_MS = 300;  // press and hold an exercise's name this long to drag it
 
 /** Ask the hub to notify this person's devices when the rest is over (the phone's own countdown
  *  pauses in the background). Quiet on failure: the countdown on screen still runs. */
@@ -36,20 +46,26 @@ function shiftRest(until: number, delta: number) {
   return { until: next, left: Math.round((next - t) / 1000) };
 }
 
-/** Last session's set i (or its last set), for the hints in empty boxes. */
-function lastSet(e: DraftEntry, i: number) {
-  const sets = e.last?.sets ?? [];
-  return sets[i] ?? sets[sets.length - 1] ?? null;
+/** Last session's set i (or its last set) with its drops, for the hints in empty boxes. */
+function lastGroup(e: DraftEntry, i: number) {
+  const g = groupSets(e.last?.sets ?? []);
+  return g[i] ?? g[g.length - 1] ?? null;
 }
-const lastWeight = (e: DraftEntry, i: number, u: Units) => {
-  const s = lastSet(e, i);
-  return s?.weight_kg ? round(kgTo(s.weight_kg, u.weight), 1) : null;
-};
+const lastSet = (e: DraftEntry, i: number) => lastGroup(e, i)?.set ?? null;
+function lastDrop(e: DraftEntry, i: number, j: number) {
+  const d = lastGroup(e, i)?.drops ?? [];
+  return d[j] ?? d[d.length - 1] ?? null;
+}
+const shownWeight = (s: WorkoutSet | null, u: Units) => (s?.weight_kg ? round(kgTo(s.weight_kg, u.weight), 1) : null);
+const weightHint = (s: WorkoutSet | null, u: Units) => shownWeight(s, u)?.toString() ?? (s ? 'BW' : undefined);
+
+const verticalOnly: Modifier = ({ transform }) => ({ ...transform, x: 0 });
 
 /** Logging a workout as it happens. The draft is kept on this device, so a refresh or the phone
  *  sleeping doesn't lose it, and a failed Finish keeps it for another try (the workout's id is
  *  fixed, so a retry after a lost reply can't save it twice). Finishing asks first, then shows how
- *  it compares. */
+ *  it compares. Hold an exercise's name to drag it; the link between two exercises makes them a
+ *  superset (no rest after the upper one's sets, one Finish button for the lot). */
 export function WorkoutLogger({ onClose }: { onClose: () => void }) {
   const units = useUnits();
   const [draft, setDraft] = useState<Draft>(() => readDraft() ?? emptyDraft());
@@ -61,8 +77,14 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
   const [result, setResult] = useState<WorkoutAnalysis | null>(null);
   const [celebrating, setCelebrating] = useState(false);
   const [restLen, setRestLen] = useState(readRest);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const dragEnded = useRef(0);
   const now = useNowTick(1000, !celebrating);
   const asked = useRef(new Set<string>());
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { delay: HOLD_MS, tolerance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: HOLD_MS, tolerance: 8 } }),
+  );
 
   useEffect(() => {
     if (draft.entries.length || draft.notes) localStorage.setItem(DRAFT, JSON.stringify(draft));
@@ -88,15 +110,20 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
     setDraft(d => ({ ...d, entries: [...d.entries.map(e => ({ ...e, open: false })), entryFor(ex, [{ weight: null, reps: null, done: false }], true)] }));
   };
 
-  // Ticking a set: empty boxes take last time's numbers, and the rest timer starts.
+  // Ticking a set: empty boxes (its drops' too) take last time's numbers, and the rest timer starts,
+  // unless the exercise leads into the next one of a superset.
   const toggleDone = (e: DraftEntry, i: number) => {
     const s = e.sets[i];
     const done = !s.done;
     const fill: Partial<DraftSet> = done ? {
-      weight: s.weight ?? lastWeight(e, i, units),
+      weight: s.weight ?? shownWeight(lastSet(e, i), units),
       reps: s.reps ?? lastSet(e, i)?.reps ?? null,
+      ...(s.drops?.length ? { drops: s.drops.map((x, j) => ({
+        weight: x.weight ?? shownWeight(lastDrop(e, i, j), units),
+        reps: x.reps ?? lastDrop(e, i, j)?.reps ?? null,
+      })) } : {}),
     } : {};
-    const rest = done && restLen > 0;
+    const rest = done && restLen > 0 && !e.superset_next;
     setDraft(d => ({
       ...d,
       entries: d.entries.map(x => (x.key === e.key ? { ...x, sets: x.sets.map((y, j) => (j === i ? { ...y, ...fill, done } : y)) } : x)),
@@ -118,20 +145,28 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
   useEffect(() => { if (restOver) navigator.vibrate?.([200, 100, 200]); }, [restOver]);
 
   const loggedSets = (e: DraftEntry) => e.sets.filter(s => s.reps !== null && s.reps > 0);
-  const counted = draft.entries.filter(e => (e.kind === 'cardio' ? e.distance || e.minutes : e.kind === 'sport' ? e.minutes : loggedSets(e).length));
+  const isCounted = (e: DraftEntry) => !!(e.kind === 'cardio' ? e.distance || e.minutes : e.kind === 'sport' ? e.minutes : loggedSets(e).length);
+  const counted = draft.entries.filter(isCounted);
   const setCount = counted.reduce((a, e) => a + loggedSets(e).length, 0);
   const elapsed = Math.max(0, Math.round((now - new Date(draft.started_at).getTime()) / 1000));
 
   const finish = async () => {
+    const kg = (w: number | null) => (w === null ? null : round(toKg(w, units.weight), 3));
     const body = {
       id: draft.id, started_at: draft.started_at, ended_at: new Date().toISOString(),
       tz: Intl.DateTimeFormat().resolvedOptions().timeZone, notes: draft.notes.trim() || null,
-      entries: counted.map(e => ({
+      entries: draft.entries.flatMap((e, k) => (!isCounted(e) ? [] : [{
         exercise_id: e.exercise_id, effort: e.effort,
-        sets: loggedSets(e).map(s => ({ reps: s.reps, weight_kg: s.weight === null ? null : round(toKg(s.weight, units.weight), 3), warmup: !!s.warmup })),
+        // A link is kept only if the exercise below it is saved too.
+        superset_next: !!e.superset_next && !!draft.entries[k + 1] && isCounted(draft.entries[k + 1]),
+        sets: loggedSets(e).flatMap(s => [
+          { reps: s.reps, weight_kg: kg(s.weight), warmup: !!s.warmup },
+          ...(s.warmup ? [] : (s.drops ?? []).filter(x => x.reps !== null && x.reps > 0)
+            .map(x => ({ reps: x.reps, weight_kg: kg(x.weight), drop: true }))),
+        ]),
         distance_m: e.kind === 'cardio' && e.distance ? round(toM(e.distance, units.distance), 1) : null,
         duration_s: e.kind !== 'strength' && e.minutes ? Math.round(e.minutes * 60) : null,
-      })),
+      }])),
     };
     const saved = await send<Workout>('POST', '/api/health/workouts', body, 'save the workout');
     if (!saved) return false;  // the dialog and the draft stay: Finish again to retry
@@ -143,8 +178,33 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
     return true;
   };
 
+  // Finishing a superset's last exercise closes the whole superset.
+  const finishExercise = (key: string) => {
+    setDraft(d => {
+      const i = d.entries.findIndex(x => x.key === key);
+      const from = supersetStart(d.entries, i);
+      return { ...d, entries: d.entries.map((x, j) => (j >= from && j <= i ? { ...x, open: false } : x)) };
+    });
+    setPickerSearch('');
+    if (draft.rest_until) skipRest();
+  };
+
+  const onDragStart = (ev: DragStartEvent) => { setDragging(String(ev.active.id)); navigator.vibrate?.(15); };
+  const onDragEnd = (ev: DragEndEvent) => {
+    setDragging(null);
+    dragEnded.current = Date.now();
+    const over = ev.over;
+    if (!over || ev.active.id === over.id) return;
+    setDraft(d => {
+      const from = d.entries.findIndex(x => x.key === ev.active.id);
+      const to = d.entries.findIndex(x => x.key === over.id);
+      return from < 0 || to < 0 ? d : { ...d, entries: moveTo(d.entries, from, to) };
+    });
+  };
+
   const discard = () => { localStorage.removeItem(DRAFT); if (draft.rest_until) restOnHub(null); onClose(); };
   const head = analysisHeadline(result);
+  const dragged = draft.entries.find(e => e.key === dragging);
 
   return (
     <div className="space-y-3">
@@ -176,13 +236,39 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
         <StartFrom onStart={d => setDraft({ ...d, id: draft.id })} />
       )}
 
-      <div className="grid gap-3 xl:grid-cols-2 items-start">
-      {draft.entries.map(e => (
-        <EntryCard key={e.key} e={e} update={f => update(e.key, f)} toggleDone={i => toggleDone(e, i)}
-          finishExercise={() => { update(e.key, x => ({ ...x, open: false })); setPickerSearch(''); if (draft.rest_until) skipRest(); }}
-          remove={() => setDraft(d => ({ ...d, entries: d.entries.filter(x => x.key !== e.key) }))} />
-      ))}
-      </div>
+      {draft.entries.length > 1 && (
+        <p className="text-[11px] text-neutral-500 px-1">Hold an exercise’s name to move it. Link two exercises to make a superset.</p>
+      )}
+
+      <DndContext sensors={sensors} collisionDetection={closestCenter} modifiers={[verticalOnly]}
+        onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => { setDragging(null); dragEnded.current = Date.now(); }}>
+        <SortableContext items={draft.entries.map(e => e.key)} strategy={verticalListSortingStrategy}>
+          <div className="flex flex-col">
+            {draft.entries.map((e, i) => (
+              <div key={e.key}>
+                <Sortable id={e.key}>
+                  {handle => (
+                    <EntryCard e={e} handle={handle} update={f => update(e.key, f)} toggleDone={j => toggleDone(e, j)}
+                      inSuperset={!!e.superset_next || !!draft.entries[i - 1]?.superset_next}
+                      onToggleOpen={() => { if (Date.now() - dragEnded.current > 250) update(e.key, x => ({ ...x, open: !x.open })); }}
+                      finishExercise={e.superset_next ? null : () => finishExercise(e.key)}
+                      remove={() => setDraft(d => ({ ...d, entries: removeAt(d.entries, d.entries.findIndex(x => x.key === e.key)) }))} />
+                  )}
+                </Sortable>
+                {i < draft.entries.length - 1 && (
+                  <SupersetLink linked={!!e.superset_next} hidden={!!dragging} names={[e.name, draft.entries[i + 1].name]}
+                    onToggle={() => update(e.key, x => ({ ...x, superset_next: !x.superset_next }))} />
+                )}
+              </div>
+            ))}
+          </div>
+        </SortableContext>
+        <DragOverlay>
+          {dragged ? (
+            <div className={`${card} shadow-2xl ring-1 ring-blue-500/50 text-sm font-medium text-neutral-100`}>{dragged.name}</div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
 
       <button type="button" onClick={() => setPicking(true)}
         className="w-full min-h-14 rounded-2xl border border-dashed border-neutral-700 text-sm text-neutral-300 hover:bg-neutral-900/60 flex items-center justify-center gap-2">
@@ -238,9 +324,35 @@ export function WorkoutLogger({ onClose }: { onClose: () => void }) {
   );
 }
 
-function EntryCard({ e, update, remove, toggleDone, finishExercise }: {
-  e: DraftEntry; update: (f: (e: DraftEntry) => DraftEntry) => void; remove: () => void;
-  toggleDone: (i: number) => void; finishExercise: () => void;
+/** What a card spreads on the part you hold to drag it. */
+type Handle = { listeners?: object; attributes: object };
+
+function Sortable({ id, children }: { id: string; children: (h: Handle) => ReactNode }) {
+  const { setNodeRef, transform, transition, isDragging, listeners, attributes } = useSortable({ id });
+  const style: CSSProperties = { transform: CSS.Translate.toString(transform), transition, opacity: isDragging ? 0.35 : undefined };
+  return <div ref={setNodeRef} style={style}>{children({ listeners, attributes })}</div>;
+}
+
+/** The gap between two exercises: tap to make (or undo) a superset; linked ones are joined by a line. */
+function SupersetLink({ linked, hidden, names, onToggle }: { linked: boolean; hidden: boolean; names: [string, string]; onToggle: () => void }) {
+  return (
+    <div className={`relative h-9 flex items-center justify-center ${hidden ? 'invisible' : ''}`}>
+      {linked && <span aria-hidden className="absolute left-6 -top-1 -bottom-1 w-1 rounded-full bg-violet-500/70" />}
+      <button type="button" onClick={onToggle} aria-pressed={linked}
+        aria-label={linked ? `Undo the superset of ${names[0]} and ${names[1]}` : `Superset ${names[0]} with ${names[1]}`}
+        className={`min-h-8 px-3 rounded-full text-[11px] inline-flex items-center gap-1.5 ${linked
+          ? 'bg-violet-500/15 text-violet-200 hover:bg-violet-500/25' : 'text-neutral-600 hover:text-neutral-300 hover:bg-neutral-900'}`}>
+        <Link2 size={13} /> {linked ? 'Superset' : 'Link as superset'}
+      </button>
+    </div>
+  );
+}
+
+function EntryCard({ e, handle, update, remove, toggleDone, onToggleOpen, finishExercise, inSuperset }: {
+  e: DraftEntry; handle: Handle; update: (f: (e: DraftEntry) => DraftEntry) => void; remove: () => void;
+  toggleDone: (i: number) => void; onToggleOpen: () => void;
+  /** null: this exercise leads into the next one of a superset, which has the button. */
+  finishExercise: (() => void) | null; inSuperset: boolean;
 }) {
   const units = useUnits();
   const numIn = 'w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-2 text-sm text-center text-neutral-100 placeholder:text-neutral-600 focus:outline-none focus:border-neutral-600';
@@ -250,10 +362,17 @@ function EntryCard({ e, update, remove, toggleDone, finishExercise }: {
   const done = e.sets.filter(s => s.reps && !s.warmup).length;
   // Working sets are numbered 1, 2, 3…; warm-ups show W and don't take a number.
   const setLabel = (i: number) => (e.sets[i].warmup ? 'W' : String(e.sets.slice(0, i + 1).filter(s => !s.warmup).length));
+  const setSet = (i: number, p: Partial<DraftSet>) => update(x => ({ ...x, sets: x.sets.map((y, j) => (j === i ? { ...y, ...p } : y)) }));
+  const setDrop = (i: number, k: number, p: { weight?: number | null; reps?: number | null }) =>
+    update(x => ({ ...x, sets: x.sets.map((y, j) => (j === i ? { ...y, drops: (y.drops ?? []).map((d, m) => (m === k ? { ...d, ...p } : d)) } : y)) }));
+  const lastIdx = e.sets.length - 1;
+  const canDrop = lastIdx >= 0 && !e.sets[lastIdx].warmup;
   return (
-    <section className={card}>
+    <section className={`${card} ${inSuperset ? 'border-violet-500/40' : ''}`}>
       <div className="flex items-center gap-2">
-        <button type="button" onClick={() => update(x => ({ ...x, open: !x.open }))} className="flex-1 min-w-0 text-left flex items-center gap-2" aria-expanded={e.open}>
+        <button type="button" onClick={onToggleOpen} aria-expanded={e.open} {...handle.attributes} {...handle.listeners}
+          aria-roledescription="exercise; hold to move"
+          className="flex-1 min-w-0 text-left flex items-center gap-2 select-none touch-manipulation [-webkit-touch-callout:none]">
           <span className="text-sm font-medium text-neutral-100 truncate">{e.name}</span>
           {!e.open && <span className="text-xs text-neutral-500 shrink-0">{e.kind === 'cardio' ? (e.distance ? `${e.distance} ${units.distance}` : '') : e.kind === 'sport' ? (e.minutes ? `${e.minutes} min` : '') : `${done} set${done === 1 ? '' : 's'}`}</span>}
           {e.open ? <ChevronUp size={16} className="text-neutral-500 shrink-0" /> : <ChevronDown size={16} className="text-neutral-500 shrink-0" />}
@@ -288,38 +407,61 @@ function EntryCard({ e, update, remove, toggleDone, finishExercise }: {
               </div>
               <div className="space-y-1.5">
                 {e.sets.map((s, i) => (
-                  <div key={i} className="grid grid-cols-[2rem_1fr_1fr_2.75rem] gap-2 items-center">
-                    <button type="button" aria-pressed={!!s.warmup}
-                      aria-label={s.warmup ? `Warm-up set; make it a working set` : `Set ${setLabel(i)}; make it a warm-up`}
-                      onClick={() => update(x => ({ ...x, sets: x.sets.map((y, j) => (j === i ? { ...y, warmup: !y.warmup } : y)) }))}
-                      className={`h-11 rounded-lg text-xs tabular-nums ${s.warmup ? 'bg-amber-500/20 text-amber-300 font-semibold' : 'text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300'}`}>
-                      {setLabel(i)}
-                    </button>
-                    <NumberField value={s.weight} min={0} max={2000} className={numIn} ariaLabel={`Set ${i + 1} weight`}
-                      placeholder={lastWeight(e, i, units)?.toString() ?? (lastSet(e, i) ? 'BW' : undefined)}
-                      onChange={v => update(x => ({ ...x, sets: x.sets.map((y, j) => (j === i ? { ...y, weight: v } : y)) }))} />
-                    <NumberField value={s.reps} min={0} max={1000} integer className={numIn} ariaLabel={`Set ${i + 1} reps`}
-                      placeholder={lastSet(e, i)?.reps?.toString()}
-                      onChange={v => update(x => ({ ...x, sets: x.sets.map((y, j) => (j === i ? { ...y, reps: v } : y)) }))} />
-                    <button type="button" aria-label={s.done ? `Set ${i + 1} done` : `Mark set ${i + 1} done`} aria-pressed={s.done}
-                      onClick={() => toggleDone(i)}
-                      className={`size-11 rounded-lg flex items-center justify-center ${s.done ? 'bg-emerald-500 text-neutral-950' : 'bg-neutral-800 text-neutral-500 hover:bg-neutral-700'}`}>
-                      <Check size={18} strokeWidth={3} />
-                    </button>
+                  <div key={i} className="space-y-1.5">
+                    <div className="grid grid-cols-[2rem_1fr_1fr_2.75rem] gap-2 items-center">
+                      <button type="button" aria-pressed={!!s.warmup}
+                        aria-label={s.warmup ? `Warm-up set; make it a working set` : `Set ${setLabel(i)}; make it a warm-up`}
+                        onClick={() => setSet(i, s.warmup ? { warmup: false } : { warmup: true, drops: undefined })}
+                        className={`h-11 rounded-lg text-xs tabular-nums ${s.warmup ? 'bg-amber-500/20 text-amber-300 font-semibold' : 'text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300'}`}>
+                        {setLabel(i)}
+                      </button>
+                      <NumberField value={s.weight} min={0} max={2000} className={numIn} ariaLabel={`Set ${i + 1} weight`}
+                        placeholder={weightHint(lastSet(e, i), units)} onChange={v => setSet(i, { weight: v })} />
+                      <NumberField value={s.reps} min={0} max={1000} integer className={numIn} ariaLabel={`Set ${i + 1} reps`}
+                        placeholder={lastSet(e, i)?.reps?.toString()} onChange={v => setSet(i, { reps: v })} />
+                      <button type="button" aria-label={s.done ? `Set ${i + 1} done` : `Mark set ${i + 1} done`} aria-pressed={s.done}
+                        onClick={() => toggleDone(i)}
+                        className={`size-11 rounded-lg flex items-center justify-center ${s.done ? 'bg-emerald-500 text-neutral-950' : 'bg-neutral-800 text-neutral-500 hover:bg-neutral-700'}`}>
+                        <Check size={18} strokeWidth={3} />
+                      </button>
+                    </div>
+                    {(s.drops ?? []).map((d, k) => (
+                      <div key={k} className="grid grid-cols-[2rem_1fr_1fr_2.75rem] gap-2 items-center">
+                        <span className="text-center text-xs text-violet-300" aria-hidden>↓</span>
+                        <NumberField value={d.weight} min={0} max={2000} className={numIn} ariaLabel={`Set ${i + 1} drop ${k + 1} weight`}
+                          placeholder={weightHint(lastDrop(e, i, k), units)} onChange={v => setDrop(i, k, { weight: v })} />
+                        <NumberField value={d.reps} min={0} max={1000} integer className={numIn} ariaLabel={`Set ${i + 1} drop ${k + 1} reps`}
+                          placeholder={lastDrop(e, i, k)?.reps?.toString()} onChange={v => setDrop(i, k, { reps: v })} />
+                        <button type="button" aria-label={`Remove drop ${k + 1} of set ${i + 1}`}
+                          onClick={() => setSet(i, { drops: (s.drops ?? []).filter((_, m) => m !== k) })}
+                          className="size-11 rounded-lg text-neutral-500 hover:text-red-300 hover:bg-neutral-800 flex items-center justify-center"><X size={14} /></button>
+                      </div>
+                    ))}
                   </div>
                 ))}
               </div>
               <div className="mt-2 flex gap-2">
                 <button type="button" className="flex-1 min-h-10 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs text-neutral-200 flex items-center justify-center gap-1"
-                  onClick={() => update(x => ({ ...x, sets: [...x.sets, { ...(x.sets[x.sets.length - 1] ?? { weight: null, reps: null }), done: false, warmup: false }] }))}>
+                  onClick={() => update(x => {
+                    const prev = x.sets[x.sets.length - 1];
+                    return { ...x, sets: [...x.sets, { weight: prev?.weight ?? null, reps: prev?.reps ?? null, done: false, warmup: false }] };
+                  })}>
                   <Plus size={14} /> Add set
+                </button>
+                <button type="button" disabled={!canDrop}
+                  className="flex-1 min-h-10 rounded-lg bg-neutral-800 hover:bg-neutral-700 disabled:opacity-40 text-xs text-neutral-200 flex items-center justify-center gap-1"
+                  onClick={() => setSet(lastIdx, { drops: [...(e.sets[lastIdx].drops ?? []), { weight: null, reps: null }] })}>
+                  <Plus size={14} /> Drop set
                 </button>
                 {e.sets.length > 1 && (
                   <button type="button" className="min-h-10 px-3 rounded-lg text-xs text-neutral-500 hover:text-neutral-300 hover:bg-neutral-800"
                     onClick={() => update(x => ({ ...x, sets: x.sets.slice(0, -1) }))}>Remove last</button>
                 )}
               </div>
-              <p className="mt-1.5 text-[11px] text-neutral-500">Tap a set number to mark it a warm-up (W): it’s logged but doesn’t count towards records or muscles.</p>
+              <p className="mt-1.5 text-[11px] text-neutral-500">
+                Tap a set number to mark it a warm-up (W): it’s logged but doesn’t count towards records or muscles.
+                Drop set adds a lighter part (↓) to the last set, ticked with it; together they count as one set.
+              </p>
             </div>
           )}
           <div>
@@ -337,10 +479,14 @@ function EntryCard({ e, update, remove, toggleDone, finishExercise }: {
               ))}
             </div>
           </div>
-          <button type="button" onClick={finishExercise}
-            className="w-full min-h-10 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-medium text-neutral-200 flex items-center justify-center gap-1.5">
-            <Check size={14} strokeWidth={3} /> Finish exercise
-          </button>
+          {finishExercise ? (
+            <button type="button" onClick={finishExercise}
+              className="w-full min-h-10 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-medium text-neutral-200 flex items-center justify-center gap-1.5">
+              <Check size={14} strokeWidth={3} /> {inSuperset ? 'Finish superset' : 'Finish exercise'}
+            </button>
+          ) : (
+            <p className="text-[11px] text-violet-300/80">Superset: go straight to the next exercise. The rest timer starts after its set.</p>
+          )}
         </div>
       )}
     </section>

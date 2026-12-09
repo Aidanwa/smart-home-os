@@ -559,7 +559,8 @@ class HealthWorkout(Base):
 
 class HealthWorkoutEntry(Base):
     """One exercise in a workout. effort: 1-10 for the exercise as a whole. Cardio has distance and
-    duration (pace is worked out from them); strength has HealthSet rows."""
+    duration (pace is worked out from them); strength has HealthSet rows. superset_next: done as a
+    superset with the entry after it (position + 1)."""
     __tablename__ = "health_workout_entries"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -570,11 +571,13 @@ class HealthWorkoutEntry(Base):
     distance_m: Mapped[float | None] = mapped_column(Double)
     duration_s: Mapped[int | None] = mapped_column(Integer)
     notes: Mapped[str | None] = mapped_column(Text)
+    superset_next: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
 
 class HealthSet(Base):
     """One set of a strength exercise. A warm-up set is kept for the log but left out of stats,
-    records and muscle counts."""
+    records and muscle counts. is_drop: a drop continuing the set before it (lighter weight, no
+    rest); the set and its drops count as one set, and drops add only to volume."""
     __tablename__ = "health_sets"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
@@ -584,6 +587,7 @@ class HealthSet(Base):
     weight_kg: Mapped[float | None] = mapped_column(Double)
     effort: Mapped[int | None] = mapped_column(SmallInteger)
     warmup: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
+    is_drop: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false(), nullable=False)
 
 
 class HealthJournal(Base):

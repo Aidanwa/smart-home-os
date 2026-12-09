@@ -434,7 +434,7 @@ def calendar_tools() -> List[Dict[str, Any]]:
 
 
 def health_tools() -> List[Dict[str, Any]]:
-    from tools.health_api import WORKOUT_FORMAT
+    from tools.health_api import MUSCLE_KEYS, WORKOUT_FORMAT
     metrics = ["weight", "steps", "caffeine", "alcohol", "water", "creatine", "protein_intake", "mood", "energy", "stress", "screen_time",
                "sleep", "rest_day"]
     tools = [
@@ -493,6 +493,28 @@ def health_tools() -> List[Dict[str, Any]]:
             },
         },
     ]
+    tools.append({
+        "name": "health_exercise_save",
+        "description": "Add an exercise to the user's list, or change one (name, kind, category, equipment, muscles). "
+                       "Can't delete or hide. Muscle keys: " + MUSCLE_KEYS + ". A muscle with heads in brackets means all of "
+                       "them; name a head only when the movement favours it. Say what you saved.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "exercise": {"type": ["string", "null"], "description": "The existing exercise to change; null adds a new one."},
+                "name": {"type": ["string", "null"], "description": "New exercise's name, or a new name for the existing one."},
+                "kind": {"type": ["string", "null"], "enum": ["strength", "cardio", "sport", None]},
+                "category": {"type": ["string", "null"], "enum": ["push", "pull", "legs", "core", "full_body", None],
+                             "description": "Strength only."},
+                "equipment": {"type": ["string", "null"], "enum": ["barbell", "dumbbell", "machine", "cable", "bodyweight",
+                                                                    "kettlebell", "band", "other", None]},
+                "main": {"type": ["array", "null"], "items": {"type": "string"}, "description": "Muscles it mainly works (replaces the list)."},
+                "helps": {"type": ["array", "null"], "items": {"type": "string"}, "description": "Muscles that assist (replaces the list)."},
+            },
+            "required": ["exercise", "name", "kind", "category", "equipment", "main", "helps"],
+            "additionalProperties": False,
+        },
+    })
     tools.insert(1, {
         "name": "health_exercise",
         "description": "One exercise's recent sessions (sets, weights, e1RM, volume; pace and distance for cardio; time for sports), the "

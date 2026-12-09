@@ -293,6 +293,7 @@ async def write_drinks(body: DrinksIn, caller: Caller = Depends(app_only), db: A
 class TemplateExerciseIn(BaseModel):
     exercise_id: uuid.UUID
     sets: int | None = Field(None, ge=0, le=20)
+    superset_next: bool = False
 
 
 class TemplateIn(BaseModel):
@@ -696,11 +697,13 @@ async def _name_free(db: AsyncSession, user_id: uuid.UUID, name: str, skip: uuid
 
 
 @router.post("/exercises", status_code=201)
-async def add_exercise(body: ExerciseIn, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+async def add_exercise(body: ExerciseIn, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+    """Also the assistant (health_exercise_save), which can't add a hidden one."""
     await _exercises(db, caller.id)
     name = body.name.strip()
     await _name_free(db, caller.id, name)
-    e = HealthExercise(user_id=caller.id, **{**body.model_dump(), "name": name})
+    e = HealthExercise(user_id=caller.id, **{**body.model_dump(), "name": name,
+                                             **({"hidden": False} if caller.via == "assistant" else {})})
     db.add(e)
     await db.commit()
     return _exercise_out(e)
@@ -714,11 +717,12 @@ async def _own_exercise(db: AsyncSession, caller: Caller, exercise_id: uuid.UUID
 
 
 @router.put("/exercises/{exercise_id}")
-async def edit_exercise(exercise_id: uuid.UUID, body: ExerciseIn, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+async def edit_exercise(exercise_id: uuid.UUID, body: ExerciseIn, caller: Caller = Depends(reader), db: AsyncSession = Depends(get_db)):
+    """Also the assistant (health_exercise_save), which can't hide or unhide one."""
     e = await _own_exercise(db, caller, exercise_id)
     name = body.name.strip()
     await _name_free(db, caller.id, name, skip=e.id)
-    for k, v in {**body.model_dump(), "name": name}.items():
+    for k, v in {**body.model_dump(), "name": name, **({"hidden": e.hidden} if caller.via == "assistant" else {})}.items():
         setattr(e, k, v)
     await db.commit()
     return _exercise_out(e)
@@ -754,6 +758,8 @@ class SetIn(BaseModel):
     weight_kg: float | None = Field(None, ge=0, le=1000)
     effort: int | None = Field(None, ge=1, le=10)
     warmup: bool = False  # kept in the log, left out of stats, records and muscle counts
+    # A drop continuing the set before it: the set and its drops count as one set (drops add to volume only).
+    drop: bool = False
 
 
 class SchemeIn(BaseModel):
@@ -776,6 +782,7 @@ class EntryIn(BaseModel):
     scheme: SchemeIn | None = None
     distance_m: float | None = Field(None, ge=0, le=1_000_000)
     duration_s: int | None = Field(None, ge=0, le=86_400)
+    superset_next: bool = False  # done as a superset with the next exercise
     notes: str | None = Field(None, max_length=1000)
 
     @field_validator("new_primary", "new_secondary")
@@ -841,13 +848,15 @@ async def _fill_workout(db: AsyncSession, caller: Caller, w: HealthWorkout, body
             raise HTTPException(422, f"{ex.name}: give how long it lasted (duration_s).")
         row = HealthWorkoutEntry(workout_id=w.id, exercise_id=ex.id, position=pos, effort=entry.effort,
                                  distance_m=None if ex.kind == "sport" else entry.distance_m,
-                                 duration_s=entry.duration_s, notes=entry.notes)
+                                 duration_s=entry.duration_s, notes=entry.notes,
+                                 superset_next=entry.superset_next and pos < len(body.entries) - 1)
         db.add(row)
         await db.flush()
         sets = entry.sets or ([SetIn(reps=entry.scheme.reps, weight_kg=entry.scheme.weight_kg)] * entry.scheme.sets
                               if entry.scheme else [])
+        # A drop needs a set before it to continue; a leading one is saved as an ordinary set.
         db.add_all([HealthSet(entry_id=row.id, position=i, reps=s.reps, weight_kg=s.weight_kg, effort=s.effort,
-                              warmup=s.warmup)
+                              warmup=s.warmup and not (s.drop and i > 0), is_drop=s.drop and i > 0)
                     for i, s in enumerate(sets)])
 
 
@@ -865,7 +874,7 @@ async def _workouts_out(db: AsyncSession, workouts: list[HealthWorkout], caller:
     by_entry: dict[uuid.UUID, list] = {}
     for s in sets:
         by_entry.setdefault(s.entry_id, []).append({"reps": s.reps, "weight_kg": s.weight_kg, "effort": s.effort,
-                                                    "warmup": s.warmup})
+                                                    "warmup": s.warmup, "drop": s.is_drop})
     by_workout: dict[uuid.UUID, list] = {}
     for e, ex in entries:
         pace = round(e.duration_s / (e.distance_m / 1000), 1) if e.distance_m and e.duration_s else None
@@ -873,6 +882,7 @@ async def _workouts_out(db: AsyncSession, workouts: list[HealthWorkout], caller:
             "id": str(e.id), "exercise_id": str(ex.id), "exercise": ex.name, "kind": ex.kind, "category": ex.category,
             "primary_muscles": ex.primary_muscles, "secondary_muscles": ex.secondary_muscles, "effort": e.effort, "sets": by_entry.get(e.id, []),
             "distance_m": e.distance_m, "duration_s": e.duration_s, "pace_s_per_km": pace, "notes": None if private else e.notes,
+            "superset_next": e.superset_next,
         })
     return [{"id": str(w.id), "started_at": _iso(w.started_at), "ended_at": _iso(w.ended_at),
              "date": w.local_date.isoformat(), "notes": None if private else w.notes, "source": w.source,
@@ -1115,11 +1125,22 @@ async def summary(request: Request, caller: Caller = Depends(reader), db: AsyncS
         items = []
         for e in w["entries"]:
             part = {"exercise": e["exercise"], "category": e["category"]}
-            work = [s for s in e["sets"] if not s.get("warmup")]
+            # Working sets; a set's drops ride along as extra [reps, kg] pairs after it.
+            work = []
+            for s in e["sets"]:
+                if s.get("warmup"):
+                    continue
+                if s.get("drop") and work:
+                    work[-1].append([s["reps"], s["weight_kg"]])
+                else:
+                    work.append([[s["reps"], s["weight_kg"]]])
             if work:
-                part["sets"] = [[s["reps"], s["weight_kg"]] for s in work]
-            if len(work) < len(e["sets"]):
-                part["warmup_sets"] = len(e["sets"]) - len(work)
+                part["sets"] = [x[0] if len(x) == 1 else x for x in work]
+            warm = sum(1 for s in e["sets"] if s.get("warmup"))
+            if warm:
+                part["warmup_sets"] = warm
+            if e.get("superset_next"):
+                part["superset_with_next"] = True
             for k in ("effort", "distance_m", "duration_s", "pace_s_per_km"):
                 if e[k] is not None:
                     part[k] = e[k]

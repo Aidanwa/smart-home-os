@@ -25,17 +25,20 @@ def stats(kind: str, sets: list[dict], distance_m: float | None, duration_s: int
         pace = duration_s / (distance_m / 1000) if distance_m and duration_s else None
         return {"distance_m": distance_m, "duration_s": duration_s, "pace_s_per_km": round(pace, 1) if pace else None}
     warmups = sum(1 for s in sets if s.get("warmup"))
-    sets = [s for s in sets if not s.get("warmup")]  # warm-ups never count towards stats or records
+    work = [s for s in sets if not s.get("warmup")]  # warm-ups never count towards stats or records
+    drops = [s for s in work if s.get("drop")]
+    sets = [s for s in work if not s.get("drop")]  # a set and its drops are one set; drops add only to volume
     weights = [s["weight_kg"] for s in sets if s.get("weight_kg")]
     reps = [s["reps"] or 0 for s in sets]
     e1rms = [e for e in (_e1rm(s.get("weight_kg"), s.get("reps")) for s in sets) if e]
     return {
         "sets": len(sets),
         "warmup_sets": warmups,
+        "drop_sets": len(drops),
         "reps": sum(reps),
         "top_weight_kg": max(weights) if weights else None,
         "best_set_reps": max(reps) if reps else None,
-        "volume_kg": round(sum((s.get("weight_kg") or 0) * (s.get("reps") or 0) for s in sets), 1),
+        "volume_kg": round(sum((s.get("weight_kg") or 0) * (s.get("reps") or 0) for s in work), 1),
         "e1rm_kg": round(max(e1rms), 1) if e1rms else None,
     }
 
@@ -93,7 +96,7 @@ async def _sets(db: AsyncSession, entry_ids: list) -> dict:
         return out
     for s in (await db.scalars(select(HealthSet).where(HealthSet.entry_id.in_(entry_ids)).order_by(HealthSet.position))).all():
         out.setdefault(s.entry_id, []).append({"reps": s.reps, "weight_kg": s.weight_kg, "effort": s.effort,
-                                               "warmup": s.warmup})
+                                               "warmup": s.warmup, "drop": s.is_drop})
     return out
 
 

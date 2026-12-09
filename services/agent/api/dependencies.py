@@ -103,6 +103,7 @@ TOOL_REGISTRY = {
     "health_log": health_tools.health_log,
     "health_workout": health_tools.health_workout,
     "health_exercise": health_tools.health_exercise,
+    "health_exercise_save": health_tools.health_exercise_save,
 
     # calendar (offered only if the user turned on calendar access; see tools/calendar_api.py)
     "cal_list": calendar_tools.cal_list,
@@ -123,7 +124,7 @@ TOOL_REGISTRY = {
 # They mustn't record health data either (nobody said it happened); health_get stays, for recaps.
 # The calendar and to-do list are read-only there too (cal_list and todo_list stay, for briefings).
 ROUTINE_RUN_EXCLUDED_TOOLS = frozenset({"update_memory", "rt_save", "rt_enable", "rt_run", "rt_delete", "rt_format", "rt_list",
-                                        "health_log", "health_workout",
+                                        "health_log", "health_workout", "health_exercise_save",
                                         "cal_add", "cal_update", "cal_delete", "cal_birthday",
                                         "todo_add", "todo_done", "todo_update"})
 ROUTINE_RUN_NOTE = (

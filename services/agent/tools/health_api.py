@@ -203,11 +203,11 @@ class HealthTools:
         ui = (res.json().get("ui_settings") or {}) if res.status_code == 200 else {}
         return {"weight": ui.get("weight_unit") or "lb", "distance": ui.get("distance_unit") or "mi"}
 
-    async def health_exercise(self, user_id: str, name: str, sessions: int | None = None, **kwargs):
-        """Tool: one exercise's recent sessions and the user's records for it."""
+    async def _find_exercise(self, user_id, name: str) -> tuple[dict | None, dict | None]:
+        """(the one exercise matching name, None) or (None, an error listing the candidates)."""
         res = await self._call(user_id, "GET", "/api/health/exercises", params={"include_hidden": "true"})
         if res.status_code != 200:
-            return self._error(res)
+            return None, self._error(res)
         mine = res.json()
         q = " ".join((name or "").lower().split())
         found = [e for e in mine if e["name"].lower() == q]
@@ -216,9 +216,47 @@ class HealthTools:
             found = [e for e in mine if words and all(w in e["name"].lower() for w in words)]
         if len(found) != 1:
             names = [e["name"] for e in (found or [e for e in mine if not e["hidden"]])]
-            return {"status": "error", "message": "Several exercises match; which one?" if found else "No exercise by that name.",
-                    "exercises": names}
-        ex = found[0]
+            return None, {"status": "error", "message": "Several exercises match; which one?" if found else "No exercise by that name.",
+                          "exercises": names}
+        return found[0], None
+
+    async def health_exercise_save(self, user_id: str, exercise: str | None = None, name: str | None = None,
+                                   kind: str | None = None, category: str | None = None, equipment: str | None = None,
+                                   main: list | None = None, helps: list | None = None, **kwargs):
+        """Tool: add an exercise to the user's list (exercise null) or change one (only the fields given)."""
+        if exercise:
+            ex, err = await self._find_exercise(user_id, exercise)
+            if err:
+                return err
+            body = {k: ex[k] for k in ("name", "kind", "category", "equipment", "primary_muscles", "secondary_muscles", "hidden")}
+        else:
+            if not name or not kind:
+                return {"status": "error", "message": "A new exercise needs a name and a kind."}
+            body = {"name": name, "kind": kind, "category": None, "equipment": None, "primary_muscles": [], "secondary_muscles": []}
+        for k, v in (("name", name), ("kind", kind), ("category", category), ("equipment", equipment),
+                     ("primary_muscles", main), ("secondary_muscles", helps)):
+            if v is not None:
+                body[k] = [str(m) for m in v] if isinstance(v, list) else v
+        if body["kind"] != "strength":
+            body["category"] = body["kind"]
+            body["primary_muscles"], body["secondary_muscles"] = [], []
+        elif body["category"] in (None, "cardio", "sport"):
+            return {"status": "error", "message": "A strength exercise needs a category: push, pull, legs, core or full_body."}
+        body["secondary_muscles"] = [m for m in body["secondary_muscles"] if m not in body["primary_muscles"]]
+        res = await (self._call(user_id, "PUT", f"/api/health/exercises/{ex['id']}", json=body) if exercise
+                     else self._call(user_id, "POST", "/api/health/exercises", json=body))
+        if res.status_code not in (200, 201):
+            return self._error(res)
+        out = res.json()
+        return {"status": "success", "saved": "changed" if exercise else "added", "exercise": out["name"],
+                "kind": out["kind"], "category": out["category"], "equipment": out["equipment"],
+                "main": out["primary_muscles"], "helps": out["secondary_muscles"]}
+
+    async def health_exercise(self, user_id: str, name: str, sessions: int | None = None, **kwargs):
+        """Tool: one exercise's recent sessions and the user's records for it."""
+        ex, err = await self._find_exercise(user_id, name)
+        if err:
+            return err
         res = await self._call(user_id, "GET", f"/api/health/exercises/{ex['id']}/history",
                                params={"limit": max(1, min(sessions or 10, 50))})
         if res.status_code != 200:
@@ -227,9 +265,16 @@ class HealthTools:
         out = []
         for h in hist:
             row = {"date": h["date"], **{k: v for k, v in h["stats"].items() if v is not None}}
-            work = [s for s in h["sets"] if not s.get("warmup")]  # warm-ups aren't in the stats either
+            work = []  # warm-ups aren't in the stats either; a set's drops follow it in the same list
+            for s in h["sets"]:
+                if s.get("warmup"):
+                    continue
+                if s.get("drop") and work:
+                    work[-1].append([s["reps"], s["weight_kg"]])
+                else:
+                    work.append([[s["reps"], s["weight_kg"]]])
             if work:
-                row["sets_reps_kg"] = [[s["reps"], s["weight_kg"]] for s in work]
+                row["sets_reps_kg"] = [x[0] if len(x) == 1 else x for x in work]
             if h.get("effort") is not None:
                 row["effort"] = h["effort"]
             out.append(row)

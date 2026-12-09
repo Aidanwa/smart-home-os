@@ -28,7 +28,8 @@ samples.csv    Every reading: weight and body composition, steps, sleep, caffein
 weighins.csv   The scale's weigh-ins that are yours (weight in kg, impedance in ohms).
 exercises.csv  Your exercise list.
 workouts.csv   One row per workout.
-sets.csv       One row per set (strength) or per exercise (cardio), linked by workout_id; warmup = yes for warm-ups.
+sets.csv       One row per set (strength) or per exercise (cardio), linked by workout_id; warmup = yes for warm-ups,
+               drop = yes for a drop continuing the set above, superset_next = yes when done with the next exercise.
                Weights in kg, distances in metres, times in seconds.
 journal/       One text file per day.
 photos/        Your progress photos, named by date and angle.
@@ -109,13 +110,15 @@ def _files(b: Bundle, now: datetime) -> Iterator[tuple[str, bytes | None, object
         for pos, (e, name, kind, sets) in enumerate(entries, 1):
             base = [str(w.id), w.local_date.isoformat(), pos, name, kind]
             tail = [e.effort or "", e.distance_m or "", e.duration_s or "", e.notes or ""]
+            link = "yes" if e.superset_next else ""
             if sets:
                 rows += [base + [i, s.reps if s.reps is not None else "", s.weight_kg if s.weight_kg is not None else "",
-                                 s.effort or ""] + tail + ["yes" if s.warmup else ""] for i, s in enumerate(sets, 1)]
+                                 s.effort or ""] + tail + ["yes" if s.warmup else "", "yes" if s.is_drop else "", link]
+                         for i, s in enumerate(sets, 1)]
             else:
-                rows.append(base + ["", "", "", ""] + tail + [""])
+                rows.append(base + ["", "", "", ""] + tail + ["", "", link])
     yield "sets.csv", _csv(["workout_id", "local_date", "exercise_number", "exercise", "kind", "set", "reps", "weight_kg",
-                            "set_effort", "exercise_effort", "distance_m", "duration_s", "exercise_notes", "warmup"], rows), None
+                            "set_effort", "exercise_effort", "distance_m", "duration_s", "exercise_notes", "warmup", "drop", "superset_next"], rows), None
     for j in b.journal:
         yield f"journal/{j.local_date.isoformat()}.txt", decrypt_text(j.body_enc).encode("utf-8"), None
     seen: set[str] = set()

@@ -120,7 +120,7 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
   const weekKeys = [...new Set(days.map(monday))];
   const perWeek: Point[] = weekKeys.map(k => ({ date: k, value: workouts.filter(w => monday(w.date) === k).length }));
   const byCat = new Map<string, number>();
-  for (const w of workouts) for (const e of w.entries) if (e.kind === 'strength') byCat.set(e.category ?? 'other', (byCat.get(e.category ?? 'other') ?? 0) + e.sets.filter(s => !s.warmup).length);
+  for (const w of workouts) for (const e of w.entries) if (e.kind === 'strength') byCat.set(e.category ?? 'other', (byCat.get(e.category ?? 'other') ?? 0) + e.sets.filter(s => !s.warmup && !s.drop).length);
   const catMax = Math.max(1, ...byCat.values());
   const caffTotal = days.reduce((a, x) => a + (d[x]?.caffeine ?? 0), 0);
   const alcTotal = days.reduce((a, x) => a + (d[x]?.alcohol ?? 0), 0);

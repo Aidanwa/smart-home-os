@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { ArrowDown, ArrowUp, Bookmark, Pencil, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bookmark, Link2, Pencil, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { NumberField } from '../routines/NumberField';
-import { useUnits } from '../../lib/units';
 import {
   card, dayLabel, fieldInput, getJSON, primaryBtn, quietBtn, sectionTitle, send,
   type Exercise, type Workout, type WorkoutTemplate,
 } from './api';
 import { ExercisePicker } from './WorkoutLogger';
-import { draftFromTemplate, draftFromWorkout, type Draft } from './workoutDraft';
+import { draftFromTemplate, draftFromWorkout, moveTo, removeAt, type Draft } from './workoutDraft';
 
 const TEMPLATES = '/api/health/templates';
 
@@ -45,7 +44,6 @@ const names = (t: WorkoutTemplate, exercises: Exercise[]) =>
 
 /** The logger's empty state: start from a saved workout or repeat a recent one. */
 export function StartFrom({ onStart }: { onStart: (d: Draft) => void }) {
-  const units = useUnits();
   const { templates, exercises } = useSaved(true);
   const [recent, setRecent] = useState<Workout[] | null>(null);
   useEffect(() => {
@@ -85,7 +83,7 @@ export function StartFrom({ onStart }: { onStart: (d: Draft) => void }) {
           <ul className="mt-2 -mx-2">
             {recent.map(w => (
               <li key={w.id}>
-                <button type="button" onClick={() => onStart(draftFromWorkout(w, units))}
+                <button type="button" onClick={() => onStart(draftFromWorkout(w))}
                   className="w-full text-left px-2 py-2.5 rounded-lg hover:bg-neutral-800/60 flex items-center gap-3">
                   <RotateCcw size={16} className="text-neutral-400 shrink-0" />
                   <span className="min-w-0">
@@ -207,11 +205,7 @@ function TemplateEditor({ initial, exercises, onSave, onCancel, onExercisesChang
   const [picking, setPicking] = useState(false);
   const [known, setKnown] = useState(exercises);
   const byId = new Map(known.map(e => [e.id, e]));
-  const move = (i: number, d: number) => setItems(xs => {
-    const out = [...xs];
-    [out[i], out[i + d]] = [out[i + d], out[i]];
-    return out;
-  });
+  const move = (i: number, d: number) => setItems(xs => moveTo(xs, i, i + d));
   return (
     <div className="mt-4 space-y-3">
       <input className={fieldInput} placeholder="Name, e.g. Push day" maxLength={40} value={name} onChange={e => setName(e.target.value)} />
@@ -219,7 +213,7 @@ function TemplateEditor({ initial, exercises, onSave, onCancel, onExercisesChang
         {items.map((x, i) => {
           const ex = byId.get(x.exercise_id);
           return (
-            <li key={`${x.exercise_id}-${i}`} className="grid grid-cols-[1fr_4.5rem_auto] gap-2 items-center">
+            <li key={`${x.exercise_id}-${i}`} className={`grid grid-cols-[1fr_4.5rem_auto] gap-2 items-center ${x.superset_next || items[i - 1]?.superset_next ? 'border-l-2 border-violet-500/60 pl-2' : ''}`}>
               <span className="text-sm text-neutral-200 truncate">{ex?.name ?? 'Removed exercise'}</span>
               {ex?.kind === 'cardio' ? <span className="text-xs text-neutral-500 text-center">cardio</span> : (
                 <label className="flex items-center gap-1">
@@ -234,7 +228,11 @@ function TemplateEditor({ initial, exercises, onSave, onCancel, onExercisesChang
                   className="size-8 rounded-lg text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800 disabled:opacity-30 flex items-center justify-center"><ArrowUp size={14} /></button>
                 <button type="button" aria-label="Move down" disabled={i === items.length - 1} onClick={() => move(i, 1)}
                   className="size-8 rounded-lg text-neutral-500 hover:text-neutral-200 hover:bg-neutral-800 disabled:opacity-30 flex items-center justify-center"><ArrowDown size={14} /></button>
-                <button type="button" aria-label={`Remove ${ex?.name ?? 'exercise'}`} onClick={() => setItems(xs => xs.filter((_, j) => j !== i))}
+                <button type="button" aria-label={x.superset_next ? 'Unlink from the next exercise' : 'Superset with the next exercise'} aria-pressed={!!x.superset_next}
+                  disabled={i === items.length - 1} onClick={() => setItems(xs => xs.map((y, j) => (j === i ? { ...y, superset_next: !y.superset_next } : y)))}
+                  className={`size-8 rounded-lg hover:bg-neutral-800 disabled:opacity-30 flex items-center justify-center ${x.superset_next ? 'text-violet-300' : 'text-neutral-500 hover:text-neutral-200'}`}>
+                  <Link2 size={14} /></button>
+                <button type="button" aria-label={`Remove ${ex?.name ?? 'exercise'}`} onClick={() => setItems(xs => removeAt(xs, i))}
                   className="size-8 rounded-lg text-neutral-500 hover:text-red-300 hover:bg-neutral-800 flex items-center justify-center"><Trash2 size={14} /></button>
               </span>
             </li>
