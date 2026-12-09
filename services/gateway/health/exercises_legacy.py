@@ -64,3 +64,10 @@ OLD_MUSCLES = {
     'climbing': (['lats', 'forearms'], ['biceps', 'upper_back', 'abs']),
     'dancing': (['cardio'], ['calves', 'quads', 'glutes']),
 }
+
+# Built-in defaults changed after the catalogue, by key: (old primary, old secondary). A stored
+# built-in that still has exactly the old lists gets the current default (2026-12-08: front delts
+# on the incline dumbbell press became secondary).
+REVISED_MUSCLES = {
+    'incline_bench_dumbbell': (['pec_clavicular', 'delt_front'], ['pec_sternal', 'triceps_brachii']),
+}

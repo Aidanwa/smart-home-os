@@ -41,7 +41,7 @@ DEFAULTS = [
     ("decline_bench_barbell", "Decline bench press", S, "push", "barbell", [LOWER_CHEST], [TRICEPS, FRONT_DELT]),
     ("close_grip_bench", "Close-grip bench press", S, "push", "barbell", [TRICEPS, CHEST], [FRONT_DELT]),
     ("bench_dumbbell", "Flat bench dumbbell press", S, "push", "dumbbell", [CHEST], [FRONT_DELT, TRICEPS]),
-    ("incline_bench_dumbbell", "Incline dumbbell press", S, "push", "dumbbell", [UPPER_CHEST, FRONT_DELT], [LOWER_CHEST, TRICEPS]),
+    ("incline_bench_dumbbell", "Incline dumbbell press", S, "push", "dumbbell", [UPPER_CHEST], [FRONT_DELT, LOWER_CHEST, TRICEPS]),
     ("smith_bench", "Smith machine bench press", S, "push", "machine", [CHEST], [FRONT_DELT, TRICEPS]),
     ("smith_incline_press", "Smith machine incline press", S, "push", "machine", [UPPER_CHEST, FRONT_DELT], [TRICEPS]),
     ("machine_chest_press", "Machine chest press", S, "push", "machine", [CHEST], [FRONT_DELT, TRICEPS]),

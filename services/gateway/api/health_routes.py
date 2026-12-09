@@ -30,7 +30,7 @@ from health import (drinks as drink_list, export, lifts, outside, photos, remind
 from health.crypto import decrypt_text, encrypt_text
 from health import muscles
 from health.exercises import BY_KEY as DEFAULTS_BY_KEY, CATEGORIES, DEFAULTS, EQUIPMENT, KINDS
-from health.exercises_legacy import OLD_MUSCLES
+from health.exercises_legacy import OLD_MUSCLES, REVISED_MUSCLES
 from health.metrics import GOALS, METRICS
 from health.store import (MEASURES, NewSample, add_samples, daily, day_bounds, get_profile, goals_of, local_day, measure,
                           utcnow, validate, week_start, zone)
@@ -652,10 +652,11 @@ def _exercise_out(e: HealthExercise) -> dict:
 
 
 def _upgrade_muscles(e: HealthExercise):
-    """Rows from before the muscle catalogue (health/muscles.py): a built-in still holding its old
-    default lists gets the new ones; anything else with old names has them converted."""
+    """A built-in still holding an old default (before the muscle catalogue, health/muscles.py, or a
+    default revised since) gets the current one; anything else with old names has them converted."""
     pm, sm = list(e.primary_muscles or []), list(e.secondary_muscles or [])
-    if e.builtin_key in OLD_MUSCLES and (pm, sm) == tuple(map(list, OLD_MUSCLES[e.builtin_key]))             and e.builtin_key in DEFAULTS_BY_KEY:
+    old = OLD_MUSCLES.get(e.builtin_key), REVISED_MUSCLES.get(e.builtin_key)
+    if e.builtin_key in DEFAULTS_BY_KEY and any(o and (pm, sm) == tuple(map(list, o)) for o in old):
         _, _, _, _, _, new_pm, new_sm = DEFAULTS_BY_KEY[e.builtin_key]
         e.primary_muscles, e.secondary_muscles = list(new_pm), [m for m in new_sm if m not in new_pm]
     elif muscles.is_legacy(pm) or muscles.is_legacy(sm):

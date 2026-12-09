@@ -355,6 +355,7 @@ function EntryCard({ e, handle, update, remove, toggleDone, onToggleOpen, finish
   finishExercise: (() => void) | null; inSuperset: boolean;
 }) {
   const units = useUnits();
+  const setAction = 'min-h-9 px-2.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs text-neutral-200 flex items-center gap-1';
   const numIn = 'w-full bg-neutral-950 border border-neutral-800 rounded-lg px-2 py-2 text-sm text-center text-neutral-100 placeholder:text-neutral-600 focus:outline-none focus:border-neutral-600';
   // Last session's numbers show greyed in the empty boxes.
   const lastMin = e.last?.duration_s ? String(round(e.last.duration_s / 60, 1)) : undefined;
@@ -365,8 +366,9 @@ function EntryCard({ e, handle, update, remove, toggleDone, onToggleOpen, finish
   const setSet = (i: number, p: Partial<DraftSet>) => update(x => ({ ...x, sets: x.sets.map((y, j) => (j === i ? { ...y, ...p } : y)) }));
   const setDrop = (i: number, k: number, p: { weight?: number | null; reps?: number | null }) =>
     update(x => ({ ...x, sets: x.sets.map((y, j) => (j === i ? { ...y, drops: (y.drops ?? []).map((d, m) => (m === k ? { ...d, ...p } : d)) } : y)) }));
-  const lastIdx = e.sets.length - 1;
-  const canDrop = lastIdx >= 0 && !e.sets[lastIdx].warmup;
+  // Tapping a set's number opens its actions (warm-up, drop set, remove) under it.
+  const [menu, setMenu] = useState<number | null>(null);
+  const act = (f: () => void) => { f(); setMenu(null); };
   return (
     <section className={`${card} ${inSuperset ? 'border-violet-500/40' : ''}`}>
       <div className="flex items-center gap-2">
@@ -409,10 +411,10 @@ function EntryCard({ e, handle, update, remove, toggleDone, onToggleOpen, finish
                 {e.sets.map((s, i) => (
                   <div key={i} className="space-y-1.5">
                     <div className="grid grid-cols-[2rem_1fr_1fr_2.75rem] gap-2 items-center">
-                      <button type="button" aria-pressed={!!s.warmup}
-                        aria-label={s.warmup ? `Warm-up set; make it a working set` : `Set ${setLabel(i)}; make it a warm-up`}
-                        onClick={() => setSet(i, s.warmup ? { warmup: false } : { warmup: true, drops: undefined })}
-                        className={`h-11 rounded-lg text-xs tabular-nums ${s.warmup ? 'bg-amber-500/20 text-amber-300 font-semibold' : 'text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300'}`}>
+                      <button type="button" aria-expanded={menu === i}
+                        aria-label={`${s.warmup ? 'Warm-up set' : `Set ${setLabel(i)}`}: options`}
+                        onClick={() => setMenu(menu === i ? null : i)}
+                        className={`h-11 rounded-lg text-xs tabular-nums ${s.warmup ? 'bg-amber-500/20 text-amber-300 font-semibold' : menu === i ? 'bg-neutral-800 text-neutral-200' : 'text-neutral-500 hover:bg-neutral-800 hover:text-neutral-300'}`}>
                         {setLabel(i)}
                       </button>
                       <NumberField value={s.weight} min={0} max={2000} className={numIn} ariaLabel={`Set ${i + 1} weight`}
@@ -425,6 +427,26 @@ function EntryCard({ e, handle, update, remove, toggleDone, onToggleOpen, finish
                         <Check size={18} strokeWidth={3} />
                       </button>
                     </div>
+                    {menu === i && (
+                      <div className="ml-10 flex flex-wrap gap-1.5">
+                        <button type="button" className={setAction}
+                          onClick={() => act(() => setSet(i, s.warmup ? { warmup: false } : { warmup: true, drops: undefined }))}>
+                          {s.warmup ? 'Make it a working set' : 'Warm-up'}
+                        </button>
+                        {!s.warmup && (
+                          <button type="button" className={setAction}
+                            onClick={() => act(() => setSet(i, { drops: [...(s.drops ?? []), { weight: null, reps: null }] }))}>
+                            <Plus size={12} /> Drop set
+                          </button>
+                        )}
+                        {e.sets.length > 1 && (
+                          <button type="button" className={`${setAction} hover:text-red-300`}
+                            onClick={() => act(() => update(x => ({ ...x, sets: x.sets.filter((_, j) => j !== i) })))}>
+                            <Trash2 size={12} /> Remove set
+                          </button>
+                        )}
+                      </div>
+                    )}
                     {(s.drops ?? []).map((d, k) => (
                       <div key={k} className="grid grid-cols-[2rem_1fr_1fr_2.75rem] gap-2 items-center">
                         <span className="text-center text-xs text-violet-300" aria-hidden>↓</span>
@@ -448,19 +470,14 @@ function EntryCard({ e, handle, update, remove, toggleDone, onToggleOpen, finish
                   })}>
                   <Plus size={14} /> Add set
                 </button>
-                <button type="button" disabled={!canDrop}
-                  className="flex-1 min-h-10 rounded-lg bg-neutral-800 hover:bg-neutral-700 disabled:opacity-40 text-xs text-neutral-200 flex items-center justify-center gap-1"
-                  onClick={() => setSet(lastIdx, { drops: [...(e.sets[lastIdx].drops ?? []), { weight: null, reps: null }] })}>
-                  <Plus size={14} /> Drop set
-                </button>
                 {e.sets.length > 1 && (
                   <button type="button" className="min-h-10 px-3 rounded-lg text-xs text-neutral-500 hover:text-neutral-300 hover:bg-neutral-800"
                     onClick={() => update(x => ({ ...x, sets: x.sets.slice(0, -1) }))}>Remove last</button>
                 )}
               </div>
               <p className="mt-1.5 text-[11px] text-neutral-500">
-                Tap a set number to mark it a warm-up (W): it’s logged but doesn’t count towards records or muscles.
-                Drop set adds a lighter part (↓) to the last set, ticked with it; together they count as one set.
+                Tap a set’s number to make it a warm-up (W: logged, but not counted towards records or muscles),
+                add a drop set (a lighter part ↓, ticked with it; together they count as one set) or remove it.
               </p>
             </div>
           )}
