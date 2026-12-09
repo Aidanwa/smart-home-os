@@ -78,8 +78,8 @@ async def save_reminder(key: str, body: ReminderIn, request: Request, caller: Ca
     if r is not None and not body.reset and reminders.read(key, r) is None:
         raise HTTPException(409, "This reminder was changed on the Routines page. Edit it there, or reset it here.")
     for m in templates.TOKEN.finditer(body.message):
-        if m.group(1).strip().lower() not in ("health:open_tasks", "health:workouts", "health:recap", "time"):
-            raise HTTPException(422, f"{{{m.group(1)}}}: a reminder can use {{health:open_tasks}}, {{health:workouts}}, {{health:recap}} or {{time}}"
+        if m.group(1).strip().lower() not in ("health:open_tasks", "health:workouts", "health:cardio", "health:recap", "time"):
+            raise HTTPException(422, f"{{{m.group(1)}}}: a reminder can use {{health:open_tasks}}, {{health:workouts}}, {{health:cardio}}, {{health:recap}} or {{time}}"
                                      " (other placeholders: edit it on the Routines page)")
     try:
         spec = reminders.build(key, body.model_dump(), body.enabled)

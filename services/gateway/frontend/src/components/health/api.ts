@@ -1,8 +1,9 @@
 // Types and calls for the Health tab (api/health_routes.py). All values from the hub are in kg,
 // metres and seconds; lib/units.ts converts for display.
 import { request } from '../../lib/api';
+import type { CardioWeek } from './Cardio';
 
-export type TaskKey = 'journal' | 'checkin' | 'steps' | 'outside' | 'weigh_in' | 'water' | 'creatine' | 'protein' | 'workout';
+export type TaskKey = 'journal' | 'checkin' | 'steps' | 'outside' | 'weigh_in' | 'water' | 'creatine' | 'protein' | 'workout' | 'cardio';
 export type TaskStatus = 'done' | 'missed' | 'no_data' | 'open' | 'off';
 export type DayStatus = 'done' | 'partial' | 'missed' | 'open' | 'none' | 'before';
 
@@ -14,9 +15,10 @@ export interface TodayStatus {
   days: { date: string; status: DayStatus; tasks: Partial<Record<TaskKey, TaskStatus>> }[];
   streak: number;
   week: { workouts: number; goal: number | null; days_left: number; behind: boolean };
+  cardio: CardioWeek;
 }
 
-export type GoalKey = 'journal_words' | 'workouts_per_week' | 'outside_minutes' | 'steps' | 'water_glasses' | 'creatine_grams' | 'protein_grams';
+export type GoalKey = 'journal_words' | 'workouts_per_week' | 'outside_minutes' | 'steps' | 'water_glasses' | 'creatine_grams' | 'protein_grams' | 'cardio_minutes';
 
 export interface Profile {
   exists: boolean;

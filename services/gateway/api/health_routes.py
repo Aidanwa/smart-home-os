@@ -25,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_session_user
 from core.security import token_source
-from health import (drinks as drink_list, export, lifts, outside, photos, reminders, rest_timer, scale,
+from health import (cardio, drinks as drink_list, export, lifts, outside, photos, reminders, rest_timer, scale,
                     tasks as daily_tasks, templates as workout_templates)
 from health.crypto import decrypt_text, encrypt_text
 from health import muscles
@@ -932,12 +932,92 @@ async def add_workout(body: WorkoutIn, request: Request, caller: Caller = Depend
 class RestIn(BaseModel):
     seconds: int = Field(ge=rest_timer.MIN_S, le=rest_timer.MAX_S)
     exercise: str | None = Field(None, max_length=100)
+    kind: Literal["rest", "test"] = "rest"  # test: the fitness test's countdown ("Time's up")
 
 
 @router.post("/rest-timer", status_code=204)
 async def start_rest(body: RestIn, caller: Caller = Depends(app_only)):
     """Notify your devices when this rest is over. Replaces a running one."""
-    rest_timer.start(caller.id, body.seconds, body.exercise)
+    rest_timer.start(caller.id, body.seconds, body.exercise, body.kind)
+
+
+# ---------------------------------------------------------------- cardio and fitness tests (health/cardio.py)
+
+@router.get("/cardio")
+async def cardio_overview(request: Request, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db),
+                          weeks: int = Query(12, ge=1, le=104)):
+    """Cardio minutes per week (oldest first, this week last), every fitness test and when the next is due."""
+    today = local_day(utcnow(), _tz(request))
+    monday = week_start(today)
+    first = monday - timedelta(days=7 * (weeks - 1))
+    by_day = await cardio.minutes_by_day(db, caller.id, first, today)
+    goals = goals_of(await get_profile(db, caller.id))
+    out = []
+    for i in range(weeks):
+        w = first + timedelta(days=7 * i)
+        out.append({"week": w.isoformat(), "minutes": round(cardio.week_total(by_day, w)),
+                    "hard": round(sum(v["hard"] for d, v in by_day.items() if w <= d <= w + timedelta(days=6)))})
+    week = await daily_tasks.cardio_week(db, caller.id, today, goals, by_day)
+    return {"weeks": out, "goal": goals.get("cardio_minutes"), "tests": await cardio.tests(db, caller.id),
+            "next_test": week["next_test"], "this_week": week,
+            "test_kinds": [{"key": k, "label": v[0], "about": v[1], "distance_m": v[2], "duration_s": v[3]}
+                           for k, v in cardio.TESTS.items()],
+            "default_test": cardio.DEFAULT_TEST}
+
+
+class FitnessTestIn(BaseModel):
+    id: uuid.UUID | None = None  # the run's id, made by the app, so a resend doesn't save it twice
+    test: Literal["cooper_12min", "run_1_5mi", "time_trial_5k"]
+    place: Literal["outdoors", "treadmill"] = "outdoors"
+    distance_m: float | None = Field(None, gt=0, le=20_000)  # the 12-minute run
+    duration_s: int | None = Field(None, gt=0, le=7200)  # the 1.5-mile run and the 5 km
+    ended_at: datetime | None = None  # default: now
+    tz: str | None = Field(None, max_length=50)
+
+
+@router.post("/fitness-test", status_code=201)
+async def add_fitness_test(body: FitnessTestIn, request: Request, caller: Caller = Depends(app_only),
+                           db: AsyncSession = Depends(get_db)):
+    """Save a fitness test: a run (Run outdoors, Treadmill inside) at effort 10, plus its estimate."""
+    _, _, fixed_m, fixed_s = cardio.TESTS[body.test]
+    dist = body.distance_m if fixed_m is None else fixed_m
+    secs = body.duration_s if fixed_s is None else fixed_s
+    if dist is None or secs is None:
+        raise HTTPException(422, "Give the distance you ran." if fixed_s else "Give the time it took.")
+    value = cardio.estimate(body.test, dist, secs)
+    if value is None or not 10 <= value <= 95:
+        raise HTTPException(422, "That result doesn't look right. Check the distance and time.")
+    if body.id is not None:
+        saved = await db.get(HealthWorkout, body.id)
+        if saved is not None:
+            if saved.user_id != caller.id:
+                raise HTTPException(409, "That workout id is taken.")
+            return {"workout_id": str(saved.id), "vo2max": round(value, 1)}
+    try:
+        tz = zone(body.tz, _tz(request))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    ended = _aware(body.ended_at, "ended_at") or utcnow()
+    started = ended - timedelta(seconds=secs)
+    builtin = cardio.PLACES[body.place][1]
+    mine = await _exercises(db, caller.id)
+    ex = next((e for e in mine if e.builtin_key == builtin), None) or next(
+        (e for e in mine if e.name.lower() == cardio.PLACES[body.place][0].lower() and e.kind == "cardio"), None)
+    if ex is None:
+        raise HTTPException(422, f"Your exercise list has no {'Treadmill' if body.place == 'treadmill' else 'Run'}.")
+    w = HealthWorkout(id=body.id or uuid.uuid4(), user_id=caller.id, source=caller.via, started_at=started,
+                      ended_at=ended, local_date=local_day(started, tz), tz=tz.key)
+    db.add(w)
+    await db.flush()
+    db.add(HealthWorkoutEntry(workout_id=w.id, exercise_id=ex.id, position=0, effort=10, distance_m=dist, duration_s=secs))
+    db.add(HealthSample(user_id=caller.id, metric=cardio.TEST_METRIC, start_at=started, end_at=ended, value=round(value, 2),
+                        label=f"{body.test}:{body.place}", source=caller.via, tz=tz.key, local_date=w.local_date,
+                        dedupe_key=f"{cardio.KEY_PREFIX}{w.id}"))
+    try:
+        await db.commit()
+    except IntegrityError:  # sent twice at once: the other one saved it
+        await db.rollback()
+    return {"workout_id": str(w.id), "vo2max": round(value, 1)}
 
 
 @router.delete("/rest-timer", status_code=204)
@@ -967,6 +1047,8 @@ async def replace_workout(workout_id: uuid.UUID, body: WorkoutIn, request: Reque
 
 @router.delete("/workouts/{workout_id}", status_code=204)
 async def delete_workout(workout_id: uuid.UUID, caller: Caller = Depends(app_only), db: AsyncSession = Depends(get_db)):
+    await db.execute(delete(HealthSample).where(HealthSample.user_id == caller.id,  # a fitness test's estimate
+                                                HealthSample.dedupe_key == f"{cardio.KEY_PREFIX}{workout_id}"))
     await db.delete(await _own_workout(db, caller, workout_id))
     await db.commit()
 
@@ -1105,7 +1187,8 @@ async def summary(request: Request, caller: Caller = Depends(reader), db: AsyncS
     tz = _tz(request)
     now = utcnow()
     first, last = _range(days, request)
-    keys = [k for k in METRICS if k not in ("bmi", "fat_free_mass", "subcutaneous_fat", "protein", "metabolic_age", "bmr")]
+    keys = [k for k in METRICS if k not in ("bmi", "fat_free_mass", "subcutaneous_fat", "protein", "metabolic_age", "bmr",
+                                            "vo2max_test", "rest_day")]
     data = await daily(db, caller.id, keys, first, last)
     today_outside = await outside.minutes_away(db, caller.id, last, tz, now)
     if today_outside is not None:
@@ -1158,6 +1241,10 @@ async def summary(request: Request, caller: Caller = Depends(reader), db: AsyncS
                    "avg_previous_7_days_kg": avg(now - 2 * span, now - span)},
         "workouts": brief,
         "workouts_this_week": today["workouts_this_week"],
+        # minutes of cardio and sport, effort 7+ counted double, effort 1-2 not at all; goal is per week
+        "cardio_minutes_this_week": today["cardio_minutes_this_week"],
+        "fitness_tests": [{k: t[k] for k in ("date", "test", "place", "vo2max", "distance_m", "duration_s")}
+                          for t in (await cardio.tests(db, caller.id))[-5:]],  # VO2 max estimates, ml/kg/min
         "goals": {k: v for k, v in goals_of(profile).items() if "journal" not in k},
         "today": today,
         "week_starts": week_start(last).isoformat(),

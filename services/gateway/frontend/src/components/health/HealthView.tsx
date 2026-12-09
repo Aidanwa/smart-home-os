@@ -10,8 +10,9 @@ import { PhotosView } from './PhotosView';
 import { HealthSettings } from './HealthSettings';
 import { RecapView } from './RecapView';
 import { MusclesView } from './MusclesView';
+import { FitnessTestView } from './Cardio';
 
-/** Links: #health, #health/workouts, #health/workouts/new, #health/journal[/<date>], #health/trends,
+/** Links: #health, #health/workouts, #health/workouts/new, #health/workouts/test (fitness test), #health/journal[/<date>], #health/trends,
  *  #health/muscles, #health/photos, #health/settings[/reminders], #health/recap[/<monday>]. */
 const PARTS = [['today', 'Today'], ['workouts', 'Workouts'], ['muscles', 'Muscles'], ['journal', 'Journal'], ['trends', 'Trends'], ['photos', 'Photos']] as const;
 
@@ -45,7 +46,8 @@ export function HealthView() {
     return () => { alive = false; window.removeEventListener(HEALTH_CHANGED, load); };
   }, []);
 
-  const inLogger = part === 'workouts' && sub === 'new';
+  const inTest = part === 'workouts' && sub === 'test';
+  const inLogger = (part === 'workouts' && sub === 'new') || inTest;
   const inSettings = part === 'settings';
   const inRecap = part === 'recap';
   const goal = profile?.goals.journal_words ?? 250;
@@ -58,7 +60,7 @@ export function HealthView() {
             <div className="flex items-center gap-1 -ml-2 min-w-0">
               <button type="button" aria-label="Back" onClick={() => go(inLogger ? 'workouts' : '')}
                 className="size-11 shrink-0 flex items-center justify-center rounded-lg text-neutral-400 hover:text-white hover:bg-neutral-900"><ArrowLeft size={20} /></button>
-              <h1 className="text-2xl font-medium tracking-tight truncate">{inLogger ? 'Workout' : inRecap ? 'Weekly recap' : 'Health settings'}</h1>
+              <h1 className="text-2xl font-medium tracking-tight truncate">{inTest ? 'Fitness test' : inLogger ? 'Workout' : inRecap ? 'Weekly recap' : 'Health settings'}</h1>
             </div>
           ) : <h1 className="text-2xl font-medium tracking-tight">Health</h1>}
           {!inSettings && !inLogger && !inRecap && (
@@ -82,7 +84,8 @@ export function HealthView() {
         )}
 
         {part === 'today' && <TodayView profile={profile} go={go} />}
-        {part === 'workouts' && (inLogger ? <WorkoutLogger onClose={() => go('workouts')} /> : <WorkoutsView today={today} go={go} hasDraft={hasDraft} />)}
+        {inTest && <FitnessTestView onClose={() => go('workouts')} />}
+        {part === 'workouts' && !inTest && (inLogger ? <WorkoutLogger onClose={() => go('workouts')} /> : <WorkoutsView today={today} go={go} hasDraft={hasDraft} />)}
         {part === 'journal' && <JournalView key={sub || today} today={today} day={/^\d{4}-\d{2}-\d{2}$/.test(sub) && sub <= today ? sub : today} goal={goal} go={go} />}
         {part === 'trends' && <TrendsView today={today} profile={profile} />}
         {part === 'muscles' && <MusclesView />}

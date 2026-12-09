@@ -16,6 +16,7 @@ const GOALS: { key: GoalKey; label: string; unit: string; min: number; max: numb
   { key: 'creatine_grams', label: 'Creatine a day', unit: 'g', min: 1, max: 50 },
   { key: 'protein_grams', label: 'Protein a day', unit: 'g', min: 1, max: 500 },
   { key: 'workouts_per_week', label: 'Workouts a week', unit: '', min: 1, max: 21 },
+  { key: 'cardio_minutes', label: 'Cardio minutes a week (hard ones count double)', unit: 'min', min: 1, max: 2000 },
 ];
 
 const label = 'block text-xs font-medium text-neutral-400 mb-1';

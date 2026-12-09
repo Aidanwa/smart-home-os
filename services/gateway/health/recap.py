@@ -12,12 +12,13 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from health import lifts, tasks
+from health import cardio, lifts, tasks
 from health.store import daily, get_profile, goals_of, local_day, week_start
 from shared.database.models import HealthExercise, HealthWorkout, HealthWorkoutEntry, UserPreference
 
 LINES = {  # key: label (in the order they're shown)
     "workouts": "Workouts",
+    "cardio": "Cardio",
     "records": "New records",
     "weight": "Weight",
     "tasks": "Daily tasks",
@@ -29,7 +30,7 @@ LINES = {  # key: label (in the order they're shown)
     "mood": "Mood",
     "sleep": "Sleep",
 }
-DEFAULT = ["workouts", "records", "weight", "tasks", "caffeine", "alcohol"]
+DEFAULT = ["workouts", "cardio", "records", "weight", "tasks", "caffeine", "alcohol"]
 MINIMAL = ["workouts", "weight", "tasks"]
 SETTING = "health_recap_lines"
 MAX_RECORDS = 5
@@ -136,6 +137,11 @@ async def week(db: AsyncSession, user_id: uuid.UUID, start: date, tz: ZoneInfo, 
                         "active_min": mov["active_min"], "prev_active_min": mov_prev["active_min"],
                         "sports": mov["sports"]}
                        if now_w or prev_w or goals.get("workouts_per_week") else None)
+    by_day = await cardio.minutes_by_day(db, user_id, prev, end)
+    mins = cardio.week_total(by_day, start)
+    hard = sum(v["hard"] for d, v in by_day.items() if d >= start)
+    out["cardio"] = ({"min": round(mins), "hard_min": round(hard), "goal": goals.get("cardio_minutes"),
+                      "prev": round(cardio.week_total(by_day, prev))} if mins or cardio.week_total(by_day, prev) else None)
     recs = await _records(db, user_id, now_w)
     out["records"] = recs or None
 
@@ -167,7 +173,7 @@ async def week(db: AsyncSession, user_id: uuid.UUID, start: date, tz: ZoneInfo, 
         vals = _per_day(data, metric, *this)
         out[key] = {field: _avg(vals), "days": len(vals), "prev": _avg(_per_day(data, metric, *before))} if vals else None
 
-    out["has_data"] = any(out[k] for k in LINES if k not in ("workouts", "tasks")) or bool(now_w) or bool(
+    out["has_data"] = any(out[k] for k in LINES if k not in ("workouts", "tasks", "cardio")) or bool(now_w) or bool(
         out["tasks"] and out["tasks"]["done"])
     return out
 
@@ -187,6 +193,8 @@ def headline(r: dict, lines: list[str], ui: dict) -> str:
             continue
         if key == "workouts":
             parts.append(f"{v['count']} workout{'' if v['count'] == 1 else 's'}" + (f" of {int(v['goal'])}" if v["goal"] else ""))
+        elif key == "cardio":
+            parts.append(f"{v['min']}" + (f" of {int(v['goal'])}" if v["goal"] else "") + " cardio min")
         elif key == "records":
             parts.append(f"{len(v)} new record{'' if len(v) == 1 else 's'}")
         elif key == "weight" and v["prev_avg_kg"]:

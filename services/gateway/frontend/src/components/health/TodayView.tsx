@@ -15,6 +15,7 @@ import { CheckinDialog, CheckinIcon, DrinkButton } from './QuickLogs';
 import { ActivityLogDialog } from './ActivityLog';
 import { Sparkline } from './charts';
 import { SERIES } from './chartUtil';
+import { CardioCard, FitnessTestDue } from './Cardio';
 
 const CELEBRATED = 'health-celebrated-day';
 const TASKS_OPEN = 'health-tasks-open-day';  // the day the done tasks card was opened again
@@ -152,11 +153,12 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
     if (open) localStorage.setItem(TASKS_OPEN, status.date); else localStorage.removeItem(TASKS_OPEN);
     setTasksOpenDay(open ? status.date : null);
   };
-  const logRows = samples.filter(s => !s.deleted && s.metric !== 'time_outside' && s.metric !== 'rest_day' && (!s.weighin_id || s.metric === 'weight'));
+  const logRows = samples.filter(s => !s.deleted && s.metric !== 'time_outside' && s.metric !== 'rest_day' && s.metric !== 'vo2max_test' && (!s.weighin_id || s.metric === 'weight'));
 
   return (
     <div className="space-y-4">
       <RecapCard go={go} />
+      {status.cardio?.next_test && status.cardio.next_test.status !== 'upcoming' && <FitnessTestDue next={status.cardio.next_test} go={go} />}
       {unclaimed.map(u => {
         const other = new Date(u.measured_at).toDateString() !== new Date().toDateString();
         return (
@@ -232,17 +234,20 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
               : t.key === 'outside' ? `${t.value === null ? '–' : Math.round(t.value)} / ${t.target} min`
               : t.key === 'water' ? `${+(t.value ?? 0).toFixed(1)} / ${t.target} glasses`
               : t.key === 'creatine' || t.key === 'protein' ? `${+(t.value ?? 0).toFixed(1)} / ${t.target} g`
+              : t.key === 'cardio' ? (t.status === 'done' && t.value ? `${t.value} min today` : t.status === 'done' ? 'Rest day'
+                : `${status.cardio.minutes} of ${status.cardio.goal} min this week`)
               : t.key === 'workout' ? (t.status === 'done'
                 ? (t.value ? `${t.value} workout${t.value === 1 ? '' : 's'}` : 'Rest day')
                 : `${status.week.workouts} of ${status.week.goal} this week`)
               : t.status === 'done' ? 'Done' : 'Not yet';
-            const actions = t.key === 'workout'
-              ? (t.status === 'done' ? (t.rest_day && !t.value ? [{ text: 'Undo', run: () => restDay(false) }] : [])
-                : [{ text: 'Rest day', run: () => restDay(true) }, { text: 'Log', run: () => go('workouts/new') }])
+            const actions = t.key === 'workout' || t.key === 'cardio'
+              ? (t.status === 'done' ? (t.rest_day && !t.value && t.key === 'workout' ? [{ text: 'Undo', run: () => restDay(false) }] : [])
+                : [{ text: 'Rest day', run: () => restDay(true) }, t.key === 'cardio' ? { text: 'Log', run: () => setActivity(true) } : { text: 'Log', run: () => go('workouts/new') }])
               : t.status === 'done' ? []
               : t.key === 'journal' ? [{ text: 'Write', run: () => go('journal') }]
               : t.key === 'checkin' ? [{ text: 'Check in', run: () => setCheckin(true) }] : [];
-            const pct = t.target && t.value !== null ? Math.min(100, (t.value / t.target) * 100) : null;
+            const pct = t.key === 'cardio' ? (status.cardio.goal ? Math.min(100, (status.cardio.minutes / status.cardio.goal) * 100) : null)
+              : t.target && t.value !== null ? Math.min(100, (t.value / t.target) * 100) : null;
             return (
               <li key={t.key} className="flex items-center gap-3 py-3">
                 <TaskIcon status={t.status} />
@@ -317,6 +322,8 @@ export function TodayView({ profile, go }: { profile: Profile | null; go: (path:
         ) : null}
       </section>
       )}
+
+      <div className="order-3"><CardioCard week={status.cardio} /></div>
 
       {/* Weight */}
       {latestIdx !== undefined && (

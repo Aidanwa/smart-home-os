@@ -7,6 +7,7 @@ Placeholders, in a notify action's title or message:
   {time}                 the time it's sent, in the home's timezone
   {health:open_tasks}    the owner's daily tasks still open ("journal and check-in"); owner only
   {health:workouts}      the owner's workouts this week ("1 of 3", or "1" with no goal); owner only
+  {health:cardio}        the owner's cardio minutes this week ("92 of 150"); owner only
   {health:recap}         the owner's weekly recap in one line (health/recap.py), their lines and units; owner only
   {calendar:birthdays}   whose birthday it is today in the owner's calendar ("Mom (57) and Sam"); owner only
   {todo:frog}            today's frog from the owner's to-do list (todos/store.py); owner only
@@ -35,7 +36,7 @@ from core.rooms import all_rooms
 TOKEN = re.compile(r"\{([^{}]+)\}")
 ROOM = "room:"
 HEALTH = "health:"
-HEALTH_TOKENS = ("open_tasks", "workouts", "recap")
+HEALTH_TOKENS = ("open_tasks", "workouts", "recap", "cardio")
 CALENDAR = "calendar:"
 CALENDAR_TOKENS = ("birthdays",)
 TODO = "todo:"
@@ -114,7 +115,7 @@ def to_ids(text: str | None, devices: dict, rooms: dict) -> tuple[str | None, li
             what = low[len(HEALTH):].strip()
             if what in HEALTH_TOKENS:
                 return "{" + HEALTH + what + "}"
-            problems.append(f"{{{body}}}: use {{health:open_tasks}}, {{health:workouts}} or {{health:recap}}")
+            problems.append(f"{{{body}}}: use {{health:open_tasks}}, {{health:workouts}}, {{health:cardio}} or {{health:recap}}")
             return m.group(0)
         if low.startswith(CALENDAR):
             what = low[len(CALENDAR):].strip()
@@ -290,6 +291,9 @@ class Renderer:
                         done = int(await measure(db, owner, "workouts_this_week", now, self.tz))
                         goal = goals_of(p).get("workouts_per_week")
                         self._health["workouts"] = f"{done} of {int(goal)}" if goal else str(done)
+                        mins = int(await measure(db, owner, "cardio_minutes_this_week", now, self.tz))
+                        cgoal = goals_of(p).get("cardio_minutes")
+                        self._health["cardio"] = f"{mins} of {int(cgoal)}" if cgoal else str(mins)
                         from health import recap
                         self._health["recap"] = (await recap.for_owner(db, owner, self.tz, now))[1]
         return self._health

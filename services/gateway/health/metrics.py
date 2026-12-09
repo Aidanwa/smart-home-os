@@ -60,6 +60,8 @@ _ALL = [
     # a day marked as a planned rest day (value 1), which ticks off the workout task; only
     # PUT /api/health/rest-day writes it (health/tasks.py)
     Metric("rest_day", "day", "last", 1, 1, manual=False, integer=True),
+    # a fitness test's VO2 max estimate, linked to its run (health/cardio.py); only POST /fitness-test writes it
+    Metric("vo2max_test", "ml/kg/min", "last", 5, 100, manual=False),
 ]
 
 METRICS: dict[str, Metric] = {m.key: m for m in _ALL}
@@ -89,8 +91,9 @@ GOALS = {
     "water_glasses": (1, 40),           # per day
     "creatine_grams": (1, 50),          # per day
     "protein_grams": (1, 500),          # per day
+    "cardio_minutes": (1, 2000),        # per week, hard minutes counted double (health/cardio.py)
 }
-DEFAULT_GOALS = {"journal_words": 250}
+DEFAULT_GOALS = {"journal_words": 250, "cardio_minutes": 150}
 
 SOURCES = ("scale", "shortcut", "app", "assistant", "derived")
 

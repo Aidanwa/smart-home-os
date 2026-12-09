@@ -235,12 +235,12 @@ class PresenceCondition(_Strict):
 HealthMeasure = Literal["journal_words_today", "checkins_today", "workouts_this_week", "outside_minutes_today",
                         "steps_today", "caffeine_mg_today", "alcohol_drinks_today", "weighins_today",
                         "open_tasks_today", "recap_has_data", "water_glasses_today", "creatine_grams_today",
-                        "protein_grams_today"]
+                        "protein_grams_today", "cardio_minutes_this_week", "fitness_test_due"]
 # Measures that can be compared to the owner's own goal (value null). Mirrors health/store.py MEASURES.
 HEALTH_GOALS = {"journal_words_today": "journal_words", "workouts_this_week": "workouts_per_week",
                 "outside_minutes_today": "outside_minutes", "steps_today": "steps",
                 "water_glasses_today": "water_glasses", "creatine_grams_today": "creatine_grams",
-                "protein_grams_today": "protein_grams"}
+                "protein_grams_today": "protein_grams", "cardio_minutes_this_week": "cardio_minutes"}
 
 
 class HealthCondition(_Strict):

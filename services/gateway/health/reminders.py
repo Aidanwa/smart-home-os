@@ -30,6 +30,22 @@ REMINDERS = {
         "condition": {"type": "health", "measure": "workouts_this_week", "op": "lt", "value": None},
         "needs_goal": "workouts_per_week",
     },
+    "cardio": {
+        "title": "Cardio",
+        "about": "If you're short of your weekly cardio minutes.",
+        "times": ["18:00"], "days": ["thu", "sat"],
+        "message": "{health:cardio} cardio minutes so far this week.",
+        "condition": {"type": "health", "measure": "cardio_minutes_this_week", "op": "lt", "value": None},
+        "needs_goal": "cardio_minutes",
+    },
+    "fitness_test": {
+        "title": "Fitness test",
+        "about": "On the morning of the week your next fitness test is due (every 4 weeks), and while it's overdue.",
+        "times": ["08:00"], "days": ["mon"],
+        "message": "Your fitness test is due this week.",
+        "condition": {"type": "health", "measure": "fitness_test_due", "op": "gt", "value": 0},
+        "url": "/#health/workouts/test",
+    },
     "weigh_in": {
         "title": "Weigh-in",
         "about": "If you haven't weighed in today.",
@@ -61,7 +77,7 @@ def needs(key: str, goals: dict) -> str | None:
     """Why it can't be turned on yet, or None."""
     goal = REMINDERS[key].get("needs_goal")
     if goal and not goals.get(goal):
-        return "Set a workouts-per-week goal first."
+        return "Set a cardio-minutes goal first." if goal == "cardio_minutes" else "Set a workouts-per-week goal first."
     return None
 
 

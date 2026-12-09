@@ -117,7 +117,7 @@ export function describeTodoCondition(c: { measure: TodoMeasure; op: ConditionOp
 
 export type HealthMeasure = 'journal_words_today' | 'checkins_today' | 'workouts_this_week' | 'outside_minutes_today'
   | 'steps_today' | 'caffeine_mg_today' | 'alcohol_drinks_today' | 'weighins_today' | 'open_tasks_today' | 'recap_has_data' | 'water_glasses_today' | 'creatine_grams_today'
-  | 'protein_grams_today';
+  | 'protein_grams_today' | 'cardio_minutes_this_week' | 'fitness_test_due';
 
 export const HEALTH_MEASURE_TEXT: Record<HealthMeasure, string> = {
   journal_words_today: 'journal words today', checkins_today: 'check-ins today', workouts_this_week: 'workouts this week',
@@ -126,11 +126,14 @@ export const HEALTH_MEASURE_TEXT: Record<HealthMeasure, string> = {
   water_glasses_today: 'glasses of water today',
   creatine_grams_today: 'grams of creatine today',
   protein_grams_today: 'grams of protein today',
+  cardio_minutes_this_week: 'cardio minutes this week',
+  fitness_test_due: 'fitness test due (1 = yes)',
 };
 
 /** Measures that can be compared with the person's goal (value null). */
 export const HEALTH_MEASURE_GOAL: Partial<Record<HealthMeasure, true>> = {
   journal_words_today: true, workouts_this_week: true, outside_minutes_today: true, steps_today: true, water_glasses_today: true, creatine_grams_today: true, protein_grams_today: true,
+  cardio_minutes_this_week: true,
 };
 
 /** "journal words today is less than your goal" */

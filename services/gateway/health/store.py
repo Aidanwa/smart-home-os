@@ -186,6 +186,8 @@ MEASURES = {
     "weighins_today": None,
     "open_tasks_today": None,
     "recap_has_data": None,  # 1 when the weekly recap (health/recap.py) has something to say
+    "cardio_minutes_this_week": "cardio_minutes",  # hard minutes counted double (health/cardio.py)
+    "fitness_test_due": None,  # 1 when the next fitness test is due this week or overdue
 }
 
 
@@ -214,6 +216,15 @@ async def measure(db: AsyncSession, user_id: uuid.UUID, name: str, now: datetime
         from health import recap
         r = await recap.week(db, user_id, recap.default_week(today), tz, now)
         return 1.0 if r["has_data"] else 0.0
+    if name == "cardio_minutes_this_week":
+        from health import cardio
+        monday = week_start(today)
+        return float(round(cardio.week_total(await cardio.minutes_by_day(db, user_id, monday, today), monday)))
+    if name == "fitness_test_due":
+        from health import cardio
+        tests = await cardio.tests(db, user_id)
+        nxt = cardio.next_test(date.fromisoformat(tests[-1]["date"]) if tests else None, today)
+        return 1.0 if nxt and nxt["status"] in ("due", "overdue") else 0.0
     if name == "open_tasks_today":
         from health.tasks import open_today
         return float(len(await open_today(db, user_id, await get_profile(db, user_id), tz, now)))

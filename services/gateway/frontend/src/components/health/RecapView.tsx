@@ -104,6 +104,10 @@ function Line({ k, label, r, units }: { k: LineKey; label: string; r: Recap; uni
         </p>
       );
     }
+  } else if (k === 'cardio' && r.cardio) {
+    const c = r.cardio;
+    value = c.goal ? `${c.min} of ${c.goal} min` : `${c.min} min`;
+    sub = [c.hard_min ? `${c.hard_min} min hard (counted double)` : null, `${c.prev} last week`].filter(Boolean).join(' · ');
   } else if (k === 'records' && r.records) {
     value = plural(r.records.length, 'record');
     extra = (

@@ -5,6 +5,7 @@ import { kgTo, mTo, round, useUnits } from '../../lib/units';
 import { addDays, CATEGORY_TEXT, getJSON, type Profile, type Workout } from './api';
 import { BarChart, ChartCard, LineChart } from './charts';
 import { movingAverage, SERIES, type Point } from './chartUtil';
+import { CardioTrends } from './Cardio';
 
 const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [365, '1 year']] as const;
 const METRICS = ['weight', 'body_fat', 'fat_free_mass', 'muscle_mass','steps', 'walking_distance', 'flights', 'caffeine', 'alcohol', 'water', 'creatine', 'protein_intake',
@@ -18,6 +19,8 @@ const ABOUT: [string, string][] = [
   ['Steps, distance, time outside', 'Steps and distance come from your iPhone Shortcut; time outside from your home/away history.'],
   ['Caffeine, drinks, water, creatine, protein', 'What you logged on Today. Drinks are standard drinks (14 g of alcohol), water is 8 oz glasses.'],
   ['Mood, energy and stress', 'Your check-ins, 1 to 5, averaged per day (per week at 90 days and up).'],
+  ['Cardio minutes', 'Cardio and sports you logged with a time. Effort 7 and up counts double (the guideline is 150 moderate or 75 hard minutes a week); effort 1–2 doesn’t count.'],
+  ['Fitness estimate', 'VO₂ max (ml/kg/min) from your fitness tests. Only the same test in the same place compares fairly; treadmill tests are drawn as dots.'],
   ['Dashed line', 'Your goal, where you’ve set one in health settings.'],
 ];
 
@@ -237,6 +240,7 @@ export function TrendsView({ today, profile }: { today: string; profile: Profile
               <LineChart label="Mood, energy and stress" fmt={v => round(v, 1).toString()} domain={[1, 5]} series={mood} />
             </ChartCard>
           )}
+          <CardioTrends range={range} />
           {workouts.length > 0 && (
             <ChartCard title="Workouts per week" subtitle={goals.workouts_per_week ? `goal ${goals.workouts_per_week}` : undefined}
               table={table(perWeek, v => String(v), 'Workouts')}>

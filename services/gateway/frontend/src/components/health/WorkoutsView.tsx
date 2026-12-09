@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Activity, Bookmark, Dumbbell, Eye, EyeOff, ListChecks, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { Activity, Bookmark, Dumbbell, HeartPulse, Eye, EyeOff, ListChecks, Play, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { ConfirmDialog, Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
 import { fmtDistance, fmtDuration, fmtPace, kgTo, round, useUnits } from '../../lib/units';
 import {
@@ -57,6 +57,9 @@ export function WorkoutsView({ today, go, hasDraft }: { today: string; go: (p: s
         </button>
         <button type="button" className={`${quietBtn} flex items-center gap-2`} onClick={() => setActivity(true)} aria-label="Log activity">
           <Activity size={16} /> <span className="hidden sm:inline">Log activity</span>
+        </button>
+        <button type="button" className={`${quietBtn} flex items-center gap-2`} onClick={() => go('workouts/test')} aria-label="Fitness test">
+          <HeartPulse size={16} /> <span className="hidden sm:inline">Fitness test</span>
         </button>
         <button type="button" className={`${quietBtn} flex items-center gap-2`} onClick={() => setSaved(true)}>
           <Bookmark size={16} /> <span className="hidden sm:inline">Saved</span>

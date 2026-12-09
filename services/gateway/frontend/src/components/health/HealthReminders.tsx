@@ -28,7 +28,7 @@ function summary(s: Settings): string {
   return `${s.times.map(clock).join(', ')} · ${describeDays(s.days).toLowerCase()}`;
 }
 
-const HEALTH_HELP = '{health:open_tasks} is what’s left today, {health:workouts} is this week’s count, {health:recap} is the week in one line.';
+const HEALTH_HELP = '{health:open_tasks} is what’s left today, {health:workouts} is this week’s count, {health:cardio} is this week’s cardio minutes, {health:recap} is the week in one line.';
 
 /** base and help let the To-do tab reuse this (todos/reminders.py). */
 export function HealthReminders({ base = '/api/health/reminders', help = HEALTH_HELP }: { base?: string; help?: string } = {}) {

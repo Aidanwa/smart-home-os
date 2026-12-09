@@ -5,7 +5,8 @@ A task on a day is "done", "missed", "no_data" (nothing arrived to judge it by, 
 synced: not held against them), "open" (today, not done yet) or "off" (it needs a goal that isn't
 set, or the workout task on a day the week's workout goal was already met). The workout task is done
 by a workout that day or by marking the day a rest day (today only); neither by the end of the day
-is a skipped day, so missed. A day is "done" (nothing missed or open, something done), "partial" (some done, some missed),
+is a skipped day, so missed. The cardio task works the same way with cardio or sport minutes
+(health/cardio.py) and the week's cardio goal. A day is "done" (nothing missed or open, something done), "partial" (some done, some missed),
 "missed", "open" (today), "none" (nothing to judge) or "before" (before tasks_from).
 """
 import uuid
@@ -15,7 +16,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from health import outside
+from health import cardio as cardio_mod, outside
 from health.store import daily, goals_of, local_day, week_start
 from shared.database.models import HealthJournal, HealthProfile, HealthWorkout
 
@@ -30,6 +31,7 @@ TASKS = {
     "creatine": ("Creatine", "creatine_grams"),
     "protein": ("Protein", "protein_grams"),
     "workout": ("Workout", "workouts_per_week"),  # or a rest day (PUT /rest-day)
+    "cardio": ("Cardio", "cardio_minutes"),  # counted cardio minutes, or a rest day; off once the week's goal is met
 }
 METRICS = ["steps", "time_outside", "mood", "energy", "stress", "weight", "water", "creatine", "protein_intake", "rest_day"]
 DEFAULT = ["journal", "checkin"]
@@ -72,7 +74,7 @@ def _week_before(workouts: dict[date, int], day: date) -> int:
 
 
 def _judge(task: str, day: date, today: date, values: dict, words: int, goals: dict,
-           workouts: dict[date, int]) -> tuple[str, float | None, float | None]:
+           workouts: dict[date, int], cardio: dict[date, dict]) -> tuple[str, float | None, float | None]:
     """(status, value, target)"""
     is_today = day == today
     goal_key = TASKS[task][1]
@@ -83,6 +85,11 @@ def _judge(task: str, day: date, today: date, values: dict, words: int, goals: d
         if _week_before(workouts, day) >= target:
             return "off", None, None  # the week's goal was already met: nothing to do today
         value = float(workouts.get(day, 0))
+        done = value > 0 or "rest_day" in values
+    elif task == "cardio":  # value: counted minutes that day
+        if cardio_mod.week_total(cardio, week_start(day), day - timedelta(days=1)) >= target:
+            return "off", None, None
+        value = round(cardio_mod.total(cardio.get(day, {})))
         done = value > 0 or "rest_day" in values
     elif task == "journal":
         value: float | None = words
@@ -130,11 +137,12 @@ async def status(db: AsyncSession, user_id: uuid.UUID, profile: HealthProfile | 
     words = dict((await db.execute(select(HealthJournal.local_date, HealthJournal.word_count).where(
         HealthJournal.user_id == user_id, HealthJournal.local_date >= first))).all())
     workouts = await workouts_by_day(db, user_id, first, today)
+    cardio = await cardio_mod.minutes_by_day(db, user_id, week_start(first), today)
 
     def judge_day(day: date) -> dict:
         if day < since:
             return {"date": day.isoformat(), "status": "before", "tasks": {}}
-        tasks = {k: _judge(k, day, today, values.get(day, {}), words.get(day, 0), goals, workouts) for k in keys}
+        tasks = {k: _judge(k, day, today, values.get(day, {}), words.get(day, 0), goals, workouts, cardio) for k in keys}
         return {"date": day.isoformat(), "status": _day_status([t[0] for t in tasks.values()]),
                 "tasks": {k: t[0] for k, t in tasks.items()}}
 
@@ -151,7 +159,7 @@ async def status(db: AsyncSession, user_id: uuid.UUID, profile: HealthProfile | 
         i += 1
     today_tasks = []
     for k in keys:
-        st, value, target = _judge(k, today, today, values.get(today, {}), words.get(today, 0), goals, workouts)
+        st, value, target = _judge(k, today, today, values.get(today, {}), words.get(today, 0), goals, workouts, cardio)
         today_tasks.append({"key": k, "label": TASKS[k][0], "status": st, "value": value, "target": target,
                             **({"rest_day": "rest_day" in values.get(today, {})} if k == "workout" else {})})
     week_from = week_start(today)
@@ -166,7 +174,26 @@ async def status(db: AsyncSession, user_id: uuid.UUID, profile: HealthProfile | 
         "streak": streak,
         "week": {"workouts": this_week, "goal": goal, "days_left": days_left,
                  "behind": bool(goal) and goal - this_week > days_left},
+        "cardio": await cardio_week(db, user_id, today, goals, cardio),
     }
+
+
+async def cardio_week(db: AsyncSession, user_id: uuid.UUID, today: date, goals: dict,
+                      by_day: dict[date, dict] | None = None) -> dict:
+    """This week's cardio minutes (Today's card) and when the next fitness test is due."""
+    monday = week_start(today)
+    if by_day is None:
+        by_day = await cardio_mod.minutes_by_day(db, user_id, monday, today)
+    days = [by_day.get(monday + timedelta(days=i), {}) for i in range(7)]
+    tests = await cardio_mod.tests(db, user_id)
+    last = tests[-1] if tests else None
+    nxt = cardio_mod.next_test(date.fromisoformat(last["date"]) if last else None, today)
+    if nxt and last:
+        nxt.update(test=last["test"], place=last["place"], last_date=last["date"], last_vo2max=last["vo2max"])
+    return {"minutes": round(sum(cardio_mod.total(d) for d in days)), "goal": goals.get("cardio_minutes"),
+            "moderate": round(sum(d.get("moderate", 0) for d in days)), "hard": round(sum(d.get("hard", 0) for d in days)),
+            "days": [{"moderate": round(d.get("moderate", 0)), "hard": round(d.get("hard", 0))} for d in days],
+            "next_test": nxt}
 
 
 async def open_today(db: AsyncSession, user_id: uuid.UUID, profile: HealthProfile | None, tz: ZoneInfo,
@@ -184,9 +211,10 @@ async def open_today(db: AsyncSession, user_id: uuid.UUID, profile: HealthProfil
     words = await db.scalar(select(HealthJournal.word_count).where(
         HealthJournal.user_id == user_id, HealthJournal.local_date == today)) or 0
     workouts = await workouts_by_day(db, user_id, today, today)
+    cardio = await cardio_mod.minutes_by_day(db, user_id, week_start(today), today)
     out = []
     for k in of(profile):
-        st, value, _ = _judge(k, today, today, values, words, goals, workouts)
+        st, value, _ = _judge(k, today, today, values, words, goals, workouts, cardio)
         if st == "open" and not (k in ("steps", "outside") and value is None):
             out.append(TASKS[k][0])
     return out
@@ -215,6 +243,7 @@ async def days_between(db: AsyncSession, user_id: uuid.UUID, profile: HealthProf
     words = dict((await db.execute(select(HealthJournal.local_date, HealthJournal.word_count).where(
         HealthJournal.user_id == user_id, HealthJournal.local_date.between(first, last)))).all())
     workouts = await workouts_by_day(db, user_id, first, last)
+    cardio = await cardio_mod.minutes_by_day(db, user_id, week_start(first), last)
     out = []
     day = first
     while day <= last:
@@ -223,7 +252,8 @@ async def days_between(db: AsyncSession, user_id: uuid.UUID, profile: HealthProf
         elif day < since:
             status_ = "before"
         else:
-            status_ = _day_status([_judge(k, day, today, values.get(day, {}), words.get(day, 0), goals, workouts)[0] for k in keys])
+            status_ = _day_status([_judge(k, day, today, values.get(day, {}), words.get(day, 0), goals, workouts, cardio)[0]
+                                   for k in keys])
         out.append({"date": day.isoformat(), "status": status_})
         day += timedelta(days=1)
     return out
