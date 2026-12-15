@@ -7,6 +7,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List
 import asyncio
 
+from core.mcp_context import MCP_CONNECTION
+
 logger = logging.getLogger(__name__)
 
 # The identical shared secret used by the gateway and routes.py (raises at startup if unset)
@@ -72,6 +74,11 @@ class GatewayClient:
             # Lets the gateway's history say "assistant"; it never affects access.
             "src": "agent"
         }
+        conn = MCP_CONNECTION.get()
+        if conn:
+            # Answering a Claude connection (/mcp): the gateway then allows health, calendar and
+            # to-do only if that connection was given them, and records the cause as "claude".
+            payload["conn"] = conn
         token = jwt.encode(payload, JWT_SECRET_KEY, algorithm=ALGORITHM)
         
         # Return in the exact format httpx expects for cookie injection

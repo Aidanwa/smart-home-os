@@ -26,6 +26,7 @@ from api.auth import get_current_user, get_session_user
 from api.calendar_routes import CALENDAR_OFF, calendar_on
 from calendars import birthdays, events, radicale
 from core.security import token_source
+from connector.core import area_granted
 from shared.database.core import get_db
 from shared.database.models import User, UserPreference
 
@@ -59,7 +60,10 @@ async def _from_cookie(request: Request, db: AsyncSession, user: User) -> Caller
         return Caller(user, "app")
     if src != "agent":
         raise HTTPException(403, "Only you can do this, in the app.")
-    if not await _assistant_allowed(db, user.id):
+    granted = await area_granted(db, request, user.id, "calendar")  # a Claude connection: its own grant
+    if granted is False:
+        raise HTTPException(403, "This Claude connection wasn't given your calendar (reconnect to change that).")
+    if granted is None and not await _assistant_allowed(db, user.id):
         raise HTTPException(403, "This person hasn't let the assistant use their calendar (Settings → Agent).")
     return Caller(user, "assistant")
 

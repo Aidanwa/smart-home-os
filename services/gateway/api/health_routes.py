@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_session_user
 from core.security import token_source
+from connector.core import area_granted
 from health import (cardio, drinks as drink_list, export, lifts, outside, photos, reminders, rest_timer, scale,
                     tasks as daily_tasks, templates as workout_templates)
 from health.crypto import decrypt_text, encrypt_text
@@ -79,7 +80,10 @@ async def _from_cookie(request: Request, db: AsyncSession, user: User) -> Caller
         return Caller(user, "app")
     if src != "agent":
         raise HTTPException(403, "Only you can do this, in the app.")
-    if (await _agent_settings(db, user.id)).get("health_access") is not True:
+    granted = await area_granted(db, request, user.id, "health")  # a Claude connection: its own grant
+    if granted is False:
+        raise HTTPException(403, "This Claude connection wasn't given your health data (reconnect to change that).")
+    if granted is None and (await _agent_settings(db, user.id)).get("health_access") is not True:
         raise HTTPException(403, "This person hasn't let the assistant use their health data (Settings → Agent).")
     return Caller(user, "assistant")
 

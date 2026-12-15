@@ -134,6 +134,45 @@ class ApiToken(Base):
     scope: Mapped[str | None] = mapped_column(String(16))
 
 
+class OAuthClient(Base):
+    """A program that registered itself to ask for a Claude connection (OAuth dynamic client
+    registration, services/gateway/connector/). Registering grants nothing: a person still has to sign in
+    and approve on the hub's own page. Redirect addresses are limited to Claude's callback (and, on
+    the tailnet only, this computer) when registering. Unused ones are deleted after a day."""
+    __tablename__ = "oauth_clients"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    redirect_uris: Mapped[list] = mapped_column(JSONB, nullable=False)
+    # SHA-256 of the client secret, for a client that asked for one; None = a public client (PKCE only).
+    secret_hash: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class McpConnection(Base):
+    """One approved Claude connection (services/gateway/connector/): acts as its user through /mcp, with only
+    the areas chosen when it was approved. Only SHA-256 hashes of its tokens are stored. Ends when
+    revoked (row deleted), when the refresh token expires, when the account signs out other devices
+    (session_version), or when the account is disabled."""
+    __tablename__ = "mcp_connections"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    client_id: Mapped[str] = mapped_column(ForeignKey("oauth_clients.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)  # what the approval page called it
+    areas: Mapped[list] = mapped_column(JSONB, nullable=False)  # of connector.core.AREAS ("health", "calendar", "todo")
+    session_version: Mapped[int] = mapped_column(Integer, nullable=False)  # the user's, when approved
+    access_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    access_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    refresh_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    # The refresh token it replaced: presented again, it means a copy is in someone else's hands,
+    # so the connection is ended.
+    prev_refresh_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    refresh_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class CalendarProfile(Base):
     """Whether the calendar is on for this person (Settings → Account; off by default). The events
     themselves are in Radicale (docs/calendar.md), in a folder named after the user id."""

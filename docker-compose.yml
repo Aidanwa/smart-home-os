@@ -26,6 +26,9 @@ services:
       - 1.1.1.1
     ports:
       - "8000:8000"
+      # Claude connector's internet-facing listener (services/gateway/connector/public.py): only on the
+      # Pi's loopback, where Tailscale Funnel reaches it. Serves nothing unless MCP_PUBLIC_URL is set.
+      - "127.0.0.1:8444:8444"
     networks:
       - smarthome_net
       - calendar_net

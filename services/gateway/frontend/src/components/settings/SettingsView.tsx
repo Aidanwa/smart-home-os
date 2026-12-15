@@ -7,6 +7,7 @@ import { MemorySettings } from './MemorySettings';
 import { AccountSettings } from './AccountSettings';
 import { NotificationSettings } from './NotificationSettings';
 import { ApiTokenSettings } from './ApiTokenSettings';
+import { ClaudeConnectorSettings } from './ClaudeConnectorSettings';
 import { CalendarCard } from './CalendarSettings';
 import { PresenceSettings } from './PresenceSettings';
 import { AdminSettings } from './AdminSettings';
@@ -187,6 +188,7 @@ export function SettingsView() {
           </div>
         </div>
         <CalendarCard />
+        {can('assistant') && <ClaudeConnectorSettings />}
         <ApiTokenSettings />
         </div>
       )}

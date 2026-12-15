@@ -38,6 +38,10 @@ from api.calendar_event_routes import router as calendar_event_router
 from api.dav_routes import router as dav_router
 from api.todo_reminder_routes import router as todo_reminder_router
 from api.todo_routes import router as todo_router
+from connector.core import hub_url
+from connector.mcp_proxy import router as connector_mcp_router
+from connector.oauth import public_router as connector_public_router, tailnet_router as connector_tailnet_router
+from connector.public import PublicListener
 from calendars import radicale
 from core.access import Access, get_access, load_access
 from shared.database.core import AsyncSessionLocal
@@ -111,10 +115,15 @@ async def lifespan(app: FastAPI):
     app.state.health = health
     await health.start()
 
+    # 8. Claude connector's internet-facing listener (only while MCP_PUBLIC_URL is set; connector/public.py)
+    connector_public = PublicListener(app.state)
+    await connector_public.start()
+
     yield  # --- The API is now running and accepting requests ---
 
     # Shutdown
     logger.info("Shutting down Gateway...")
+    await connector_public.stop()
     await health.stop()
     await curves.stop()
     await history.stop()  # before the scheduler lets go of its lock
@@ -175,6 +184,11 @@ def create_app() -> FastAPI:
     app.include_router(todo_reminder_router)  # before todo_router: more specific paths
     app.include_router(todo_router)
     app.include_router(dav_router)  # /dav and /.well-known/caldav: before the SPA catch-all
+    # Claude connector (docs/claude-connector.md): /mcp, OAuth and the approval page; before the SPA catch-all.
+    app.state.connector_base = hub_url()
+    app.include_router(connector_public_router)
+    app.include_router(connector_tailnet_router)
+    app.include_router(connector_mcp_router)
 
     # ----------------------------------------------------------------------
     # UNIFIED WILD-CARD REVERSE PROXY PIPELINE (The Agent Container Boundary)

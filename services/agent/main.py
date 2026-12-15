@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from api.routes import router
 from api.internal_routes import router as internal_router
+from api.mcp_routes import router as mcp_router
 
 # Setup logging
 logging.basicConfig(level=logging.INFO)
@@ -21,6 +22,7 @@ app.add_middleware(
 
 app.include_router(router)
 app.include_router(internal_router)  # gateway-only (scheduler); see api/internal_routes.py
+app.include_router(mcp_router)  # gateway-only (/mcp, Claude connector); see api/mcp_routes.py
 
 @app.get("/")
 async def health_check():

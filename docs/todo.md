@@ -87,9 +87,7 @@ The gateway has recorded since 2026-11-30 (CLAUDE.md, "History"), but nothing re
 - Token tracking with cost analytics, and prices shown next to each model in Settings.
 - Better prompting in general.
 - **MCP:**
-  - *Server* (Aidan wants this, 2026-12-03): expose the agent's tools as an MCP server, so the Claude phone app, Claude Desktop and Claude Code can run the house on a Claude subscription instead of OpenAI credits. Routine "ask the agent" steps and the Siri Shortcut would still use OpenAI. Plan:
-    1. Wrap `TOOL_REGISTRY` and `tools/schema.py` with the Python `mcp` SDK (streamable HTTP) in the agent service, and proxy `/mcp` through the gateway like `/api/agent`, so it acts as the user with the same access checks. Add a "home overview" tool, since the agent's system-prompt context (devices, rooms, weather) isn't there. Record cause as a new `mcp`. Health and calendar tools only behind the same per-person switches. First test with Claude Code on the PC over the tailnet: no public exposure.
-    2. For the phone: custom connectors are called from Anthropic's cloud, not the phone, so `/mcp` needs a public address. Use Tailscale Funnel for that path only, as the first internet-facing endpoint, and rate-limit it. Connectors take OAuth or no auth, so the gateway needs a small OAuth flow (sign in with the hub account, a revocable token per connection; migration). Check current connector docs (plans, auth options) before building.
+  - *Server:* built on branch `mcp-connector` (2026-12-11; docs/claude-connector.md), not deployed. Next: migration `c3a8f1d6e2b4` and deploy (agent first), test with Claude Code over the tailnet, then Funnel on 8443 and `MCP_PUBLIC_URL` (Aidan's OK) and add it on claude.ai. Check the open questions at the end of that doc while testing.
   - *Client:* let the agent call outside MCP servers as tools. Each server's schemas would go with every message (see the token cost in CLAUDE.md, Agent), so only per person, off by default, with a short allow-list of tools.
 
 ### Voice

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Origin:
-    cause: str = "unknown"            # app | assistant | shortcut (any API token) | routine | unknown
+    cause: str = "unknown"            # app | assistant | claude (connector) | shortcut (any API token) | routine | unknown
     actor_id: str | None = None       # the user, for app / assistant / shortcut
     routine_id: str | None = None
     routine_name: str | None = None   # its name at the time

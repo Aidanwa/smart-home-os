@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from api.auth import get_current_user, get_session_user
 from core.security import token_source
+from connector.core import area_granted
 from health.store import local_day
 from shared.database.core import get_db
 from shared.database.models import TodoItem, User, UserPreference
@@ -60,8 +61,11 @@ async def _from_cookie(request: Request, db: AsyncSession, user: User) -> Caller
         return Caller(user, "app")
     if src != "agent":
         raise HTTPException(403, "Only you can do this, in the app.")
+    granted = await area_granted(db, request, user.id, "todo")  # a Claude connection: its own grant
+    if granted is False:
+        raise HTTPException(403, "This Claude connection wasn't given your to-do list (reconnect to change that).")
     settings = await db.scalar(select(UserPreference.agent_settings).where(UserPreference.user_id == user.id))
-    if (settings or {}).get("todo_access") is not True:
+    if granted is None and (settings or {}).get("todo_access") is not True:
         raise HTTPException(403, "This person hasn't let the assistant use their to-do list (Settings → Agent).")
     await _require_on(db, user)
     return Caller(user, "assistant")

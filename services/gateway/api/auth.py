@@ -31,10 +31,16 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db))
 
 async def get_origin(request: Request, user: User = Depends(get_current_user)) -> Origin:
     """Who is making this request and how, for the history only (core/origin.py). Like
-    get_current_user, the cookie wins over an API token. "shortcut" means any API token."""
+    get_current_user, the cookie wins over an API token. "shortcut" means any API token, "claude" the
+    Claude connector."""
     cookie = request.cookies.get("access_token")
     if cookie:
-        cause = "assistant" if token_source(cookie) == "agent" else "app"
+        claims = decode_access_claims(cookie) or {}
+        if claims.get("src") == "agent":
+            # The agent acting for a Claude connection (/mcp) marks its cookie with `conn`.
+            cause = "claude" if claims.get("conn") else "assistant"
+        else:
+            cause = "app"
     else:
         cause = "shortcut"
     return Origin(cause, actor_id=str(user.id))

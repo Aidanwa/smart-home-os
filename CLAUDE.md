@@ -15,7 +15,7 @@ Browser / Shortcuts / iPhone Calendar ──HTTPS (Tailscale)──► gateway :
 
 - **Production** is a Pi 4 (4 GB, USB SSD, Debian 12) at `<pi-host>.<tailnet>.ts.net`, repo in `~/smart-home-os`, SSH `ssh smarthome-pi`. The PC doesn't run the stack. The Pi also runs Pi-hole, Tailscale, and Spotify Soloist ("Bedroom Speakers", its own project in `~/soloist`; the app sees only a Spotify device).
 - Keep it lightweight: agent 1 GB limit, Whisper `tiny.en` int8 on CPU, a small DB pool. No heavy dependencies without reason.
-- Only the gateway publishes a port. Compose reaches the broker at `host.docker.internal:1884`. `TLS_HOST` in `.env` picks the cert; `CONTAINER_DNS` is the containers' first DNS server (private, never in tracked files; docs/raspberry-pi.md, "Container DNS").
+- Only the gateway publishes a port (plus the Claude connector's listener on the Pi's loopback, for Tailscale Funnel; see Claude connector). Compose reaches the broker at `host.docker.internal:1884`. `TLS_HOST` in `.env` picks the cert; `CONTAINER_DNS` is the containers' first DNS server (private, never in tracked files; docs/raspberry-pi.md, "Container DNS").
 - Pi setup, backups, restore and cron scripts: [docs/raspberry-pi.md](docs/raspberry-pi.md) and [deploy/pi/](deploy/pi/) (edit there, re-`install` on the Pi). Day-to-day commands: [docs/runningstuff.md](docs/runningstuff.md).
 
 ## Repo layout
@@ -43,7 +43,7 @@ No hot reload; Docker is the loop. Deploy: push from the PC, then on the Pi `cd 
 3. `docker compose run --rm -T --no-deps gateway sh -c "cd /app/shared && uv run --no-sync alembic upgrade head && uv run --no-sync alembic check"` ("No new upgrade operations detected" = migration matches the models).
 4. `docker compose up -d gateway`.
 
-Current head: `b7d4e2a9c3f1` (`health_workout_entries.incline_pct`; written 2026-12-09, not yet applied on the Pi). Before it: `e5c1a7b9d3f2` (`superset_next`, `is_drop`, applied 2026-12-08). Apply a migration before deploying code that needs it (eagerly loaded relations like `Home.residents` break every read, and the scheduler at startup, without their table). `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
+Current head: `c3a8f1d6e2b4` (`oauth_clients`, `mcp_connections` for the Claude connector; written 2026-12-11 on branch `mcp-connector`, not yet applied on the Pi). Before it: `b7d4e2a9c3f1` (`health_workout_entries.incline_pct`, applied 2026-12-09). Apply a migration before deploying code that needs it (eagerly loaded relations like `Home.residents` break every read, and the scheduler at startup, without their table). `env.py` requires `DATABASE_URL`; Postgres listens only on the Pi's loopback.
 
 **Dependencies:** `uv add <pkg> --package gateway|agent|shared`; `npm install` in the frontend.
 
@@ -169,6 +169,14 @@ Each person's own running list, ranked "frog first" (*Eat That Frog*). Design, r
 - **Private to each person**, like Health and Calendar: no route takes a user id, admins get nothing extra, never log titles or notes. Reading/changing needs the browser, or the assistant with `agent_settings.todo_access` (browser-only, off by default); API tokens can only add.
 - **Agent:** `todo_list`, `todo_add`, `todo_done`, `todo_update` plus a prompt line with the frog. Token chats get only `todo_add`; routine runs only `todo_list`.
 - **Routines:** a `todo` condition and `{todo:frog|top3|due_today|open}` placeholders, both owner-only. Ready-made reminders (`todos/reminders.py`, preset `todo:<key>`) are private like health ones (`PRIVATE_PRESETS` in `routine_routes.py`, `api/realtime.py`) and reuse the `HealthReminders` form.
+
+## Claude connector (`services/gateway/connector/`, `services/agent/api/mcp_routes.py`)
+
+Claude (apps, claude.ai, Claude Code) uses the house as one person through `POST /mcp`, with the hub's own OAuth sign-in. Design, tools, setup and the security rules: [docs/claude-connector.md](docs/claude-connector.md).
+- **Two listeners.** The tailnet one (port 8000) has everything, including the approval page `/oauth/authorize`. The internet-facing one (`connector/public.py`, port 8444 on the Pi's loopback, behind Tailscale Funnel on 8443, only while `MCP_PUBLIC_URL` is set) has only discovery, `/oauth/register`, `/oauth/token` and `/mcp`. Never add a route to it that isn't part of the connector, and never move the approval page or the login onto it.
+- **Connections** (`mcp_connections`) store only SHA-256 token hashes, the user's `session_version` and the areas ticked when approving (`health`, `calendar`, `todo`; off by default). Members need the `assistant` ability.
+- The gateway hands each `/mcp` body to the agent with a 2-minute JWT (`scope: "mcp"`, `sub`, `conn`, `areas`). The agent offers only `MCP_TOOLS`, drops arguments not in a tool's schema, and its cookies then carry `conn`: the health, calendar and to-do routes check that connection's areas on every call (`connector.core.area_granted`) instead of the assistant's settings; history records cause `claude`.
+- Never log tokens, codes, secrets, passwords, tool arguments or results.
 
 ## Agent (`services/agent`)
 
