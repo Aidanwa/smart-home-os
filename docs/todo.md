@@ -87,7 +87,7 @@ The gateway has recorded since 2026-11-30 (CLAUDE.md, "History"), but nothing re
 - Token tracking with cost analytics, and prices shown next to each model in Settings.
 - Better prompting in general.
 - **MCP:**
-  - *Server:* built on branch `mcp-connector` (2026-12-11; docs/claude-connector.md), not deployed. Next: migration `c3a8f1d6e2b4` and deploy (agent first), test with Claude Code over the tailnet, then Funnel on 8443 and `MCP_PUBLIC_URL` (Aidan's OK) and add it on claude.ai. Check the open questions at the end of that doc while testing.
+  - *Server:* on branch `mcp-connector` (docs/claude-connector.md). Deployed to the Pi 2026-12-14 as a quick deploy (the Pi's checkout is still on main, so a full rebuild from main would drop it; the tables stay), migration applied, live-tested over the tailnet with test connections. Next: Aidan connects Claude Code over the tailnet (approval page with his password); then Funnel on 8443 and `MCP_PUBLIC_URL` (Aidan's OK) and add it on claude.ai; then merge to main. Check the open questions at the end of that doc while testing.
   - *Client:* let the agent call outside MCP servers as tools. Each server's schemas would go with every message (see the token cost in CLAUDE.md, Agent), so only per person, off by default, with a short allow-list of tools.
 
 ### Voice
