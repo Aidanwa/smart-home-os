@@ -24,6 +24,18 @@ Running on the Pi since 2026-12-03. These are the steps for a new Pi or a new sc
 6. **In the app**, each person who uses the scale turns on "I use the scale" in Health → Settings and enters their height, birth date and sex (for body composition) and a starting weight (so their first weigh-in can be matched).
 7. **Test, with Aidan's OK** (Bluetooth scanning shares the Pi's radio with its Wi-Fi): check `systemctl show zigbee2mqtt -p NRestarts` and Wi-Fi first, then `docker compose --profile scale up -d scale` and `docker logs -f home_scale`. Step on the scale a few times, barefoot: each should log "Weigh-in received (with impedance)" and then "acknowledged". Watch Zigbee and Wi-Fi during and after. If scanning hurts Wi-Fi, try `SCALE_SCAN_MODE=passive`. A "device not found" connect error right after the scale wakes is harmless (the next advertisement gets through).
 
+## Troubleshooting
+
+**The scale shows its Bluetooth symbol but no weigh-in arrives.** On 2026-12-14 the Pi heard the scale (about −43 dBm) and connected several times per weigh-in, but every connection dropped and the log showed only `Failed to connect after 4 attempt(s) … The device disappeared`, then nothing. Clearing BlueZ's saved entry for the scale (including its cached GATT layout) and restarting the service fixed it on the next weigh-in:
+
+```
+SCALE_ADDRESS=$(grep '^SCALE_ADDRESS=' ~/smart-home-os/.env | cut -d= -f2)
+bluetoothctl remove "$SCALE_ADDRESS"
+docker restart home_scale
+```
+
+Then step on the scale and watch `docker logs -f home_scale` for "Weigh-in received" and "acknowledged". To see whether the Pi hears the scale at all, run `bluetoothctl --timeout 60 scan on | grep -i "$SCALE_ADDRESS"` while stepping on it: `Connected: yes` then `no` with no weigh-in is this problem; no lines at all means range or the scale's battery. Don't turn on DEBUG for the library to find out more (it logs the weight).
+
 ## Updating the library
 
 Change the version in `requirements.in`, then regenerate the pinned file for the Pi:
