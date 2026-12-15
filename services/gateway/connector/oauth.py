@@ -210,7 +210,8 @@ def _page(title: str, body: str, redirect_origin: str | None = None, status: int
         "Content-Security-Policy": f"default-src 'none'; style-src 'unsafe-inline'; form-action {form_to}; "
                                    "frame-ancestors 'none'; base-uri 'none'",
         "X-Frame-Options": "DENY",
-        "Referrer-Policy": "no-referrer",
+        # Not no-referrer: under it a browser sends "Origin: null" on the form POST, and _same_origin refuses it.
+        "Referrer-Policy": "same-origin",
         "X-Content-Type-Options": "nosniff",
     }
     doc = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
